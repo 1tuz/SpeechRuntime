@@ -1,6 +1,17 @@
 "app.subtitle" = "ОДНА МОДЕЛЬ. ВСЕ ПРИЛОЖЕНИЯ.";
 "power.on" = "Включить";
 "power.off" = "Выключить";
+"asr.title" = "Модели распознавания";
+"asr.gigaam.detail" = "Русский / английский · 238 млн параметров";
+"asr.gigaam.unavailable" = "Нативный движок пока не подключён";
+"asr.defaultInstalled" = "Установлена · по умолчанию";
+"asr.unverified" = "Файл есть · нужна проверка";
+"asr.notInstalled" = "Не скачана";
+"asr.download" = "Скачать / проверить модель";
+"asr.remove" = "Удалить модель";
+"asr.confirmRemove" = "Подтвердить удаление модели";
+"asr.error.stopFirst" = "Остановите Speech Runtime перед изменением файлов моделей.";
+"asr.error.remove" = "Не удалось безопасно удалить файл модели.";
 "state.off" = "Служба выключена";
 "state.downloading" = "Загрузка и проверка модели";
 "state.preparing" = "Подготовка Neural Engine";

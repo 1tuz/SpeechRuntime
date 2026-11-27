@@ -1,5 +1,6 @@
 #if os(macOS)
 import CryptoKit
+import Darwin
 import Foundation
 import RuntimeUIModel
 
@@ -18,6 +19,30 @@ final class ModelStore {
         struct LFS: Decodable { let oid: String; let size: Int64? }
     }
     var isInstalled: Bool { Self.entryExists(AppPaths.model.path) }
+    var isVerifiedInstalled: Bool { (try? cachedReceiptIsValid()) == true }
+
+    /// Only remove the app-managed weight and receipt. Never touch the shared
+    /// Hugging Face cache or another model's compiled Neural Engine assets.
+    /// Call only after the managed service has stopped.
+    func removeInstalled() throws {
+        let files = [AppPaths.receipt, AppPaths.model]
+        // Preflight both paths; FileManager must never recursively delete a
+        // directory masquerading as a model file or receipt.
+        for file in files {
+            var info = stat()
+            if lstat(file.path, &info) != 0 {
+                if errno == ENOENT { continue }
+                throw AppFailure(L("asr.error.remove"))
+            }
+            let kind = info.st_mode & mode_t(S_IFMT)
+            guard kind == mode_t(S_IFREG) || kind == mode_t(S_IFLNK) else {
+                throw AppFailure(L("asr.error.remove"))
+            }
+        }
+        for file in files where Self.entryExists(file.path) {
+            try FileManager.default.removeItem(at: file)
+        }
+    }
 
     /// `fileExists` follows symlinks: a broken link (left by copying the HF cache
     /// layout, whose snapshot files are relative symlinks to blobs/) reports false

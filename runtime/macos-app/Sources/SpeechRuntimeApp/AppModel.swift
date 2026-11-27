@@ -15,6 +15,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var snapshot: RuntimeSnapshot?
     @Published private(set) var failure: String?
     @Published private(set) var downloadProgress: Double?
+    @Published private(set) var parakeetInstalled = false
+    @Published private(set) var parakeetArtifactExists = false
     @Published private(set) var cpuPercent: Double?
     @Published private(set) var rssBytes: UInt64?
     @Published private(set) var loginEnabled = false
@@ -54,6 +56,7 @@ final class AppModel: ObservableObject {
     }
 
     func launch() {
+        refreshASRModelState()
         refreshLogin()
         beginMonitoring()
         autoUpdateCheck()
@@ -159,8 +162,12 @@ final class AppModel: ObservableObject {
     }
     func refresh() async {
         guard !busy else { return }
+        refreshASRModelState()
         refreshLogin()
-        guard let pid = await agent.processID() else {
+        let ownedPID = await agent.processID()
+        // An install/delete operation can begin while processID() is suspended.
+        guard !busy else { return }
+        guard let pid = ownedPID else {
             running = false; snapshot = nil; cpuPercent = nil; rssBytes = nil; rates.removeAll()
             if phase != .error { phase = .off }
             return
@@ -211,6 +218,70 @@ final class AppModel: ObservableObject {
             disable()
         } else { enable() }
     }
+
+    // MARK: - ASR model files
+
+    private func refreshASRModelState() {
+        let exists = models.isInstalled
+        let verified = models.isVerifiedInstalled
+        if parakeetArtifactExists != exists { parakeetArtifactExists = exists }
+        if parakeetInstalled != verified { parakeetInstalled = verified }
+    }
+
+    private func requireStoppedASRService() async throws {
+        // Also refuse a manually started daemon on the standard endpoint.
+        guard await agent.processID() == nil, (try? await api.health()) == nil else {
+            throw AppFailure(L("asr.error.stopFirst"))
+        }
+        try Task.checkCancellation()
+    }
+
+    func downloadASRModel(_ choice: ASRModelChoice) {
+        // Never show a downloaded/selected state for an unsupported backend.
+        guard choice == .parakeetUltra, !busy, !running else { return }
+        busy = true; phase = .downloading; failure = nil; downloadProgress = nil
+        operation = Task {
+            defer {
+                refreshASRModelState()
+                downloadProgress = nil; busy = false; operation = nil
+            }
+            do {
+                try await requireStoppedASRService()
+                try await models.ensureInstalled { [weak self] progress in
+                    Task { @MainActor in
+                        guard let self, self.busy, self.phase == .downloading else { return }
+                        self.downloadProgress = progress
+                    }
+                }
+                try Task.checkCancellation()
+                // Preparation remains in enable(), as before. No daemon is started.
+                phase = .off
+            } catch {
+                if Task.isCancelled || error is CancellationError { phase = .off }
+                else { phase = .error; failure = error.localizedDescription }
+            }
+        }
+    }
+
+    func removeASRModel(_ choice: ASRModelChoice) {
+        guard choice == .parakeetUltra, !busy, !running, models.isInstalled else { return }
+        busy = true; failure = nil
+        operation = Task {
+            defer { refreshASRModelState(); busy = false; operation = nil }
+            do {
+                try await requireStoppedASRService()
+                // Deleting the only installed ASR model is allowed, but must
+                // not trigger an automatic reinstall on the next launch.
+                desiredEnabled = false
+                try models.removeInstalled()
+                phase = .off
+            } catch {
+                if Task.isCancelled || error is CancellationError { phase = .off }
+                else { phase = .error; failure = error.localizedDescription }
+            }
+        }
+    }
+
     func enable() {
         guard !busy else { return }
         busy = true; failure = nil; desiredEnabled = true
@@ -242,10 +313,12 @@ final class AppModel: ObservableObject {
                     try await Task.sleep(nanoseconds: 250_000_000)
                 }
                 guard ready else { throw AppFailure(L("error.ready")) }
+                refreshASRModelState()
                 busy = false; operation = nil
                 await refresh()
             } catch {
                 desiredEnabled = false
+                refreshASRModelState()
                 busy = false; operation = nil
                 if Task.isCancelled || error is CancellationError { phase = .off }
                 else { phase = .error; failure = error.localizedDescription }

@@ -1,6 +1,17 @@
 "app.subtitle" = "ONE MODEL. ALL YOUR APPS.";
 "power.on" = "Turn on";
 "power.off" = "Turn off";
+"asr.title" = "Recognition models";
+"asr.gigaam.detail" = "Russian / English · 238M parameters";
+"asr.gigaam.unavailable" = "Native backend not available yet";
+"asr.defaultInstalled" = "Installed · default";
+"asr.unverified" = "File present · verification required";
+"asr.notInstalled" = "Not downloaded";
+"asr.download" = "Download / verify model";
+"asr.remove" = "Remove model";
+"asr.confirmRemove" = "Confirm model removal";
+"asr.error.stopFirst" = "Stop Speech Runtime before changing its model files.";
+"asr.error.remove" = "Cannot safely remove the managed model file.";
 "state.off" = "Service is off";
 "state.downloading" = "Downloading / verifying model";
 "state.preparing" = "Preparing Neural Engine";

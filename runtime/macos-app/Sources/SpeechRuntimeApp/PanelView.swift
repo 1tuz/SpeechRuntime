@@ -33,7 +33,7 @@ struct RuntimePanel: View {
                     }
                 }
             }
-            modelCard
+            ASRModelsSection(model: model)
             HStack(spacing: 10) {
                 metric(title: "CPU", value: model.cpuPercent.map { String(format: "%.1f %%", $0) } ?? "\u{2014}", icon: "cpu")
                 metric(title: "RAM", value: bytes(model.rssBytes), icon: "memorychip")
@@ -203,30 +203,6 @@ struct RuntimePanel: View {
         .disabled(model.busy)
         .accessibilityLabel(model.running ? L("power.off") : L("power.on"))
         .accessibilityValue(model.statusText)
-    }
-    private var modelCard: some View {
-        let deviceLabel: String = {
-            guard let device = model.snapshot?.selectedModel?.device else { return "Apple Neural Engine" }
-            return device.lowercased().contains("ane") ? "Apple Neural Engine" : device
-        }()
-        return HStack(alignment: .center, spacing: 10) {
-            Image(systemName: "waveform.badge.mic").font(.title3).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(model.snapshot?.selectedModel?.model ?? "Parakeet Ultra")
-                    .font(.system(size: 13, weight: .semibold))
-                Text("Q8_0 \u{00B7} \(deviceLabel)")
-                    .font(.system(size: 10)).foregroundStyle(.secondary)
-            }
-            Spacer()
-            let modelState: String = {
-                if model.snapshot?.selectedModel?.loading == true { return L("model.loading") }
-                return model.snapshot?.modelLoaded == true ? L("model.loaded") : L("model.idle")
-            }()
-            Text(modelState)
-                .font(.system(size: 9, weight: .semibold))
-                .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(Color.primary.opacity(0.055), in: Capsule())
-        }
     }
     private func metric(title: String, value: String, icon: String) -> some View {
         VStack(alignment: .leading, spacing: 9) {
