@@ -124,7 +124,7 @@
 "permissions.login.note" = "macOS shows its own approval sheet; manage it in System Settings.";
 "permissions.openSettings" = "Open System Settings...";
 "wizard.optional.title" = "Optional speech models";
-"wizard.optional.body" = "Choose weights to download now. You can also install or delete them later in Settings. None is required for dictation.";
+"wizard.optional.body" = "Install Nemotron diarization if you need it. You can also install or remove it later in Settings. It is not required for dictation.";
 "optional.section.title" = "Additional model files";
 "optional.section.description" = "Download the weights you need. Remove an installed file with X; none is required for dictation.";
 "optional.section.disclaimer" = "Weights only: these engines are not connected to the ASR API yet. Installed does not mean active, and idle memory stays untouched.";

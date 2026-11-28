@@ -2,8 +2,7 @@
 import SwiftUI
 import RuntimeUIModel
 
-/// Shared UI for the setup wizard and the Settings panel. A toggle installs the
-/// optional weights; a green check means verified on disk, NOT active in the ASR API.
+/// Shared UI for the setup wizard and the Settings panel.
 struct OptionalComponentsSection: View {
     @ObservedObject var store: OptionalComponentsStore
     @State private var pendingRemoval: OptionalComponent?
@@ -12,15 +11,7 @@ struct OptionalComponentsSection: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(L("optional.section.title"))
                 .font(.system(size: 13, weight: .semibold))
-            Text(L("optional.section.description"))
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            ForEach(OptionalComponent.allCases) { component in
-                row(component)
-            }
-            Text(L("optional.section.disclaimer"))
-                .font(.system(size: 10)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            row(.nemotronDiarization)
         }
         .confirmationDialog(L("optional.delete.confirm"), isPresented: Binding(
             get: { pendingRemoval != nil },

@@ -171,24 +171,21 @@ See `SOURCES.md` for the ready-made APIs/components evaluated. No Keepresso sour
 
 ## Optional components
 
-The optional-models step and Settings section let users install, verify, cancel and remove
-**two pinned ONNX weight files** without enabling them in the inference pipeline:
+The optional-models step and Settings section show only Nemotron 3 Diarization,
+the component with an integrated API. Previously downloaded experimental weights
+remain on disk; they are no longer managed through these screens.
+
+The retained experimental asset definitions cover two pinned ONNX weight files:
 
 - Smart Turn v3.2 CPU, 8,679,182 bytes, SHA-256 `2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f`.
 - WeSpeaker ResNet34-LM, 26,530,309 bytes, SHA-256 `7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068`.
 
-Assets go to `~/Library/Application Support/SpeechRuntime/OptionalModels/`, distinct
-from the Parakeet model and its receipt. Downloads use the existing URLSession
-streaming downloader; a temporary file is hash-checked before being moved into place.
-An interrupted download never becomes an installed model. Opening Settings verifies
-previously installed files asynchronously. Removal affects only the selected component.
+Existing assets remain in `~/Library/Application Support/SpeechRuntime/OptionalModels/`,
+distinct from the Parakeet model and its receipt. Hiding their cards does not delete them.
 
 **Important:** The current daemon/worker has **no** Smart Turn or WeSpeaker inference
-implementation or API capability. The UI does not claim otherwise. LocalVQE,
-LS-EEND and forced alignment are listed with their intended purpose but their
-install controls remain disabled until a complete runtime backend, full set of
-assets, integrity manifest and lifecycle have been implemented. Simply downloading
-weights is not enough to enable those capabilities.
+implementation or API capability. LocalVQE, LS-EEND and forced alignment also
+remain unimplemented. Simply downloading weights does not enable those capabilities.
 
 Nemotron 3 Diarization is a separate optional component. Its install action downloads
 Wavo 0.6.0 and the Nemotron GGUF, verifies both, and keeps them outside the app bundle.
