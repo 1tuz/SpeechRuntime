@@ -1,0 +1,5 @@
+/target/
+/.venv/
+/reference/__pycache__/
+/output/
+/results/*.json.tmp

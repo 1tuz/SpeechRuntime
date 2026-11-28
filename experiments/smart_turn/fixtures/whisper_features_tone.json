@@ -1,0 +1,27 @@
+{
+  "schema": "smart-turn-whisper-features/v1",
+  "upstream": "pipecat-ai/pipecat@fed424ba855a51047036366603219edb461937e8",
+  "extractor_sha256": "139b047d10dee42ad5b4894489012e515a882d8f5e2bffe8ad27b30728fc9968",
+  "numpy": "2.3.5",
+  "input": "two-tone 440Hz+997Hz, 0.2+0.07 amplitude, 8s, 16kHz float32",
+  "shape": [
+    80,
+    800
+  ],
+  "positions": [
+    0,
+    8023,
+    32400,
+    63999
+  ],
+  "values": [
+    1.22700035572052,
+    1.5619611740112305,
+    -0.3485599160194397,
+    -0.24547210335731506
+  ],
+  "min": -0.3485599160194397,
+  "max": 1.651440143585205,
+  "mean": -0.12250209599733353,
+  "std": 0.5340009331703186
+}
