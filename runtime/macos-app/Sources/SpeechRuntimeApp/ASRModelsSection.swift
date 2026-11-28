@@ -18,9 +18,10 @@ enum ASRModelChoice: String, CaseIterable, Identifiable, Hashable {
     var detail: String {
         switch self {
         case .parakeetUltra:
-            "Q8_0 \u{00B7} " + ByteCountFormatter.string(fromByteCount: ModelSpec.expectedBytes, countStyle: .file)
+            return "Q8_0 \u{00B7} " + ByteCountFormatter.string(fromByteCount: ModelSpec.expectedBytes, countStyle: .file)
         case .gigaamV4RNNT:
-            L("asr.gigaam.detail")
+            let size = (try? FileManager.default.attributesOfItem(atPath: AppPaths.gigaamModel.path)[.size] as? NSNumber)?.int64Value
+            return size.map { "GGUF · " + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "GGUF"
         }
     }
 }
@@ -49,7 +50,7 @@ struct ASRModelsSection: View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(choice.title).font(.system(size: 12, weight: .medium))
-                Text(detail(choice)).font(.system(size: 10)).foregroundStyle(.secondary)
+                Text(choice.detail).font(.system(size: 10)).foregroundStyle(.secondary)
                 Text(status(choice)).font(.system(size: 10)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if model.isInstalled(choice) {
@@ -81,16 +82,9 @@ struct ASRModelsSection: View {
         }
     }
 
-    private func detail(_ choice: ASRModelChoice) -> String {
-        let device = model.snapshot?.worker?.models?.first(where: { $0.model == choice.id })?.device
-        let label = device.map { $0.lowercased().contains("ane") ? "Apple Neural Engine" : $0 }
-        return label.map { choice.detail + " · " + $0 } ?? choice.detail
-    }
-
     private func status(_ choice: ASRModelChoice) -> String {
         if model.isInstalled(choice) {
-            let installed = choice == .gigaamV4RNNT ? L("asr.gigaam.imported") : L("asr.installed")
-            let label = installed + (model.selectedASRModelID == choice.id ? " · " + L("asr.default") : "")
+            let label = L("asr.installed") + (model.selectedASRModelID == choice.id ? " · " + L("asr.default") : "")
             if model.running {
                 let current = model.snapshot?.worker?.models?.first(where: { $0.model == choice.id })
                 let state = current?.loading == true ? L("model.loading")
