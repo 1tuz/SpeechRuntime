@@ -4,9 +4,11 @@ Patch base: `1tuz/SpeechRuntime` commit
 `5c116530c5f20834ba0b915a1fe633d9f5eb11d7`.
 
 The worker depends on the pinned `1tuz/wavo` fork at commit
-`9d7a02c969a6e5791c3f413e14fa0e64d884687b` (branch `codex/gigaam-v4`). This fork
+`4f98318b2d6ea0b8dc2ffda07e3c4e8a5ad8ff19` (branch `codex/gigaam-v4`). This fork
 commit is based on upstream Wavo v0.6.0, commit
-`085e861993c5a143577c2772517f941f43f3b13e`, and contains the GigaAM-v4 patch.
+`085e861993c5a143577c2772517f941f43f3b13e`, and contains the GigaAM-v4 patch
+plus `Model::align_words`, the CTC Viterbi word alignment behind
+`POST /v1/audio/align`. The earlier pin `9d7a02c9…` carries only GigaAM-v4.
 GitHub Actions fetches the pinned commit into the sibling `../wavo` before
 building. The build does not depend on an uncommitted local patch or a moving
 branch name.
@@ -16,9 +18,9 @@ For a clean local checkout, prepare the sibling Wavo directory:
 ```sh
 git init ../wavo
 git -C ../wavo remote add origin https://github.com/1tuz/wavo.git
-git -C ../wavo fetch --depth=1 origin 9d7a02c969a6e5791c3f413e14fa0e64d884687b
+git -C ../wavo fetch --depth=1 origin 4f98318b2d6ea0b8dc2ffda07e3c4e8a5ad8ff19
 git -C ../wavo checkout --detach FETCH_HEAD
-test "$(git -C ../wavo rev-parse HEAD)" = 9d7a02c969a6e5791c3f413e14fa0e64d884687b
+test "$(git -C ../wavo rev-parse HEAD)" = 4f98318b2d6ea0b8dc2ffda07e3c4e8a5ad8ff19
 ```
 
 `runtime/worker/Cargo.toml` uses that exact relative path with version `0.6.0`;

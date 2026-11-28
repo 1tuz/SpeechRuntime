@@ -104,6 +104,40 @@ public enum Audio {
         }
         return Decoded(samples: samples, sampleRate: Double(rate))
     }
+
+    /// Canonical 44-byte RIFF/WAVE header around 16-bit little-endian mono PCM.
+    /// Samples are clamped to [-1, 1] before the 32_767 scaling, so an
+    /// out-of-range float never wraps into the opposite polarity.
+    public static func wav16(samples: [Float], sampleRate: Int) -> Data {
+        var pcm = Data()
+        pcm.reserveCapacity(samples.count * 2)
+        for sample in samples {
+            let clamped = sample < -1 ? Float(-1) : (sample > 1 ? Float(1) : sample)
+            let value = Int16((clamped * 32_767).rounded())
+            withUnsafeBytes(of: value.littleEndian) { pcm.append(contentsOf: $0) }
+        }
+        var wav = Data()
+        let total = 36 + pcm.count
+        func append(_ text: String) { wav.append(contentsOf: Array(text.utf8)) }
+        func appendU16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { wav.append(contentsOf: $0) } }
+        func appendU32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { wav.append(contentsOf: $0) } }
+        append("RIFF"); appendU32(UInt32(total)); append("WAVE")
+        append("fmt "); appendU32(16); appendU16(1); appendU16(1)
+        appendU32(UInt32(sampleRate)); appendU32(UInt32(sampleRate * 2)); appendU16(2); appendU16(16)
+        append("data"); appendU32(UInt32(pcm.count))
+        wav.append(pcm)
+        return wav
+    }
+
+    /// Base64 of little-endian float32 samples: the wire form of enhancement output.
+    public static func encodeF32LE(_ samples: [Float]) -> String {
+        var data = Data(capacity: samples.count * 4)
+        for sample in samples {
+            var bits = sample.bitPattern.littleEndian
+            withUnsafeBytes(of: &bits) { data.append(contentsOf: $0) }
+        }
+        return data.base64EncodedString()
+    }
 }
 
 extension Data {

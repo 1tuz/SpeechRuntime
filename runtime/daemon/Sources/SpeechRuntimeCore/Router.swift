@@ -10,6 +10,7 @@ public struct Router: Sendable {
     public let idle: IdlePolicy
     public let tts: TtsHost
     public let voices: VoiceStore
+    public let enhance: EnhanceHost
     public let diarization = DiarizationHost()
     public let startedAt = Date()
     public let log: @Sendable (String) -> Void
@@ -23,6 +24,7 @@ public struct Router: Sendable {
         idle: IdlePolicy,
         tts: TtsHost = TtsHost(binaryPath: "", log: { _ in }),
         voices: VoiceStore = VoiceStore(),
+        enhance: EnhanceHost = EnhanceHost(binaryPath: "", log: { _ in }),
         configURL: URL? = nil,
         log: @escaping @Sendable (String) -> Void
     ) {
@@ -32,6 +34,7 @@ public struct Router: Sendable {
         self.idle = idle
         self.tts = tts
         self.voices = voices
+        self.enhance = enhance
         self.selection = ModelSelection(model: config().defaultModel, configURL: configURL)
         self.log = log
     }
@@ -50,8 +53,14 @@ public struct Router: Sendable {
             case ("POST", "/v1/models/select"): return try await selectModel(request)
             case ("POST", "/v1/audio/transcriptions"): return try await transcribe(request)
             case ("POST", "/v1/audio/turn"): return try await turn(request)
-            case ("GET", "/v1/audio/features"): return audioFeatures()
+            case ("GET", "/v1/audio/features"): return await audioFeatures()
             case ("POST", "/v1/audio/diarization"): return try await diarize(request)
+            case ("POST", "/v1/audio/align"): return try await align(request)
+            case ("POST", "/v1/audio/enhance"): return try await enhance(request)
+            case ("POST", "/v1/enhance/streams"): return try await enhanceStreamOpen(request)
+            case ("POST", "/v1/enhance/streams/audio"): return try await enhanceStreamAudio(request)
+            case ("POST", "/v1/enhance/streams/end"): return try await enhanceStreamEnd(request)
+            case ("DELETE", "/v1/enhance/streams"): return try await enhanceStreamCancel(request)
             case ("POST", "/v1/streams"): return try await openStream(request)
             case ("POST", "/v1/streams/audio"): return try await streamAudio(request)
             case ("POST", "/v1/streams/end"): return try await endStream(request)
@@ -98,6 +107,7 @@ public struct Router: Sendable {
             // `rusage` for its pid are not visible from the daemon without a task port, so
             // copying them here is the only way `/health` can show the child's footprint.
             workerState["memory"] = stats["memory"] ?? [:]
+            if let optional = stats["optional_models"] { workerState["optional_models"] = optional }
             workerState["generation"] = await worker.generation
         } catch {
             workerState["error"] = "\(error)"
@@ -123,6 +133,7 @@ public struct Router: Sendable {
             "default_model": (await selection.model) as Any? ?? NSNull(),
             "streams": await sessions.activeCount(),
             "tts": (try? await tts.stats()) ?? ["loaded": false],
+            "enhancement": await enhance.stats(),
         ])
     }
 
@@ -151,11 +162,30 @@ public struct Router: Sendable {
         return result
     }
 
-    /// Per-route cap for POST /v1/audio/diarization only. A meeting WAV is sent as base64
-    /// inside JSON, so 4/3 expansion applies: 128 MiB of raw body allows ~96 MiB WAV, about
-    /// 50 minutes of 16 kHz mono 16-bit PCM (32 KiB/s). The global 256 MiB body cap and the
-    /// timeouts of every other route stay untouched.
+    /// Per-route caps for the audio-carrying optional routes. A one-shot
+    /// enhancement, a stream push and a meeting WAV are sent as base64 inside
+    /// JSON, so 4/3 expansion applies: 128 MiB of raw body allows ~96 MiB of
+    /// audio, which covers the 600 s one-shot limit with headroom. Alignment
+    /// is capped at 25 s, so a 32 MiB body is ample. The global 256 MiB body
+    /// cap and the timeouts of every other route stay untouched.
     static let diarizationBodyBytes = 128 * 1024 * 1024
+    static let enhanceBodyBytes = 128 * 1024 * 1024
+    static let alignBodyBytes = 32 * 1024 * 1024
+
+    /// The body cap a route's `Content-Length` is checked against at parse time,
+    /// before the body even arrives.
+    static func bodyLimit(for method: String, path: String) -> Int {
+        switch (method, path) {
+        case ("POST", "/v1/audio/diarization"):
+            return diarizationBodyBytes
+        case ("POST", "/v1/audio/enhance"), ("POST", "/v1/enhance/streams/audio"):
+            return enhanceBodyBytes
+        case ("POST", "/v1/audio/align"):
+            return alignBodyBytes
+        default:
+            return HTTPServer.Limits.bodyBytes
+        }
+    }
 
     // MARK: - Text postprocess
 
@@ -261,6 +291,19 @@ public struct Router: Sendable {
         guard let model = body["model"] as? String else {
             throw RuntimeError.message("field \"model\" is required")
         }
+        // Optional resident models are unloadable by name even though they are
+        // not declared in `models`; anything else must still fail explicitly.
+        if model == EnhanceHost.modelName {
+            return .json(["model": model, "result": try await enhance.unload()])
+        }
+        if model == "smart-turn" || model == "gigaam-multilingual-ctc" {
+            do {
+                return .json(["model": model, "result": try await worker.unload(model: model)])
+            } catch let error as RuntimeError where error.description.contains("is not loaded") {
+                // Nothing was resident: the documented idempotent answer.
+                return .json(["model": model, "result": ["unloaded": model, "loaded": false]])
+            }
+        }
         guard config().models[model] != nil else {
             throw RuntimeError.message("unknown model \(model)")
         }
@@ -307,12 +350,42 @@ public struct Router: Sendable {
 
     /// Availability of operations backed by optional model assets, so a client
     /// reads the truth from the listing instead of discovering it by failure.
-    private func audioFeatures() -> HTTPResponse {
-        .json([
+    /// `available` always comes from the files on disk, never a constant.
+    private func audioFeatures() async -> HTTPResponse {
+        let alignmentPath = alignmentToolchain().model
+        let optional = (try? await worker.stats())?["optional_models"] as? [[String: Any]] ?? []
+        func loaded(_ model: String) -> Bool {
+            optional.first { $0["model"] as? String == model }?["loaded"] as? Bool ?? false
+        }
+        let turnModel = "smart-turn"
+        let alignmentModel = "gigaam-multilingual-ctc"
+        let bundle = enhancementBundle()
+        return .json([
             "turn_detection": [
                 "available": FileManager.default.fileExists(atPath: Paths.smartTurnModel.path),
+                "loaded": loaded(turnModel),
                 "model": "smart-turn-v3.2",
                 "window_ms": 8000,
+            ] as [String: Any],
+            "word_alignment": [
+                "available": FileManager.default.fileExists(atPath: alignmentPath),
+                "loaded": loaded(alignmentModel),
+                "model": alignmentModel,
+                "engine": "GigaAM Multilingual CTC",
+                "backend": config().alignmentBackend,
+                "resolution_ms": 40,
+                "max_audio_ms": 25000,
+                "languages": ["ru", "en", "kk", "ky", "uz"],
+            ] as [String: Any],
+            "enhancement": [
+                "available": FileManager.default.isExecutableFile(atPath: enhance.binaryPath)
+                    && EnhanceHost.isModelAvailable(bundle),
+                "loaded": (await enhance.stats()["loaded"] as? Bool) ?? false,
+                "model": EnhanceHost.modelName,
+                "engine": EnhanceHost.engine,
+                "sample_rate": 16000,
+                "max_audio_ms": 600_000,
+                "streaming": true,
             ] as [String: Any],
         ])
     }
@@ -338,6 +411,234 @@ public struct Router: Sendable {
         payload["wall_ms"] = Int(Date().timeIntervalSince(started) * 1000)
         log("turn audio_ms=\(audio.samples.count * 1000 / 16_000) complete=\(payload["is_turn_complete"] ?? "?")")
         return .json(payload)
+    }
+
+    // MARK: - Forced alignment (explicit optional operation, never on the ASR path)
+
+    /// Resolves the forced-alignment model and backend: an explicit `alignment`
+    /// config wins, otherwise the managed optional component.
+    private func alignmentToolchain() -> (model: String, backend: String) {
+        let settings = config()
+        let model = settings.alignmentModel.isEmpty ? Paths.alignmentModel.path : settings.alignmentModel
+        return (model, settings.alignmentBackend)
+    }
+
+    /// Word timestamps for an existing transcript over the client's audio. Every
+    /// guard runs before any worker IPC, so a bad request never reaches the model.
+    private func align(_ request: HTTPRequest) async throws -> HTTPResponse {
+        let body = try Self.body(request, limit: Self.alignBodyBytes)
+        let model = body["model"] as? String ?? "gigaam-multilingual-ctc"
+        guard model == "gigaam-multilingual-ctc" else {
+            throw RuntimeError.message("unknown alignment model \(model); use gigaam-multilingual-ctc")
+        }
+        let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !text.isEmpty else { throw RuntimeError.message("field \"text\" is required") }
+        guard text.count <= 4000 else {
+            throw RuntimeError.message("text is longer than 4000 characters")
+        }
+        let toolchain = alignmentToolchain()
+        guard ["auto", "cpu", "gpu", "ane"].contains(toolchain.backend) else {
+            throw RuntimeError.message("alignment.backend must be auto, cpu, gpu or ane")
+        }
+        let audioBytes = try audioData(request, body: body, field: "audio_base64")
+        let audio = try Audio.decode(body: audioBytes, rawFormat: body["sample_format"] as? String)
+        if abs(audio.sampleRate - Audio.sampleRate) > 1 {
+            throw RuntimeError.message("audio is \(Int(audio.sampleRate)) Hz; send 16000 Hz")
+        }
+        guard !audio.samples.isEmpty else { throw RuntimeError.message("empty audio") }
+        let audioMs = audio.samples.count * 1000 / 16_000
+        guard audioMs <= 25_000 else {
+            throw RuntimeError.message("audio is \(audioMs) ms; word alignment takes at most 25000 ms")
+        }
+        guard FileManager.default.fileExists(atPath: toolchain.model) else {
+            throw RuntimeError.message("alignment model is not installed; install the optional component")
+        }
+        let started = Date()
+        var payload = try await worker.align(
+            pcm: audio.samples, text: text, model: model, path: toolchain.model, backend: toolchain.backend)
+        payload["wall_ms"] = Int(Date().timeIntervalSince(started) * 1000)
+        payload["resolution_ms"] = 40
+        log("align words=\((payload["words"] as? [[String: Any]])?.count ?? 0) audio_ms=\(audioMs) wall_ms=\(payload["wall_ms"] ?? 0)")
+        return .json(payload)
+    }
+
+    // MARK: - Speech enhancement (explicit optional operation, never on the ASR path)
+
+    /// Resolves the LocalVQE bundle: an explicit `enhancement.model` config wins,
+    /// otherwise the managed optional component.
+    private func enhancementBundle() -> URL {
+        let configured = config().enhancementModel
+        return configured.isEmpty
+            ? Paths.localVqeModel
+            : URL(fileURLWithPath: configured, isDirectory: true)
+    }
+
+    /// Availability guards shared by the one-shot and streaming enhancement
+    /// routes, always before any IPC: the sidecar binary and the pinned bundle
+    /// are optional components, so their absence is an explicit 400.
+    private func guardEnhancementAvailable(_ bundle: URL) throws {
+        guard FileManager.default.isExecutableFile(atPath: enhance.binaryPath) else {
+            throw RuntimeError.message(
+                "speech enhancement sidecar not found at \(enhance.binaryPath); reinstall the application or set enhancement.binary")
+        }
+        guard EnhanceHost.isModelAvailable(bundle) else {
+            throw RuntimeError.message("LocalVQE model is not installed; install the optional component")
+        }
+    }
+
+    /// True when a JSON `Content-Type` selects the base64 fields inside the body;
+    /// otherwise the raw body itself is the audio.
+    private static func isJSONBody(_ request: HTTPRequest) -> Bool {
+        request.headers["content-type"]?.lowercased().contains("json") ?? false
+    }
+
+    /// Decodes the audio field of the enhancement routes. Raw bodies pass through
+    /// even when empty, so the shared decoder produces the usual "empty audio".
+    private func audioData(_ request: HTTPRequest, body: [String: Any], field: String) throws -> Data {
+        if Self.isJSONBody(request) {
+            guard let encoded = body[field] as? String, let data = Data(base64Encoded: encoded) else {
+                throw RuntimeError.message("field \"\(field)\" is required")
+            }
+            return data
+        }
+        return request.body
+    }
+
+    /// Optional counterpart: absent in a raw body, and a JSON `null` counts as absent.
+    /// A present but undecodable field is an error, never a silent "no reference":
+    /// dropping it would quietly turn echo cancellation into plain denoising.
+    private func optionalAudioData(_ request: HTTPRequest, body: [String: Any], field: String) throws -> Data? {
+        guard Self.isJSONBody(request) else { return nil }
+        guard let value = body[field], !(value is NSNull) else { return nil }
+        guard let encoded = value as? String, let data = Data(base64Encoded: encoded) else {
+            throw RuntimeError.message("field \"\(field)\" is not valid base64")
+        }
+        return data
+    }
+
+    /// Sample format follows the audio form: a JSON `sample_format` field for the
+    /// base64 form, the `X-Sample-Format` header for a raw body.
+    private func sampleFormat(_ request: HTTPRequest, body: [String: Any]) -> String? {
+        if Self.isJSONBody(request) {
+            return body["sample_format"] as? String
+        }
+        return request.headers["x-sample-format"]
+    }
+
+    /// The sidecar requires matching lengths: a short reference is zero-padded, a
+    /// long one truncated, so a client never has to.
+    static func alignedReference(_ reference: [Float]?, to mic: [Float]) -> [Float]? {
+        guard let reference else { return nil }
+        if reference.count == mic.count { return reference }
+        if reference.count > mic.count { return Array(reference.prefix(mic.count)) }
+        return reference + [Float](repeating: 0, count: mic.count - reference.count)
+    }
+
+    private func enhance(_ request: HTTPRequest) async throws -> HTTPResponse {
+        // A JSON Content-Type selects the base64 form; otherwise the raw body
+        // *is* the audio and there is no JSON to parse.
+        let body = Self.isJSONBody(request) ? try Self.body(request, limit: Self.enhanceBodyBytes) : [:]
+        let model = body["model"] as? String ?? EnhanceHost.modelName
+        guard model == EnhanceHost.modelName else {
+            throw RuntimeError.message("unknown enhancement model \(model); use local-vqe")
+        }
+        let micBytes = try audioData(request, body: body, field: "mic_base64")
+        let mic = try Audio.decode(body: micBytes, rawFormat: sampleFormat(request, body: body))
+        if abs(mic.sampleRate - Audio.sampleRate) > 1 {
+            throw RuntimeError.message("audio is \(Int(mic.sampleRate)) Hz; send 16000 Hz")
+        }
+        guard !mic.samples.isEmpty else { throw RuntimeError.message("empty audio") }
+        let audioMs = mic.samples.count * 1000 / 16_000
+        guard mic.samples.count <= EnhanceHost.maxOneShotSamples else {
+            throw RuntimeError.message("audio is \(audioMs) ms; the limit is 600000 ms")
+        }
+        var reference: [Float]?
+        if let referenceBytes = try optionalAudioData(request, body: body, field: "reference_base64") {
+            let decoded = try Audio.decode(body: referenceBytes, rawFormat: sampleFormat(request, body: body))
+            if abs(decoded.sampleRate - Audio.sampleRate) > 1 {
+                throw RuntimeError.message("audio is \(Int(decoded.sampleRate)) Hz; send 16000 Hz")
+            }
+            reference = Self.alignedReference(decoded.samples, to: mic.samples)
+        }
+        let bundle = enhancementBundle()
+        try guardEnhancementAvailable(bundle)
+        let started = Date()
+        let result = try await enhance.enhance(mic: mic.samples, reference: reference, bundle: bundle)
+        let wav = Audio.wav16(samples: result.samples, sampleRate: 16_000)
+        log("enhance audio_ms=\(audioMs) reference=\(reference != nil) inference_ms=\(result.inferenceMs)")
+        return .json([
+            "model": model,
+            "engine": EnhanceHost.engine,
+            "audio_base64": wav.base64EncodedString(),
+            "sample_rate": 16000,
+            "sample_format": "wav",
+            "audio_ms": audioMs,
+            "inference_ms": result.inferenceMs,
+            "wall_ms": Int(Date().timeIntervalSince(started) * 1000),
+            "echo_cancellation": reference != nil,
+        ])
+    }
+
+    private func enhanceStreamOpen(_ request: HTTPRequest) async throws -> HTTPResponse {
+        let body = try Self.body(request)
+        let model = body["model"] as? String ?? EnhanceHost.modelName
+        guard model == EnhanceHost.modelName else {
+            throw RuntimeError.message("unknown enhancement model \(model); use local-vqe")
+        }
+        let bundle = enhancementBundle()
+        try guardEnhancementAvailable(bundle)
+        let id = try await enhance.streamOpen(bundle: bundle)
+        return .json(["stream": id, "model": model])
+    }
+
+    private func enhanceStreamAudio(_ request: HTTPRequest) async throws -> HTTPResponse {
+        let id = try streamID(request)
+        let body = Self.isJSONBody(request) ? try Self.body(request, limit: Self.enhanceBodyBytes) : [:]
+        let micBytes = try audioData(request, body: body, field: "mic_base64")
+        let mic = try Audio.decode(body: micBytes, rawFormat: sampleFormat(request, body: body))
+        if abs(mic.sampleRate - Audio.sampleRate) > 1 {
+            throw RuntimeError.message("audio is \(Int(mic.sampleRate)) Hz; send 16000 Hz")
+        }
+        guard !mic.samples.isEmpty else { throw RuntimeError.message("empty audio") }
+        let audioMs = mic.samples.count * 1000 / 16_000
+        guard mic.samples.count <= EnhanceHost.maxPushSamples else {
+            throw RuntimeError.message("audio is \(audioMs) ms; the limit is 60000 ms")
+        }
+        var reference: [Float]?
+        if let referenceBytes = try optionalAudioData(request, body: body, field: "reference_base64") {
+            let decoded = try Audio.decode(body: referenceBytes, rawFormat: sampleFormat(request, body: body))
+            if abs(decoded.sampleRate - Audio.sampleRate) > 1 {
+                throw RuntimeError.message("audio is \(Int(decoded.sampleRate)) Hz; send 16000 Hz")
+            }
+            reference = Self.alignedReference(decoded.samples, to: mic.samples)
+        }
+        let result = try await enhance.streamAudio(id: id, mic: mic.samples, reference: reference)
+        return .json([
+            "stream": id,
+            "samples_base64": Audio.encodeF32LE(result.samples),
+            "sample_format": "f32le",
+            "samples": result.samples.count,
+            "audio_ms": audioMs,
+            "inference_ms": result.inferenceMs,
+        ])
+    }
+
+    private func enhanceStreamEnd(_ request: HTTPRequest) async throws -> HTTPResponse {
+        let id = try streamID(request)
+        let samples = try await enhance.streamEnd(id: id)
+        return .json([
+            "stream": id,
+            "samples_base64": Audio.encodeF32LE(samples),
+            "sample_format": "f32le",
+            "samples": samples.count,
+            "ended": true,
+        ])
+    }
+
+    private func enhanceStreamCancel(_ request: HTTPRequest) async throws -> HTTPResponse {
+        let id = try streamID(request)
+        await enhance.streamCancel(id: id)
+        return .json(["stream": id, "cancelled": true])
     }
 
     // MARK: - Post-transcription diarization (never on the ASR/streaming path)
@@ -675,6 +976,15 @@ public struct Router: Sendable {
     }
 
     static func body(_ request: HTTPRequest) throws -> [String: Any] {
+        try body(request, limit: HTTPServer.Limits.bodyBytes)
+    }
+
+    /// Parses the JSON object body, refusing payloads past the route's cap with
+    /// the same wording the diarization route uses.
+    static func body(_ request: HTTPRequest, limit: Int) throws -> [String: Any] {
+        guard request.body.count <= limit else {
+            throw RuntimeError.message("request body is \(request.body.count) bytes; the limit is \(limit)")
+        }
         guard !request.body.isEmpty else { return [:] }
         guard let object = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any] else {
             throw RuntimeError.message("request body must be a JSON object")

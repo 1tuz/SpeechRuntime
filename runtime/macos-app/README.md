@@ -18,6 +18,8 @@ The existing Swift daemon, Rust worker, endpoints and inference implementation r
 - Parakeet Ultra Q8_0 as the only model in the application's generated configuration.
 - Pinned model download, streaming progress, publisher LFS SHA-256 verification, cached receipt,
   reuse of an existing matching Hugging Face cache, and a bundled wavo preparation helper.
+- Bundled **sr-enhance** sidecar: the LocalVQE enhancement backend (noise, reverb
+  and echo reduction) served by the daemon at `POST /v1/audio/enhance`.
 - `.app` and `.dmg` build, optional Developer ID signing, local installation script.
 
 ## Build and install
@@ -81,6 +83,7 @@ Speech Runtime.app/Contents/MacOS/
   speech-runtime       # existing daemon
   sr-worker            # existing worker
   sr-model-prepare     # one-shot setup helper, same wavo/Cargo.lock
+  sr-enhance           # enhancement sidecar (LocalVQE backend)
   sr                   # existing CLI
 
 ~/Library/Application Support/SpeechRuntime/
@@ -88,6 +91,8 @@ Speech Runtime.app/Contents/MacOS/
   token                # existing local API credential, never shown/copied by UI
   Models/parakeet-ultra-Q8_0.gguf
   parakeet-receipt.json
+  OptionalModels/forced-alignment-gigaam-multilingual-large-ctc-Q8_0.gguf
+  OptionalModels/local-vqe/localvqe-v1.3-4.8M-16ms.mlmodelc/
   com.speechruntime.agent.plist
   daemon.log
 ```
@@ -171,22 +176,31 @@ See `SOURCES.md` for the ready-made APIs/components evaluated. No Keepresso sour
 
 ## Optional components
 
-The optional-models step and Settings section show Nemotron 3 Diarization and
-the separate Smart Turn, LocalVQE and word-alignment features. The latter three
-do not yet have an integrated inference backend. Experimental WeSpeaker weights
-remain on disk but are not managed through these screens.
+The optional-models step and Settings section manage Smart Turn, LocalVQE,
+forced alignment and Nemotron 3 Diarization; all four install pinned weights
+and have a working backend. Experimental WeSpeaker weights remain on disk but
+are not managed through these screens, and LS-EEND stays unavailable.
 
-The retained experimental asset definitions cover two pinned ONNX weight files:
+- Smart Turn v3.2 is served by `POST /v1/audio/turn` from its pinned CPU ONNX
+  weights (8,679,182 bytes, SHA-256 `2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f`).
+- Forced alignment is served by `POST /v1/audio/align` from the pinned
+  GigaAM Multilingual CTC GGUF, installed as
+  `OptionalModels/forced-alignment-gigaam-multilingual-large-ctc-Q8_0.gguf`
+  (711,746,112 bytes, SHA-256 `db9dc408b9afaafbecc062d2b00a33038db86e212098ce1b3732c6e453e2d4c9`).
+- LocalVQE is served by `POST /v1/audio/enhance` through the bundled `sr-enhance`
+  sidecar, reading the managed four-file Core ML bundle installed under
+  `OptionalModels/local-vqe/` with its sibling `local-vqe.lock`.
 
-- Smart Turn v3.2 CPU, 8,679,182 bytes, SHA-256 `2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f`.
-- WeSpeaker ResNet34-LM, 26,530,309 bytes, SHA-256 `7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068`.
+WeSpeaker and LS-EEND remain without an inference backend; downloading their
+weights still does not enable them. Removing a component with a resident model
+(Smart Turn, forced alignment, LocalVQE) first asks the daemon to unload that
+model, best effort: a stopped daemon or an unknown model name never blocks removal.
+After an app update the running daemon is still the previous version until the
+service is turned off and on again; until then the new endpoints answer 404 and
+the cards only manage files.
 
 Existing assets remain in `~/Library/Application Support/SpeechRuntime/OptionalModels/`,
 distinct from the Parakeet model and its receipt. Hiding their cards does not delete them.
-
-**Important:** The current daemon/worker has **no** Smart Turn or WeSpeaker inference
-implementation or API capability. LocalVQE, LS-EEND and forced alignment also
-remain unimplemented. Simply downloading weights does not enable those capabilities.
 
 Nemotron 3 Diarization is a separate optional component. Its install action downloads
 Wavo 0.6.0 and the Nemotron GGUF, verifies both, and keeps them outside the app bundle.

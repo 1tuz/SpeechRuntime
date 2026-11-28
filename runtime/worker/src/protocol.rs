@@ -57,6 +57,19 @@ pub enum Request {
         /// base64 of little-endian f32 samples, 16 kHz mono.
         pcm: String,
     },
+    /// Force-align a caller-supplied transcript to audio with the pinned CTC model. Explicit
+    /// operation: it never participates in transcription or session endpointing.
+    Align {
+        #[serde(default)]
+        id: Option<u64>,
+        model: String,
+        path: String,
+        #[serde(default)]
+        backend: Option<String>,
+        /// base64 of little-endian f32 samples, 16 kHz mono.
+        pcm: String,
+        text: String,
+    },
     SessionOpen {
         #[serde(default)]
         id: Option<u64>,
@@ -171,5 +184,24 @@ mod tests {
         assert!(cfg.source.is_none());
         assert_eq!(cfg.enter_threshold, SessionConfig::default().enter_threshold);
         assert_eq!(cfg.max_utterance_ms, SessionConfig::default().max_utterance_ms);
+    }
+
+    #[test]
+    fn align_request_deserializes() {
+        let req: Request = serde_json::from_str(
+            r#"{"op":"align","id":7,"model":"m","path":"/x.gguf","backend":"gpu","pcm":"AAAA","text":"hi"}"#,
+        )
+        .expect("valid request");
+        match req {
+            Request::Align { id, model, path, backend, pcm, text } => {
+                assert_eq!(id, Some(7));
+                assert_eq!(model, "m");
+                assert_eq!(path, "/x.gguf");
+                assert_eq!(backend.as_deref(), Some("gpu"));
+                assert_eq!(pcm, "AAAA");
+                assert_eq!(text, "hi");
+            }
+            other => panic!("expected align, got {other:?}"),
+        }
     }
 }

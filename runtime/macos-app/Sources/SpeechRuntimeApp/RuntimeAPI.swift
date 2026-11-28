@@ -21,6 +21,9 @@ actor RuntimeAPI {
     func selectModel(_ model: String) async throws {
         _ = try await send("/v1/models/select", body: ["model": model], timeout: 180)
     }
+    func unloadModel(_ model: String) async throws {
+        _ = try await send("/v1/models/unload", body: ["model": model])
+    }
     private func send(_ path: String, body: [String: String]? = nil,
                       authenticated: Bool = true, timeout: TimeInterval = 8) async throws -> Data {
         var request = URLRequest(url: Self.endpoint.appendingPathComponent(String(path.dropFirst())))

@@ -5,9 +5,10 @@ import Foundation
 import RuntimeUIModel
 
 /// Download manager for *optional weight files*, not a pretend inference backend.
-/// The current daemon does not load these; a future driver must opt in explicitly.
-/// The Nemotron diarization entry is a managed two-asset install (executable +
-/// GGUF) with its own flock lifecycle; see NemotronManagedInstall.
+/// Smart Turn, forced alignment and LocalVQE have daemon inference backends;
+/// WeSpeaker and LS-EEND still do not. The managed installs (Nemotron
+/// diarization, LocalVQE) carry their own flock lifecycle; see
+/// NemotronManagedInstall and LocalVqeManagedInstall.
 @MainActor
 final class OptionalComponentsStore: ObservableObject {
     enum Status: Equatable {
@@ -19,11 +20,15 @@ final class OptionalComponentsStore: ObservableObject {
 
     @Published private(set) var statuses: [OptionalComponent: Status] = [:]
     private var downloads: [OptionalComponent: Task<Void, Never>] = [:]
+    /// Removals in flight; a second remove for the same component is ignored.
+    private var removals: [OptionalComponent: Task<Void, Never>] = [:]
+    private let api = RuntimeAPI()
     private let directory = AppPaths.support.appendingPathComponent("OptionalModels", isDirectory: true)
 
     init() {
         for component in OptionalComponent.allCases {
-            statuses[component] = (component.asset == nil && component != .nemotronDiarization) ? .unavailable : .checking
+            statuses[component] = (component.asset == nil && component != .nemotronDiarization
+                && component != .localVQE) ? .unavailable : .checking
         }
         Task { await scan() }
     }
@@ -37,6 +42,12 @@ final class OptionalComponentsStore: ObservableObject {
                 // The canonical managed paths decide, never a file name alone:
                 // both files must exist and hash-match the pins.
                 statuses[component] = await NemotronManagedInstall.isComplete() ? .installed : .absent
+                continue
+            }
+            if component == .localVQE {
+                // Same managed rule as Nemotron: the canonical bundle must
+                // contain exactly the pinned files and hash-match every pin.
+                statuses[component] = await LocalVqeManagedInstall.isComplete() ? .installed : .absent
                 continue
             }
             guard let asset = component.asset else { continue }
@@ -68,6 +79,30 @@ final class OptionalComponentsStore: ObservableObject {
                 guard let self else { return }
                 do {
                     try await NemotronManagedInstall.install { [weak self] fraction in
+                        Task { @MainActor in
+                            guard let self, case .downloading = self.status(component) else { return }
+                            self.statuses[component] = .downloading(min(1, max(0, fraction ?? 0)))
+                        }
+                    }
+                    statuses[component] = .installed
+                } catch {
+                    // Lock contention with the daemon means "try later", not broken.
+                    statuses[component] = Task.isCancelled ? .absent : .failed(error.localizedDescription)
+                }
+                downloads[component] = nil
+            }
+            return
+        }
+        if component == .localVQE {
+            guard LocalVqeSpec.isPinned else {
+                statuses[component] = .failed(L("optional.error.integrity"))
+                return
+            }
+            statuses[component] = .downloading(0)
+            downloads[component] = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    try await LocalVqeManagedInstall.install { [weak self] fraction in
                         Task { @MainActor in
                             guard let self, case .downloading = self.status(component) else { return }
                             self.statuses[component] = .downloading(min(1, max(0, fraction ?? 0)))
@@ -124,11 +159,26 @@ final class OptionalComponentsStore: ObservableObject {
         downloads[component]?.cancel()
     }
 
-    /// Removal is confined to this component's known locations. Nemotron removal
-    /// holds the shared flock, so it never deletes files under a running daemon.
-    /// Other optional assets have no live inference consumers in this patch.
+    /// Removal is confined to this component's known locations. Managed removals
+    /// (Nemotron, LocalVQE) hold the shared flock, so they never delete files
+    /// under a running daemon. Components with a resident daemon model are
+    /// asked to unload it first (best effort: a stopped daemon or an unknown
+    /// model name never blocks removal). While a removal is in flight the
+    /// status is `.checking`; a second remove for the same component is ignored.
     func remove(_ component: OptionalComponent) {
-        guard downloads[component] == nil else { return }
+        guard removals[component] == nil, downloads[component] == nil else { return }
+        statuses[component] = .checking
+        removals[component] = Task { [weak self] in
+            guard let self else { return }
+            defer { removals[component] = nil }
+            if let resident = component.residentModel {
+                try? await api.unloadModel(resident)
+            }
+            performRemoval(component)
+        }
+    }
+
+    private func performRemoval(_ component: OptionalComponent) {
         if component == .nemotronDiarization {
             // A failed removal keeps the files on disk: the error is surfaced
             // and the row stays on the retry-removal path, never a bogus
@@ -138,6 +188,18 @@ final class OptionalComponentsStore: ObservableObject {
                 statuses[component] = .absent
             } catch {
                 let filesRemain = FileManager.default.fileExists(atPath: NemotronManagedInstall.executable.path)
+                statuses[component] = filesRemain
+                    ? .removalFailed(error.localizedDescription)
+                    : .failed(error.localizedDescription)
+            }
+            return
+        }
+        if component == .localVQE {
+            do {
+                try LocalVqeManagedInstall.remove()
+                statuses[component] = .absent
+            } catch {
+                let filesRemain = FileManager.default.fileExists(atPath: LocalVqeManagedInstall.bundle.path)
                 statuses[component] = filesRemain
                     ? .removalFailed(error.localizedDescription)
                     : .failed(error.localizedDescription)

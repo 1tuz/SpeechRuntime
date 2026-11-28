@@ -233,7 +233,7 @@ enum NemotronManagedInstall {
         return task.terminationReason == .exit && task.terminationStatus == 0
     }
 
-    private static func fileMatches(_ url: URL, bytes: Int64, sha256 expected: String) throws -> Bool {
+    static func fileMatches(_ url: URL, bytes: Int64, sha256 expected: String) throws -> Bool {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         guard (attributes[.size] as? NSNumber)?.int64Value == bytes else { return false }
         let handle = try FileHandle(forReadingFrom: url)

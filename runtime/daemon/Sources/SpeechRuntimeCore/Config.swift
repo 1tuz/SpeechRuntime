@@ -50,6 +50,16 @@ public struct RuntimeConfig: Sendable {
     /// process serves every client of this runtime.
     public var ttsBinary: String = ""
     public var ttsModels: [String: TtsModelEntry] = [:]
+    /// Explicit GGUF override for forced alignment. Empty means the managed
+    /// optional component path.
+    public var alignmentModel: String = ""
+    public var alignmentBackend: String = "gpu"
+    /// NDJSON `sr-enhance` sidecar for speech enhancement. One process
+    /// serves every client of this runtime.
+    public var enhancementBinary: String = ""
+    /// Explicit `.mlmodelc` bundle-directory override. Empty means the
+    /// managed optional component path.
+    public var enhancementModel: String = ""
 
     /// Decodes with every top-level key optional: a partial JSON config falls
     /// back to the defaults above (synthesised Codable would require all keys
@@ -77,6 +87,14 @@ public struct RuntimeConfig: Sendable {
                 ttsModels = rawModels.mapValues(TtsModelEntry.init(jsonObject:))
             }
         }
+        if let alignment = jsonObject["alignment"] as? [String: Any] {
+            alignmentModel = alignment["model"] as? String ?? ""
+            alignmentBackend = alignment["backend"] as? String ?? "gpu"
+        }
+        if let enhancement = jsonObject["enhancement"] as? [String: Any] {
+            enhancementBinary = enhancement["binary"] as? String ?? ""
+            enhancementModel = enhancement["model"] as? String ?? ""
+        }
     }
 
     public static func load(at url: URL) throws -> RuntimeConfig {
@@ -103,6 +121,9 @@ public struct RuntimeConfig: Sendable {
         config.ttsBinary = (config.ttsBinary as NSString).expandingTildeInPath
         config.diarizationBinary = (config.diarizationBinary as NSString).expandingTildeInPath
         config.diarizationModel = (config.diarizationModel as NSString).expandingTildeInPath
+        config.alignmentModel = (config.alignmentModel as NSString).expandingTildeInPath
+        config.enhancementBinary = (config.enhancementBinary as NSString).expandingTildeInPath
+        config.enhancementModel = (config.enhancementModel as NSString).expandingTildeInPath
         return config
     }
 }
@@ -141,6 +162,26 @@ public enum Paths {
         optionalModels.appendingPathComponent("nemotron-diarization.lock")
     }
 
+    /// Managed single-file optional forced-alignment asset (GigaAM Multilingual CTC, Q8_0).
+    public static var alignmentModel: URL {
+        optionalModels.appendingPathComponent("forced-alignment-gigaam-multilingual-large-ctc-Q8_0.gguf")
+    }
+
+    /// Managed LocalVQE component: the compiled CoreML bundle lives inside this directory.
+    public static var localVqe: URL {
+        optionalModels.appendingPathComponent("local-vqe", isDirectory: true)
+    }
+
+    public static var localVqeModel: URL {
+        localVqe.appendingPathComponent("localvqe-v1.3-4.8M-16ms.mlmodelc", isDirectory: true)
+    }
+
+    /// Sibling of the component directory, held LOCK_EX|LOCK_NB by the daemon for
+    /// the whole time the model is resident so a publish or remove cannot race it.
+    public static var localVqeLock: URL {
+        optionalModels.appendingPathComponent("local-vqe.lock")
+    }
+
     public static var log: URL { support.appendingPathComponent("daemon.log") }
 
     public static func workerBinary() -> String {
@@ -153,5 +194,19 @@ public enum Paths {
         }
         let directory = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
         return directory.appendingPathComponent("sr-worker").path
+    }
+
+    /// Mirrors `workerBinary()`: env override, then the `.app` payload, then a
+    /// sibling of the daemon executable.
+    public static func enhanceBinary() -> String {
+        if let explicit = ProcessInfo.processInfo.environment["SPEECH_RUNTIME_ENHANCE_BINARY"] {
+            return explicit
+        }
+        let nextToDaemon = Bundle.main.bundlePath
+        if nextToDaemon.hasSuffix(".app") {
+            return nextToDaemon + "/Contents/MacOS/sr-enhance"
+        }
+        let directory = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        return directory.appendingPathComponent("sr-enhance").path
     }
 }

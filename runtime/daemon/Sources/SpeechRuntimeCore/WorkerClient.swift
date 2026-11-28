@@ -65,11 +65,16 @@ public actor WorkerClient {
     private var mutations: Set<String> = []
     private var mutationModels: [UInt64: (model: String, loading: Bool)] = [:]
     private var modelUses: [String: Int] = [:]
+    /// Last use of an optional model the worker keeps resident on its own (Smart
+    /// Turn, forced alignment). They are not declared ASR models, so they have no
+    /// `Resident`, but the idle monitor unloads them by the same rule.
+    private var optionalLastUse: [String: Date] = [:]
 
     static let loadTimeout: TimeInterval = 180
     static let unloadTimeout: TimeInterval = 30
     static let transcribeTimeout: TimeInterval = 300
     static let turnTimeout: TimeInterval = 60
+    static let alignTimeout: TimeInterval = 120
     static let openTimeout: TimeInterval = 10
     static let transcribeBudget: TimeInterval = 565
 
@@ -396,6 +401,23 @@ public actor WorkerClient {
                 log("idle unload of \(model) failed, will retry: \(error)")
             }
         }
+        // The same policy for the optional resident models: an aligner holds 712 MB of
+        // weights, so one call must not pin it in memory until the worker restarts.
+        for (model, lastUse) in optionalLastUse where !Task.isCancelled
+            && !busy.contains(model) && modelUses[model] == nil && unloads[model] == nil
+            && !mutations.contains(model) && Date().timeIntervalSince(lastUse) >= TimeInterval(seconds) {
+            do {
+                _ = try await unload(model: model)
+                optionalLastUse[model] = nil
+                log("unloaded idle optional model \(model) after \(seconds) s")
+            } catch {
+                if "\(error)".contains("is not loaded") {
+                    optionalLastUse[model] = nil  // nothing was resident (e.g. the worker restarted)
+                } else {
+                    log("idle unload of optional model \(model) failed, will retry: \(error)")
+                }
+            }
+        }
     }
 
     public func transcribe(
@@ -411,12 +433,31 @@ public actor WorkerClient {
     }
 
     /// End-of-turn decision. The worker loads and verifies the pinned model on the
-    /// first call and keeps it resident until `unload` or a worker restart.
+    /// first call and keeps it resident until `unload`, an idle unload or a worker restart.
     public func turn(pcm: [Float], model: String, path: String) async throws -> [String: Any] {
-        try await request(
-            ["op": "turn", "model": model, "path": path, "pcm": Self.encode(pcm)],
-            timeout: Self.turnTimeout
-        )
+        let generation = try liveGeneration()
+        return try await usingModel(model, generation: generation) {
+            let result = try await request(
+                ["op": "turn", "model": model, "path": path, "pcm": Self.encode(pcm)],
+                timeout: Self.turnTimeout)
+            optionalLastUse[model] = Date()
+            return result
+        }
+    }
+
+    /// Forced alignment. The worker verifies the pinned model on first use and keeps it
+    /// resident on its own thread until `unload`, an idle unload or a worker restart.
+    public func align(pcm: [Float], text: String, model: String, path: String, backend: String?) async throws -> [String: Any] {
+        var payload: [String: Any] = [
+            "op": "align", "model": model, "path": path, "pcm": Self.encode(pcm), "text": text,
+        ]
+        if let backend { payload["backend"] = backend }
+        let generation = try liveGeneration()
+        return try await usingModel(model, generation: generation) {
+            let result = try await request(payload, timeout: Self.alignTimeout)
+            optionalLastUse[model] = Date()
+            return result
+        }
     }
 
     func transcribeReady(
@@ -684,6 +725,7 @@ public actor WorkerClient {
         mutations.removeAll()
         mutationModels.removeAll()
         modelUses.removeAll()
+        optionalLastUse.removeAll()
     }
 
     private func failPending(_ message: String) {

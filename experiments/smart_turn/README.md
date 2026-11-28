@@ -1,6 +1,6 @@
 # Smart Turn v3.2 local inference spike
 
-This isolated experiment checks whether the pinned Smart Turn v3.2 CPU ONNX model can be run locally from Rust on macOS, and whether Rust preprocessing matches the pinned Pipecat Whisper-style feature extractor. It is not integrated into the Speech Runtime service or its endpointing path.
+This isolated experiment checks whether the pinned Smart Turn v3.2 CPU ONNX model can be run locally from Rust on macOS, and whether Rust preprocessing matches the pinned Pipecat Whisper-style feature extractor. It is not part of the endpointing path: since release 0.4.11 the daemon serves the same pinned model as the explicit endpoint `POST /v1/audio/turn` (worker module `runtime/worker/src/turn.rs`, a port of this extractor), and this directory keeps the reference extractor and its golden fixture.
 
 ## Verified model
 

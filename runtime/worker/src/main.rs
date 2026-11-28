@@ -11,10 +11,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Instant;
 
 use earshot::Detector;
 use serde_json::json;
 
+use sr_worker::align::{self, AlignHandle, Command};
 use sr_worker::batchsplit;
 use sr_worker::endpoint::{Endpointer, Event, FRAME};
 use sr_worker::engine::{EngineMsg, Kind, Meta, ModelHandle, Response, TokenOut};
@@ -44,6 +46,9 @@ struct Worker {
     model_configs: HashMap<String, (String, wavo::Backend)>,
     /// Smart Turn detectors, loaded on first use and dropped by `unload`.
     turn_models: HashMap<String, TurnModel>,
+    /// The forced-alignment thread, spawned on the first Align and kept until its
+    /// channel breaks; None until then, so an idle worker holds no thread.
+    aligner: Option<AlignHandle>,
     /// Client request id -> cancel flag of its job (or of its part group).
     client_jobs: HashMap<u64, Arc<AtomicBool>>,
     /// Split batch requests being reassembled: group id -> collected parts.
@@ -176,8 +181,25 @@ impl Worker {
                     })
                     .collect();
                 let ending = self.sessions.values().filter(|s| s.jobs.is_ending()).count();
+                let mut optional_models: Vec<_> = self
+                    .turn_models
+                    .keys()
+                    .map(|name| json!({"model": name, "loaded": true, "device": null, "queued": 0}))
+                    .collect();
+                if let Some(aligner) = &self.aligner {
+                    let snapshot = aligner.snapshot();
+                    optional_models.push(json!({
+                        "model": align::MODEL,
+                        "loaded": snapshot.loaded,
+                        "loading": snapshot.loading,
+                        "device": snapshot.device,
+                        "queued": snapshot.queued,
+                        "inflight": snapshot.inflight,
+                    }));
+                }
                 self.ok(id, json!({
                     "models": models,
+                    "optional_models": optional_models,
                     "sessions": self.sessions.len(),
                     "ending_sessions": ending,
                     "memory": sr_worker::mem::read_memory().to_json(),
@@ -187,6 +209,17 @@ impl Worker {
             Request::Unload { id, model } => {
                 if let Some(loaded) = self.turn_models.remove(&model) {
                     self.ok(id, json!({"unloaded": model, "sha256": loaded.detector.sha256()}));
+                    return;
+                }
+                if model == align::MODEL && self.aligner.as_ref().is_some_and(|a| a.is_busy()) {
+                    // The thread drops the model first and answers after, so the
+                    // reply is truthful: nothing resident.
+                    let submitted =
+                        self.aligner.as_ref().expect("checked above").submit(Command::Unload { id });
+                    if let Err(e) = submitted {
+                        self.aligner = None;
+                        return self.err(id, e);
+                    }
                     return;
                 }
                 let Some(handle) = self.models.get(&model) else {
@@ -300,6 +333,9 @@ impl Worker {
                     })),
                     Err(e) => self.err(id, e),
                 }
+            }
+            Request::Align { id, model, path, backend, pcm: data, text } => {
+                self.align(id, model, path, backend, data, text)
             }
             Request::SessionOpen { id, session, model, config } => {
                 if !self.models.contains_key(&model) {
@@ -425,6 +461,53 @@ impl Worker {
             self.err(id, e);
         } else {
             self.model_configs.insert(model, (path, target));
+        }
+    }
+
+    /// Validates one alignment request and queues it on the aligner thread. Every
+    /// failure answers exactly once here; the thread replies only for a command
+    /// that was accepted, so the request never gets two replies.
+    fn align(
+        &mut self,
+        id: Option<u64>,
+        model: String,
+        path: String,
+        backend: Option<String>,
+        data: String,
+        text: String,
+    ) {
+        if model != align::MODEL {
+            return self.err(id, format!("unknown alignment model {model:?}; use {}", align::MODEL));
+        }
+        if !std::path::Path::new(&path).is_absolute() {
+            return self.err(id, "alignment model path must be absolute".to_string());
+        }
+        let pcm = match pcm::decode_f32(&data) {
+            Ok(p) => p,
+            Err(e) => return self.err(id, e),
+        };
+        if pcm.is_empty() {
+            return self.err(id, "empty audio".to_string());
+        }
+        if text.trim().is_empty() {
+            return self.err(id, "text is required".to_string());
+        }
+        if pcm.len() as u64 > align::MAX_AUDIO_MS * 16 {
+            let ms = pcm.len().div_ceil(16) as u64;
+            return self.err(
+                id,
+                format!("audio is {ms} ms; word alignment takes at most {} ms", align::MAX_AUDIO_MS),
+            );
+        }
+        // The heavy work (a load, an alignment) runs on the aligner thread: the
+        // stdin loop here is shared with streaming dictation sessions.
+        let submitted = self
+            .aligner
+            .get_or_insert_with(|| AlignHandle::spawn(self.results.clone()))
+            .submit(Command::Align { id, pcm, text, path, backend, queued_at: Instant::now() });
+        if let Err(e) = submitted {
+            self.aligner = None;
+            self.err(id, e);
         }
     }
 
@@ -664,6 +747,7 @@ fn main() {
         next_group: AtomicU64::new(1),
         sessions: HashMap::new(),
         turn_models: HashMap::new(),
+        aligner: None,
         results: tx,
         out: Arc::clone(&out),
         next_job: AtomicU64::new(1_000_000),
@@ -706,6 +790,20 @@ fn main() {
                                 }),
                             }),
                             Response::Cancelled => w.send(&Reply::Error { id: Some(id), message: "cancelled".into() }),
+                            Response::Aligned { words, inference_ms, queue_ms, audio_ms } => w.send(&Reply::Ok {
+                                id: Some(id),
+                                result: json!({
+                                    "model": align::MODEL,
+                                    "words": words.iter().map(|w| json!({
+                                        "word": w.word,
+                                        "start_ms": w.start_ms,
+                                        "end_ms": w.end_ms,
+                                    })).collect::<Vec<_>>(),
+                                    "inference_ms": inference_ms,
+                                    "queue_ms": queue_ms,
+                                    "audio_ms": audio_ms,
+                                }),
+                            }),
                             Response::Failed { message } => w.send(&Reply::Error { id: Some(id), message }),
                             other => w.send(&Reply::Error { id: Some(id), message: format!("unexpected: {other:?}") }),
                         }

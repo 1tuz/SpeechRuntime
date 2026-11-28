@@ -69,3 +69,19 @@ a developer-converted RNN-T e2e GGUF. `sr-model-inspect` loads it on the native 
 backend and checks the architecture; the app records its actual SHA-256 and byte
 count in a local receipt. This is native format validation, not verification against
 a publisher's signed digest or an inference accuracy result.
+
+## Optional component provenance
+
+Every optional asset is pinned by immutable revision, exact size and SHA-256, and is
+installed only on an explicit user action; none is bundled with the application.
+
+- Forced alignment: `vladkens/gigaam-multilingual-large-ctc-gguf` at revision
+  `39b8d193ff3109455867211425fc8db89914fb84`, `gigaam-multilingual-large-ctc-Q8_0.gguf`
+  (711,746,112 bytes). MIT; a Q8_0 GGUF conversion of `ai-sage/GigaAM-Multilingual` (MIT).
+  Served through the Wavo fork commit `4f98318b2d6ea0b8dc2ffda07e3c4e8a5ad8ff19`.
+- LocalVQE: `FluidInference/localvqe-coreml` at revision
+  `4205430781c240397073d6f7bf676fb4c732fc12`, bundle `localvqe-v1.3-4.8M-16ms.mlmodelc`
+  (four files, 19,597,477 bytes). Apache-2.0. Run by the bundled `sr-enhance` sidecar
+  built on FluidAudio 0.18.4 (Apache-2.0); see `runtime/enhance/THIRD_PARTY_NOTICES.md`.
+  The canonical pin is `experiments/localvqe/MODEL_LOCK.json`; a test cross-checks the
+  application's copy against it.

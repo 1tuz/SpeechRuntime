@@ -66,15 +66,28 @@ public final class HTTPServer: @unchecked Sendable {
                 return WorkerClient.transcribeBudget + 5
             case ("POST", "/v1/audio/diarization"):
                 return DiarizationHost.timeoutSeconds + 5
+            case ("POST", "/v1/audio/align"):
+                return WorkerClient.alignTimeout + 5
+            case ("POST", "/v1/audio/enhance"):
+                return EnhanceHost.loadTimeout + EnhanceHost.requestTimeout + 5
+            case ("POST", "/v1/enhance/streams"), ("POST", "/v1/enhance/streams/audio"),
+                 ("POST", "/v1/enhance/streams/end"):
+                return EnhanceHost.requestTimeout + 5
             default:
                 return nil
             }
         }
 
-        /// Only the new long-pending diarization route gets handler-task cancellation
-        /// on timeout/peer-close; every other request keeps the existing behavior.
+        /// Only the long-pending diarization and one-shot enhancement routes get
+        /// handler-task cancellation on timeout/peer-close; every other request
+        /// keeps the existing behavior.
         static func cancelsHandlerTask(_ request: HTTPRequest) -> Bool {
-            request.method == "POST" && request.path == "/v1/audio/diarization"
+            switch (request.method, request.path) {
+            case ("POST", "/v1/audio/diarization"), ("POST", "/v1/audio/enhance"):
+                return true
+            default:
+                return false
+            }
         }
     }
 
@@ -107,13 +120,13 @@ public final class HTTPServer: @unchecked Sendable {
             switch Self.parse(buffer) {
             case .ready(let parsed) where parsed.request.body.count >= parsed.contentLength:
                 let request = parsed.request
-                // Only the new diarization route gets a cancellable handler task. The response
-                // timeout cancels both the task and the connection (bounded lifetime: a peer
-                // that silently disappears cannot pin the daemon's work longer than
-                // `DiarizationHost.timeoutSeconds + 5`; NWConnection state alone may not
-                // surface a TCP FIN during a one-request-per-connection exchange). The CLI
-                // subprocess is separately bounded by the DiarizationHost watchdog. ASR
-                // routes keep their existing fire-and-forget behavior untouched.
+                // Only the diarization and one-shot enhancement routes get a cancellable
+                // handler task. The response timeout cancels both the task and the
+                // connection (bounded lifetime: a peer that silently disappears cannot pin
+                // the daemon's work longer than the route's budget; NWConnection state alone
+                // may not surface a TCP FIN during a one-request-per-connection exchange).
+                // The CLI subprocess is separately bounded by its own watchdog. ASR routes
+                // keep their existing fire-and-forget behavior untouched.
                 if Limits.cancelsHandlerTask(request), let seconds = Limits.asrResponseTimeout(request) {
                     timeout.cancel()
                     let handlerTask = Task { await self.handler(request) }
@@ -313,8 +326,7 @@ public final class HTTPServer: @unchecked Sendable {
             headers[key] = value
         }
         let length = contentLength ?? 0
-        let limit = method == "POST" && path == "/v1/audio/diarization"
-            ? Router.diarizationBodyBytes : Limits.bodyBytes
+        let limit = Router.bodyLimit(for: method, path: path)
         guard length <= limit else { return .rejected(.bodyTooLarge) }
         let bodyStart = range.upperBound
         let available = buffer.distance(from: bodyStart, to: buffer.endIndex)

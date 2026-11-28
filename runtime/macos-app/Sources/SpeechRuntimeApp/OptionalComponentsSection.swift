@@ -51,6 +51,8 @@ struct OptionalComponentsSection: View {
                     Text(ByteCountFormatter.string(fromByteCount: asset.bytes, countStyle: .file))
                 } else if component == .nemotronDiarization {
                     Text(ByteCountFormatter.string(fromByteCount: NemotronDiarizationSpec.totalBytes, countStyle: .file))
+                } else if component == .localVQE {
+                    Text(ByteCountFormatter.string(fromByteCount: LocalVqeSpec.totalBytes, countStyle: .file))
                 } else {
                     Text(L(component.sizeKey))
                 }

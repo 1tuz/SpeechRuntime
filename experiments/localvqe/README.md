@@ -1,6 +1,8 @@
 # LocalVQE v1.3 local inference spike
 
-This isolated experiment checks whether the pinned LocalVQE v1.3 Core ML model can run locally on macOS through FluidAudio, and whether it returns a denoised signal of the same length as the input. It is not integrated into the Speech Runtime service, sessions, or the macOS app.
+This isolated experiment checks whether the pinned LocalVQE v1.3 Core ML model can run locally on macOS through FluidAudio, and whether it returns a denoised signal of the same length as the input.
+
+`MODEL_LOCK.json` is the canonical pin. The production sidecar `runtime/enhance` (`sr-enhance`, same FluidAudio 0.18.4 and the same four pinned files) serves the daemon's `POST /v1/audio/enhance` and `/v1/enhance/streams`; the macOS app installs the bundle as the optional `local-vqe` component. This directory stays the minimal verification harness and is not on that path.
 
 ## Verified model
 

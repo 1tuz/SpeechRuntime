@@ -154,7 +154,7 @@ final class SetupWizardTests: XCTestCase {
         XCTAssertEqual(OptionalComponent.allCases.count, 6)
         XCTAssertEqual(OptionalComponent.allCases.last, .nemotronDiarization)
     }
-    func testOptionalAssetsHavePinnedIntegrityMetadata() {
+    func testOptionalAssetsHavePinnedIntegrityMetadata() throws {
         for component in [OptionalComponent.smartTurn, .weSpeaker] {
             guard let asset = component.asset else { XCTFail("missing asset \(component)"); continue }
             XCTAssertTrue(asset.isValid)
@@ -164,7 +164,50 @@ final class SetupWizardTests: XCTestCase {
         XCTAssertEqual(OptionalComponent.weSpeaker.asset?.bytes, 26_530_309)
         XCTAssertNil(OptionalComponent.localVQE.asset)
         XCTAssertNil(OptionalComponent.lsEEND.asset)
-        XCTAssertNil(OptionalComponent.forcedAlignment.asset)
+        // Forced alignment is a real pinned single-file GGUF, never a moving tag.
+        let alignment = try XCTUnwrap(OptionalComponent.forcedAlignment.asset)
+        XCTAssertTrue(alignment.isValid)
+        XCTAssertEqual(alignment.bytes, 711_746_112)
+        XCTAssertTrue(alignment.url.absoluteString
+            .contains("39b8d193ff3109455867211425fc8db89914fb84"))
+        XCTAssertFalse(alignment.url.absoluteString.contains("/resolve/main/"))
+    }
+    func testLocalVqeSpecPinsTheVerifiedBundle() throws {
+        XCTAssertEqual(LocalVqeSpec.files.count, 4)
+        XCTAssertEqual(LocalVqeSpec.totalBytes, 19_597_477)
+        XCTAssertTrue(LocalVqeSpec.isPinned)
+        for file in LocalVqeSpec.files {
+            XCTAssertTrue(LocalVqeSpec.fileURL(for: file).absoluteString.contains("/resolve/\(LocalVqeSpec.revision)/"))
+            XCTAssertFalse(LocalVqeSpec.fileURL(for: file).absoluteString.contains("/resolve/main/"))
+        }
+        // Cross-check against the experimental lock file: the pins must stay identical.
+        // Five directory steps up from the test file reaches the repository root,
+        // where experiments/localvqe/MODEL_LOCK.json lives.
+        let lockURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("experiments/localvqe/MODEL_LOCK.json")
+        let lock = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: lockURL)) as? [String: Any])
+        XCTAssertEqual(lock["repository"] as? String, LocalVqeSpec.repository)
+        XCTAssertEqual(lock["revision"] as? String, LocalVqeSpec.revision)
+        XCTAssertEqual(lock["model"] as? String, LocalVqeSpec.bundleName)
+        XCTAssertEqual((lock["model_bytes"] as? NSNumber)?.int64Value, LocalVqeSpec.totalBytes)
+        let entries = try XCTUnwrap(lock["files"] as? [[String: Any]])
+        XCTAssertEqual(entries.count, LocalVqeSpec.files.count)
+        for (entry, file) in zip(entries, LocalVqeSpec.files) {
+            XCTAssertEqual(entry["path"] as? String, LocalVqeSpec.bundleName + "/" + file.path)
+            XCTAssertEqual((entry["bytes"] as? NSNumber)?.int64Value, file.bytes)
+            XCTAssertEqual(entry["sha256"] as? String, file.sha256)
+        }
+    }
+    func testResidentOptionalModelsNameTheirDaemonModel() {
+        XCTAssertEqual(OptionalComponent.smartTurn.residentModel, "smart-turn")
+        XCTAssertEqual(OptionalComponent.localVQE.residentModel, "local-vqe")
+        XCTAssertEqual(OptionalComponent.forcedAlignment.residentModel, "gigaam-multilingual-ctc")
+        XCTAssertNil(OptionalComponent.weSpeaker.residentModel)
+        XCTAssertNil(OptionalComponent.lsEEND.residentModel)
+        XCTAssertNil(OptionalComponent.nemotronDiarization.residentModel)
     }
     func testWizardDefaultsMatchExistingPreferences() {
         let state = SetupWizardState()

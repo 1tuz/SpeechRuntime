@@ -32,10 +32,16 @@ times; these are not guaranteed word boundaries. GigaAM-v4 RNN-T does not expose
 word timestamps through this runtime.
 
 Optional TTS and Nemotron diarization integrations require separately installed
-components and configuration. Smart Turn end-of-turn detection is implemented as
-an explicit endpoint (`POST /v1/audio/turn`) backed by the separately installed
-`smart-turn` asset. LocalVQE, WeSpeaker inference, and forced word alignment are
-not implemented; downloading related optional assets does not enable those features.
+components and configuration. Three further optional operations are explicit
+endpoints backed by separately installed, pinned assets: Smart Turn end-of-turn
+detection (`POST /v1/audio/turn`), forced word alignment of a transcript the
+client already has (`POST /v1/audio/align`, GigaAM Multilingual CTC) and speech
+enhancement with LocalVQE (`POST /v1/audio/enhance` and `/v1/enhance/streams`).
+None of them runs on the transcription or streaming path; a client calls them by
+name and `GET /v1/audio/features` reports what is installed. WeSpeaker and LS-EEND
+inference are not implemented; downloading related optional assets does not
+enable those features. Boundary accuracy of the aligner and the audio quality of
+the enhancer have not been measured on our own recordings yet.
 
 ## Install
 
@@ -62,6 +68,9 @@ export PATH="$HOME/Applications/Speech Runtime.app/Contents/MacOS:$PATH"
 sr health
 sr models
 sr transcribe recording.wav --model parakeet-ultra --priority batch
+sr features
+sr align recording.wav --text "the transcript you already have"
+sr enhance recording.wav --out recording.enhanced.wav
 ```
 
 Other applications can use the local HTTP API at `http://127.0.0.1:8477`.

@@ -18,6 +18,9 @@ struct CLI {
             case "load": try await load(arguments)
             case "unload": try await unload(arguments)
             case "transcribe": try await transcribe(arguments)
+            case "align": try await align(arguments)
+            case "enhance": try await enhance(arguments)
+            case "features": try await features()
             case "stream": try await stream(arguments)
             case "sessions": try await sessions()
             case "end": try await endStream(arguments)
@@ -44,6 +47,11 @@ struct CLI {
           load <model> [--backend auto|gpu|ane]
           unload <model>
           transcribe <file.wav> --model <name> [--language ru] [--window-ms N] [--priority batch|interactive]
+          align <file.wav> --text "<transcript>"
+                                         word timestamps for an existing transcript
+          enhance <in.wav> [--reference <far-end.wav>] [--out <out.wav>]
+                                         speech enhancement; writes <in>.enhanced.wav by default
+          features                       availability of the optional audio features
           stream <file.wav> --model <name> [--realtime N] [--language ru] [--config k=v]... [--json]
                                          feed a file as a live stream; prints finals with latencies
           status                         one-line machine-readable state for scripts
@@ -184,6 +192,48 @@ struct CLI {
         let asrMs = result["asr_ms"] as? Int ?? 0
         print("audio \(audioMs) ms, asr \(asrMs) ms, wall \(wall) ms, rtf \(String(format: "%.3f", Double(asrMs) / Double(max(audioMs, 1))))")
         print(result["text"] as? String ?? "")
+    }
+
+    /// Word timestamps for an existing transcript: one line per word plus a latency summary.
+    static func align(_ arguments: [String]) async throws {
+        guard let path = arguments.first, !path.hasPrefix("--") else {
+            throw RuntimeError.message("usage: sr align <file.wav> --text \"<transcript>\"")
+        }
+        guard let text = option("--text", in: arguments) else {
+            throw RuntimeError.message("--text is required")
+        }
+        let wav = try Data(contentsOf: URL(fileURLWithPath: path))
+        let started = Date()
+        let result = try await client().align(audio: wav, text: text)
+        let wall = Int(Date().timeIntervalSince(started) * 1000)
+        let words = result["words"] as? [[String: Any]] ?? []
+        for word in words {
+            print("\(word["start_ms"] ?? 0)–\(word["end_ms"] ?? 0) \(word["word"] ?? "")")
+        }
+        print("words \(words.count), inference \(result["inference_ms"] ?? "?") ms, wall \(wall) ms")
+    }
+
+    /// One-shot speech enhancement: writes the enhanced WAV and prints the latency summary.
+    static func enhance(_ arguments: [String]) async throws {
+        guard let path = arguments.first, !path.hasPrefix("--") else {
+            throw RuntimeError.message("usage: sr enhance <in.wav> [--reference <far-end.wav>] [--out <out.wav>]")
+        }
+        let out = option("--out", in: arguments) ?? path + ".enhanced.wav"
+        let wav = try Data(contentsOf: URL(fileURLWithPath: path))
+        let reference = try option("--reference", in: arguments)
+            .map { try Data(contentsOf: URL(fileURLWithPath: $0)) }
+        let started = Date()
+        let result = try await client().enhance(mic: wav, reference: reference, sampleFormat: "wav")
+        let wall = Int(Date().timeIntervalSince(started) * 1000)
+        guard let base64 = result["audio_base64"] as? String, let enhanced = Data(base64Encoded: base64) else {
+            throw RuntimeError.message("daemon returned no audio")
+        }
+        try enhanced.write(to: URL(fileURLWithPath: out))
+        print("audio \(result["audio_ms"] ?? 0) ms, inference \(result["inference_ms"] ?? "?") ms, wall \(wall) ms, wrote \(out)")
+    }
+
+    static func features() async throws {
+        printJSON(try await client().features())
     }
 
     /// Feeds the file at `--realtime` speed (default 1.0) in 100 ms chunks, polling events between

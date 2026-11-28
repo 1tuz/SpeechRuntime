@@ -33,7 +33,7 @@ jobs:
 
       - name: Checkout pinned Wavo fork
         env:
-          WAVO_FORK_SHA: 9d7a02c969a6e5791c3f413e14fa0e64d884687b
+          WAVO_FORK_SHA: 4f98318b2d6ea0b8dc2ffda07e3c4e8a5ad8ff19
         run: |
           git init ../wavo
           git -C ../wavo remote add origin https://github.com/1tuz/wavo.git
@@ -58,6 +58,13 @@ jobs:
           key: swift-daemon-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtime/daemon/Package.swift') }}
           restore-keys: swift-daemon-${{ runner.os }}-${{ runner.arch }}-
 
+      - name: Swift cache (enhance sidecar)
+        uses: actions/cache@v4
+        with:
+          path: runtime/enhance/.build
+          key: swift-enhance-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtime/enhance/Package.resolved') }}
+          restore-keys: swift-enhance-
+
       - name: Swift cache (macOS app)
         uses: actions/cache@v4
         with:
@@ -77,6 +84,10 @@ jobs:
         working-directory: runtime/daemon
         run: swift test
 
+      - name: Swift tests (enhance sidecar)
+        working-directory: runtime/enhance
+        run: swift test -q
+
       - name: Swift tests (macOS app)
         working-directory: runtime/macos-app
         run: swift test -q
@@ -91,6 +102,10 @@ jobs:
 
       - name: Build daemon (release)
         working-directory: runtime/daemon
+        run: swift build -c release
+
+      - name: Build enhancement sidecar (release)
+        working-directory: runtime/enhance
         run: swift build -c release
 
       - name: Build macOS app (release)

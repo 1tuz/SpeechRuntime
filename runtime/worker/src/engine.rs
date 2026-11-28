@@ -6,7 +6,7 @@
 //! is honoured before a job starts and discards the result if it arrives later.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
@@ -52,6 +52,13 @@ pub enum Response {
     },
     Failed { message: String },
     Cancelled,
+    /// Forced word alignment from the aligner thread (see `align`).
+    Aligned {
+        words: Vec<crate::align::Word>,
+        inference_ms: f64,
+        queue_ms: u64,
+        audio_ms: u64,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -345,7 +352,12 @@ fn is_unprepared_ane_load(backend: &Backend, error: &wavo::Error) -> bool {
 /// in place by compiling the same installed GGUF once and retrying. No download and no model
 /// substitution: `prepare` uses the exact file the load named. Any other load error is returned
 /// untouched, and `Ok(false)` (no Neural Engine on this machine) keeps the original error.
-fn prepare_and_retry(path: &PathBuf, backend: Backend, error: wavo::Error) -> std::result::Result<Model, wavo::Error> {
+/// Also shared with the aligner's load path.
+pub(crate) fn prepare_and_retry(
+    path: &Path,
+    backend: Backend,
+    error: wavo::Error,
+) -> std::result::Result<Model, wavo::Error> {
     if !is_unprepared_ane_load(&backend, &error) {
         return Err(error);
     }
