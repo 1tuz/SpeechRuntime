@@ -201,6 +201,8 @@ public actor DiarizationHost {
     public static let timeoutSeconds: TimeInterval = 570
     /// Grace after SIGTERM before SIGKILL.
     private static let termGraceSeconds: TimeInterval = 10
+    /// How long the kill is given to be reported before the caller is released.
+    private static let reapSeconds: TimeInterval = 3
     /// Output above this many bytes is treated as a runaway child and stopped.
     private static let maxOutputBytes = 32 * 1024 * 1024
 
@@ -382,7 +384,10 @@ public actor DiarizationHost {
     }
 
     /// SIGTERM, then SIGKILL after the grace period if it is ignored. Reaping
-    /// happens on a detached task so this never blocks the caller's lane.
+    /// happens on a detached task so this never blocks the caller's lane. Nothing
+    /// here waits without a deadline: `waitUntilExit` spins a run loop until
+    /// Foundation reports the exit, and a report that never arrives must not pin
+    /// a cooperative thread (and with it the caller) forever.
     private nonisolated static func terminate(_ process: Process) async {
         guard process.isRunning else { return }
         process.terminate()
@@ -391,8 +396,17 @@ public actor DiarizationHost {
             while process.isRunning, ContinuousClock.now < grace {
                 try? await Task.sleep(nanoseconds: 20_000_000)
             }
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            process.waitUntilExit()
+            guard process.isRunning else { return }
+            kill(process.processIdentifier, SIGKILL)
+            let reap = ContinuousClock.now.advanced(by: .seconds(reapSeconds))
+            while process.isRunning, ContinuousClock.now < reap {
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+            // Still unreported: GCD can spare a thread for the final wait, and the
+            // capture keeps the object alive until the kernel has the exit.
+            if process.isRunning {
+                DispatchQueue.global(qos: .utility).async { process.waitUntilExit() }
+            }
         }.value
     }
 }

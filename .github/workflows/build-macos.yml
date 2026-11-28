@@ -80,9 +80,11 @@ jobs:
         working-directory: runtime/worker
         run: cargo build --locked
 
+      # Under a watchdog: a hung test fails the step with thread stacks in the log
+      # instead of waiting for the job timeout (the daemon suite spawns real children).
       - name: Swift tests (daemon)
         working-directory: runtime/daemon
-        run: swift test
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-swift-test.sh"
 
       - name: Swift tests (enhance sidecar)
         working-directory: runtime/enhance

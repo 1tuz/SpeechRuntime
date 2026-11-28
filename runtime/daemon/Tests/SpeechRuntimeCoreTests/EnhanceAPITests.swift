@@ -9,6 +9,8 @@ import XCTest
 final class EnhanceAPITests: XCTestCase {
     private var workDir: URL!
     private var hosts: [EnhanceHost] = []
+    /// Routers whose host started a fake sidecar: a live child would outlive the test.
+    private var routers: [Router] = []
 
     override func setUp() {
         workDir = FileManager.default.temporaryDirectory
@@ -19,6 +21,7 @@ final class EnhanceAPITests: XCTestCase {
     override func tearDown() async throws {
         // Kill the fake sidecars: a live child keeps xctest from exiting.
         for host in hosts { await host.stop() }
+        for router in routers { await router.enhance.stop() }
         try? FileManager.default.removeItem(at: workDir)
     }
 
@@ -48,6 +51,7 @@ final class EnhanceAPITests: XCTestCase {
             enhance: EnhanceHost(binaryPath: binary ?? "", lockURL: lockFile, log: { _ in }),
             log: { _ in }
         )
+        routers.append(router)
         return router
     }
 
