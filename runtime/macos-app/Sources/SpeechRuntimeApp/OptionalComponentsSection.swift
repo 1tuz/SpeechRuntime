@@ -11,7 +11,9 @@ struct OptionalComponentsSection: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(L("optional.section.title"))
                 .font(.system(size: 13, weight: .semibold))
-            row(.nemotronDiarization)
+            ForEach([OptionalComponent.smartTurn, .localVQE, .forcedAlignment, .nemotronDiarization]) { component in
+                row(component)
+            }
         }
         .confirmationDialog(L("optional.delete.confirm"), isPresented: Binding(
             get: { pendingRemoval != nil },

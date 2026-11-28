@@ -124,7 +124,7 @@
 "permissions.login.note" = "macOS сам показывает диалог разрешения; управление — в Системных настройках.";
 "permissions.openSettings" = "Открыть Системные настройки...";
 "wizard.optional.title" = "Дополнительные речевые модели";
-"wizard.optional.body" = "При необходимости установите диаризацию Nemotron. Её также можно установить или удалить позже в настройках. Для диктовки она не требуется.";
+"wizard.optional.body" = "Дополнительные возможности можно настроить сейчас или позже. Для диктовки они не требуются.";
 "optional.section.title" = "Дополнительные модели";
 "optional.section.description" = "Скачайте нужные веса. Установленный файл можно удалить крестиком; для диктовки они не нужны.";
 "optional.section.disclaimer" = "Это только веса: движки пока не подключены к API. Установка не делает их активными и не расходует память в простое.";
@@ -150,11 +150,11 @@
 "optional.install" = "Скачать веса";
 "optional.delete" = "Удалить веса";
 "optional.delete.confirm" = "Удалить файл дополнительной модели?";
-"optional.nemotron-diarization.title" = "Диаризация Nemotron 3 (Wavo)";
-"optional.nemotron-diarization.detail" = "Размечает, кто и когда говорил, в записанном системном звуке — после транскрипции. Отдельный исполняемый файл Wavo 0.6 запускается только по запросу; в приложение ничего не встраивается, в простое модель не загружается. Движок и веса GGUF скачиваются, проверяются и управляются здесь.";
+"optional.nemotron-diarization.title" = "Диаризация Nemotron 3";
+"optional.nemotron-diarization.detail" = "Разделяет голоса в записи системного звука.";
 "optional.nemotron.status.notInstalled" = "не установлено";
-"optional.nemotron.status.installed" = "движок и модель проверены на диске";
-"optional.nemotron.install" = "Скачать движок и модель";
+"optional.nemotron.status.installed" = "установлено";
+"optional.nemotron.install" = "Установить";
 "optional.nemotron.error.busy" = "Движок используется запущенной службой. Повторите после завершения текущего запроса диаризации.";
 "optional.nemotron.error.archive" = "Скачанный архив движка не является доверенным релизом Wavo.";
 "optional.nemotron.error.extract" = "Не удалось извлечь исполняемый файл Wavo системным tar.";

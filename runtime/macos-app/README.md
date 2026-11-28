@@ -171,9 +171,10 @@ See `SOURCES.md` for the ready-made APIs/components evaluated. No Keepresso sour
 
 ## Optional components
 
-The optional-models step and Settings section show only Nemotron 3 Diarization,
-the component with an integrated API. Previously downloaded experimental weights
-remain on disk; they are no longer managed through these screens.
+The optional-models step and Settings section show Nemotron 3 Diarization and
+the separate Smart Turn, LocalVQE and word-alignment features. The latter three
+do not yet have an integrated inference backend. Experimental WeSpeaker weights
+remain on disk but are not managed through these screens.
 
 The retained experimental asset definitions cover two pinned ONNX weight files:
 
