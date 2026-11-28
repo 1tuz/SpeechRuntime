@@ -49,6 +49,8 @@ public struct Router: Sendable {
             case ("POST", "/v1/models/unload"): return try await unload(request)
             case ("POST", "/v1/models/select"): return try await selectModel(request)
             case ("POST", "/v1/audio/transcriptions"): return try await transcribe(request)
+            case ("POST", "/v1/audio/turn"): return try await turn(request)
+            case ("GET", "/v1/audio/features"): return audioFeatures()
             case ("POST", "/v1/audio/diarization"): return try await diarize(request)
             case ("POST", "/v1/streams"): return try await openStream(request)
             case ("POST", "/v1/streams/audio"): return try await streamAudio(request)
@@ -298,6 +300,43 @@ public struct Router: Sendable {
         var payload = result
         payload["wall_ms"] = Int(Date().timeIntervalSince(started) * 1000)
         payload["audio_ms"] = audio.samples.count * 1000 / 16_000
+        return .json(payload)
+    }
+
+    // MARK: - Explicit optional operations (never on the ASR path)
+
+    /// Availability of operations backed by optional model assets, so a client
+    /// reads the truth from the listing instead of discovering it by failure.
+    private func audioFeatures() -> HTTPResponse {
+        .json([
+            "turn_detection": [
+                "available": FileManager.default.fileExists(atPath: Paths.smartTurnModel.path),
+                "model": "smart-turn-v3.2",
+                "window_ms": 8000,
+            ] as [String: Any],
+        ])
+    }
+
+    /// Smart Turn over the client's audio tail. The runtime owns the asset path:
+    /// a client cannot point the worker at an arbitrary file.
+    private func turn(_ request: HTTPRequest) async throws -> HTTPResponse {
+        let model = request.query["model"] ?? "smart-turn"
+        guard model == "smart-turn" else {
+            throw RuntimeError.message("unknown turn model \(model); use smart-turn")
+        }
+        let path = Paths.smartTurnModel.path
+        guard FileManager.default.fileExists(atPath: path) else {
+            throw RuntimeError.message("smart-turn model is not installed; install the optional component")
+        }
+        let audio = try Audio.decode(body: request.body, rawFormat: request.headers["x-sample-format"])
+        if abs(audio.sampleRate - Audio.sampleRate) > 1 {
+            throw RuntimeError.message("audio is \(Int(audio.sampleRate)) Hz; send 16000 Hz")
+        }
+        guard !audio.samples.isEmpty else { throw RuntimeError.message("empty audio") }
+        let started = Date()
+        var payload = try await worker.turn(pcm: audio.samples, model: model, path: path)
+        payload["wall_ms"] = Int(Date().timeIntervalSince(started) * 1000)
+        log("turn audio_ms=\(audio.samples.count * 1000 / 16_000) complete=\(payload["is_turn_complete"] ?? "?")")
         return .json(payload)
     }
 

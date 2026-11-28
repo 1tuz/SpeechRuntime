@@ -47,6 +47,16 @@ pub enum Request {
         id: Option<u64>,
         job: u64,
     },
+    /// End-of-turn decision for the supplied audio tail. Explicit operation:
+    /// it never participates in transcription or session endpointing.
+    Turn {
+        #[serde(default)]
+        id: Option<u64>,
+        model: String,
+        path: String,
+        /// base64 of little-endian f32 samples, 16 kHz mono.
+        pcm: String,
+    },
     SessionOpen {
         #[serde(default)]
         id: Option<u64>,

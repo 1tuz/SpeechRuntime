@@ -21,6 +21,7 @@ use sr_worker::engine::{EngineMsg, Kind, Meta, ModelHandle, Response, TokenOut};
 use sr_worker::pcm;
 use sr_worker::protocol::{Priority, Reply, Request};
 use sr_worker::session::SessionJobs;
+use sr_worker::turn::Detector as TurnDetector;
 /// Default split size for long batch transcriptions: ~1 s of inference per
 /// part, half of the 2 s interactive e2e budget under batch load.
 const DEFAULT_MAX_CHUNK_MS: u32 = 10_000;
@@ -41,6 +42,8 @@ struct Session {
 struct Worker {
     models: HashMap<String, ModelHandle>,
     model_configs: HashMap<String, (String, wavo::Backend)>,
+    /// Smart Turn detectors, loaded on first use and dropped by `unload`.
+    turn_models: HashMap<String, TurnModel>,
     /// Client request id -> cancel flag of its job (or of its part group).
     client_jobs: HashMap<u64, Arc<AtomicBool>>,
     /// Split batch requests being reassembled: group id -> collected parts.
@@ -51,6 +54,12 @@ struct Worker {
     results: Sender<EngineMsg>,
     out: Arc<Mutex<std::io::Stdout>>,
     next_job: AtomicU64,
+}
+
+/// A Smart Turn detector loaded from one exact model file.
+struct TurnModel {
+    path: String,
+    detector: TurnDetector,
 }
 
 /// Parts of one split batch request awaiting reassembly.
@@ -176,6 +185,10 @@ impl Worker {
             }
             Request::Load { id, model, path, backend } => self.load(id, model, path, backend),
             Request::Unload { id, model } => {
+                if let Some(loaded) = self.turn_models.remove(&model) {
+                    self.ok(id, json!({"unloaded": model, "sha256": loaded.detector.sha256()}));
+                    return;
+                }
                 let Some(handle) = self.models.get(&model) else {
                     self.err(id, format!("model {model:?} is not loaded"));
                     return;
@@ -254,6 +267,39 @@ impl Worker {
                     true
                 });
                 self.ok(id, json!({"cancelled": cancelled.unwrap_or(false)}));
+            }
+            Request::Turn { id, model, path, pcm: data } => {
+                let pcm = match pcm::decode_f32(&data) {
+                    Ok(p) => p,
+                    Err(e) => return self.err(id, e),
+                };
+                if pcm.is_empty() {
+                    return self.err(id, "empty audio".to_string());
+                }
+                if let Some(loaded) = self.turn_models.get(&model) {
+                    if loaded.path != path {
+                        return self.err(id, format!("turn model {model:?} has a different path; unload it first"));
+                    }
+                } else {
+                    // Bounded CPU work (~100 ms) on the request thread, like load/unload:
+                    // a separate queue would add a second lifecycle for one small model.
+                    let detector = match TurnDetector::load(std::path::Path::new(&path)) {
+                        Ok(d) => d,
+                        Err(e) => return self.err(id, e),
+                    };
+                    self.turn_models.insert(model.clone(), TurnModel { path: path.clone(), detector });
+                }
+                let detector = self.turn_models.get_mut(&model).expect("loaded above");
+                match detector.detector.predict(&pcm) {
+                    Ok(prediction) => self.ok(id, json!({
+                        "model": model,
+                        "probability": prediction.probability,
+                        "is_turn_complete": prediction.is_turn_complete,
+                        "inference_ms": prediction.inference_ms,
+                        "audio_ms": pcm.len() as u64 * 1000 / 16_000,
+                    })),
+                    Err(e) => self.err(id, e),
+                }
             }
             Request::SessionOpen { id, session, model, config } => {
                 if !self.models.contains_key(&model) {
@@ -617,6 +663,7 @@ fn main() {
         groups: HashMap::new(),
         next_group: AtomicU64::new(1),
         sessions: HashMap::new(),
+        turn_models: HashMap::new(),
         results: tx,
         out: Arc::clone(&out),
         next_job: AtomicU64::new(1_000_000),

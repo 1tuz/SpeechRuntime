@@ -129,6 +129,12 @@ public enum Paths {
     public static var diarizationBinaryPath: URL { nemotronDiarization.appendingPathComponent("wavo") }
     public static var diarizationModelPath: URL { nemotronDiarization.appendingPathComponent("model.gguf") }
 
+    /// Managed single-file optional assets. The installer prefixes the component
+    /// id, so the on-disk name is `smart-turn-smart-turn-v3.2-cpu.onnx`.
+    public static var smartTurnModel: URL {
+        optionalModels.appendingPathComponent("smart-turn-smart-turn-v3.2-cpu.onnx")
+    }
+
     /// Sibling of the component directory. The flock LOCK_EX|LOCK_NB holder
     /// publishes, removes or invokes the managed components.
     public static var diarizationLock: URL {

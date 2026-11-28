@@ -32,9 +32,10 @@ times; these are not guaranteed word boundaries. GigaAM-v4 RNN-T does not expose
 word timestamps through this runtime.
 
 Optional TTS and Nemotron diarization integrations require separately installed
-components and configuration. Smart Turn, LocalVQE, WeSpeaker inference, and
-forced word alignment are not implemented; downloading related optional assets
-does not enable those features.
+components and configuration. Smart Turn end-of-turn detection is implemented as
+an explicit endpoint (`POST /v1/audio/turn`) backed by the separately installed
+`smart-turn` asset. LocalVQE, WeSpeaker inference, and forced word alignment are
+not implemented; downloading related optional assets does not enable those features.
 
 ## Install
 

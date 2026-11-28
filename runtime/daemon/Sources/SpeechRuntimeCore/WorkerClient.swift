@@ -69,6 +69,7 @@ public actor WorkerClient {
     static let loadTimeout: TimeInterval = 180
     static let unloadTimeout: TimeInterval = 30
     static let transcribeTimeout: TimeInterval = 300
+    static let turnTimeout: TimeInterval = 60
     static let openTimeout: TimeInterval = 10
     static let transcribeBudget: TimeInterval = 565
 
@@ -407,6 +408,15 @@ public actor WorkerClient {
     ) async throws -> [String: Any] {
         try await transcribe(pcm: pcm, model: model, language: language, windowMs: windowMs,
                              maxChunkMs: maxChunkMs, priority: priority, generation: nil, deadline: nil)
+    }
+
+    /// End-of-turn decision. The worker loads and verifies the pinned model on the
+    /// first call and keeps it resident until `unload` or a worker restart.
+    public func turn(pcm: [Float], model: String, path: String) async throws -> [String: Any] {
+        try await request(
+            ["op": "turn", "model": model, "path": path, "pcm": Self.encode(pcm)],
+            timeout: Self.turnTimeout
+        )
     }
 
     func transcribeReady(
