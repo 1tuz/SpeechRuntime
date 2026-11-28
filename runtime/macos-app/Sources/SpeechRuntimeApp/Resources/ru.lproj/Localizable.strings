@@ -100,7 +100,7 @@
 "wizard.capabilities.body" = "Локальный API на 127.0.0.1:8477 предоставляет следующие возможности.";
 "capability.streaming" = "Потоковые сессии: аудио отправляется по мере воспроизведения";
 "capability.interim" = "Промежуточные (живые) результаты";
-"capability.timestamps" = "Метки времени для слов";
+"capability.timestamps" = "Метки времени токенов";
 "capability.diarization" = "Разделение дикторов";
 "capability.value.true" = "поддерживается";
 "capability.value.false" = "не поддерживается";

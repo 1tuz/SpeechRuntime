@@ -182,7 +182,7 @@ final class ProtocolV2Tests: XCTestCase {
         XCTAssertEqual(capabilities["batch_transcription"], true)
         XCTAssertEqual(capabilities["streaming_sessions"], true)
         XCTAssertEqual(capabilities["interim_results"], false, "only finals after endpointing; no interim hypotheses")
-        XCTAssertEqual(capabilities["word_timestamps"], true, "tokens carry start_ms")
+        XCTAssertEqual(capabilities["word_timestamps"], false, "token start times are not word boundaries")
         XCTAssertEqual(capabilities["diarization"], false)
     }
 }

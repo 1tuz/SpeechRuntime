@@ -127,13 +127,14 @@ public struct Router: Sendable {
     /// Honest capability set of every declared model. It describes what the runtime already
     /// does, not a roadmap: batch one-shots and streaming sessions exist, finals arrive only
     /// after the endpointer decides the utterance is over (no interim hypotheses), tokens
-    /// carry `start_ms`, and there is no diarization. Apps read this from the listing instead
+    /// carry `start_ms` rather than word boundaries, and there is no streaming diarization.
+    /// Apps read this from the listing instead
     /// of discovering the gaps by failure.
     static let capabilities: [String: Any] = [
         "batch_transcription": true,
         "streaming_sessions": true,
         "interim_results": false,
-        "word_timestamps": true,
+        "word_timestamps": false,
         "diarization": false,
     ]
 
