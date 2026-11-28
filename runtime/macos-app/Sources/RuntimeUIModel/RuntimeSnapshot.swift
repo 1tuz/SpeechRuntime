@@ -8,7 +8,28 @@ public struct RuntimeSnapshot: Decodable, Sendable {
     public let uptime: Double?
     public let memory: Memory?
     public let worker: Worker?
-    enum CodingKeys: String, CodingKey { case ok, version, streams, memory, worker; case uptime = "uptime_s" }
+    public let defaultModel: String?
+    enum CodingKeys: String, CodingKey {
+        case ok, version, streams, memory, worker
+        case uptime = "uptime_s"
+        case defaultModel = "default_model"
+    }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try values.decode(Bool.self, forKey: .ok)
+        version = try values.decodeIfPresent(String.self, forKey: .version)
+        streams = try values.decodeIfPresent(Int.self, forKey: .streams)
+        uptime = try values.decodeIfPresent(Double.self, forKey: .uptime)
+        memory = try values.decodeIfPresent(Memory.self, forKey: .memory)
+        worker = try values.decodeIfPresent(Worker.self, forKey: .worker)
+        // Legacy daemons have no selection field. Explicit null in the new
+        // contract means no default, so it must not select Parakeet silently.
+        if values.contains(.defaultModel) {
+            defaultModel = try values.decodeIfPresent(String.self, forKey: .defaultModel)
+        } else {
+            defaultModel = ModelSpec.id
+        }
+    }
 
     public struct Memory: Decodable, Sendable {
         public let pid: Int32?
@@ -44,10 +65,10 @@ public struct RuntimeSnapshot: Decodable, Sendable {
             case batch = "queued_batch"
         }
     }
-    public var selectedModel: Model? { worker?.models?.first { $0.model == ModelSpec.id } }
+    public var selectedModel: Model? { worker?.models?.first { $0.model == defaultModel } }
     public var modelLoaded: Bool { selectedModel?.loaded == true }
     public var modelLoading: Bool { selectedModel?.loading == true }
-    public var processing: Bool { (selectedModel?.inflight ?? 0) > 0 }
+    public var processing: Bool { worker?.models?.contains { ($0.inflight ?? 0) > 0 } == true }
     public var hasWorker: Bool { (worker?.pid ?? 0) > 0 && worker?.error == nil }
 }
 
@@ -59,6 +80,14 @@ public enum ModelSpec {
     public static let expectedBytes: Int64 = 740_363_168
     public static let fileURL = URL(string: "https://huggingface.co/\(repository)/resolve/\(revision)/\(filename)")!
     public static let metadataURL = URL(string: "https://huggingface.co/api/models/\(repository)/tree/\(revision)")!
+}
+
+/// No published GGUF artifact is assumed. A local export must pass the native
+/// inspector before this ID is registered or selectable in the application.
+public enum GigaamModelSpec {
+    public static let id = "gigaam-v4-rnnt"
+    public static let filename = "gigaam-v4-rnnt-e2e.gguf"
+    public static let architecture = "gigaam_v4"
 }
 
 /// CPU in Activity Monitor units: 100% = one fully occupied logical core.
@@ -89,6 +118,27 @@ public enum RuntimeFiles {
     }
     public static func modelConfig(path: String, idleSeconds: Int = 900) -> [String: Any] {
         ["port": 8477, "idleUnloadSeconds": idleSeconds, "batchChunkMs": 10_000,
+         "defaultModel": ModelSpec.id,
          "models": [ModelSpec.id: ["path": path, "backend": "ane", "languages": ["ru", "en"]]]]
+    }
+
+    /// Update managed paths only when adding an entry. Preserve per-model
+    /// settings, additional models, and optional TTS/diarization configuration.
+    public static func mergingModelConfig(_ existing: [String: Any],
+                                         parakeetPath: String?, idleSeconds: Int) -> [String: Any] {
+        var result = existing
+        if result["port"] == nil { result["port"] = 8477 }
+        if result["batchChunkMs"] == nil { result["batchChunkMs"] = 10_000 }
+        result["idleUnloadSeconds"] = idleSeconds
+        var models = result["models"] as? [String: Any] ?? [:]
+        if let parakeetPath, models[ModelSpec.id] == nil {
+            models[ModelSpec.id] = ["path": parakeetPath, "backend": "ane", "languages": ["ru", "en"]]
+        }
+        result["models"] = models
+        if result["defaultModel"] == nil {
+            if models[ModelSpec.id] != nil { result["defaultModel"] = ModelSpec.id }
+            else { result["defaultModel"] = NSNull() }
+        }
+        return result
     }
 }

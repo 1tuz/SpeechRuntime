@@ -18,6 +18,9 @@ actor RuntimeAPI {
     func health() async throws -> RuntimeSnapshot {
         try JSONDecoder().decode(RuntimeSnapshot.self, from: await send("/health", authenticated: false))
     }
+    func selectModel(_ model: String) async throws {
+        _ = try await send("/v1/models/select", body: ["model": model], timeout: 180)
+    }
     private func send(_ path: String, body: [String: String]? = nil,
                       authenticated: Bool = true, timeout: TimeInterval = 8) async throws -> Data {
         var request = URLRequest(url: Self.endpoint.appendingPathComponent(String(path.dropFirst())))

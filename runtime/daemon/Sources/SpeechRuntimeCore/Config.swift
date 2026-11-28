@@ -37,8 +37,11 @@ public struct RuntimeConfig: Sendable {
     /// Interactive requests are never split.
     public var batchChunkMs: Int = 10_000
     public var models: [String: ModelEntry] = [:]
+    /// Resolved only when a client explicitly asks for `runtime-default`.
+    /// Exact model IDs never follow this preference.
+    public var defaultModel: String?
     /// Separate optional Wavo 0.6 CLI for post-transcription Nemotron only.
-    /// Never changes the resident wavo 0.4 ASR worker.
+    /// Never changes the resident ASR worker.
     public var diarizationBinary: String = ""
     /// Explicit GGUF override. Empty means the managed optional component path.
     public var diarizationModel: String = ""
@@ -57,6 +60,11 @@ public struct RuntimeConfig: Sendable {
         batchChunkMs = (jsonObject["batchChunkMs"] as? NSNumber)?.intValue ?? 10_000
         if let rawModels = jsonObject["models"] as? [String: [String: Any]] {
             models = rawModels.mapValues(ModelEntry.init(jsonObject:))
+        }
+        if jsonObject.keys.contains("defaultModel") {
+            defaultModel = jsonObject["defaultModel"] as? String
+        } else {
+            defaultModel = models["parakeet-ultra"] == nil ? nil : "parakeet-ultra"
         }
         if let diarization = jsonObject["diarization"] as? [String: Any] {
             diarizationBinary = diarization["binary"] as? String ?? ""
@@ -83,6 +91,9 @@ public struct RuntimeConfig: Sendable {
         var config = RuntimeConfig(jsonObject: top)
         guard config.batchChunkMs > 0 else {
             throw RuntimeError.message("batchChunkMs must be > 0, got \(config.batchChunkMs)")
+        }
+        if let selected = config.defaultModel, config.models[selected] == nil {
+            throw RuntimeError.message("defaultModel \(selected) is not declared in models")
         }
         config.models = config.models.mapValues { entry in
             var entry = entry

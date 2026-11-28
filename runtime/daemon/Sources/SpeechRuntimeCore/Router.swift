@@ -14,6 +14,7 @@ public struct Router: Sendable {
     public let startedAt = Date()
     public let log: @Sendable (String) -> Void
     private let sessions = SessionTable()
+    private let selection: ModelSelection
 
     public init(
         token: AuthToken,
@@ -22,6 +23,7 @@ public struct Router: Sendable {
         idle: IdlePolicy,
         tts: TtsHost = TtsHost(binaryPath: "", log: { _ in }),
         voices: VoiceStore = VoiceStore(),
+        configURL: URL? = nil,
         log: @escaping @Sendable (String) -> Void
     ) {
         self.token = token
@@ -30,6 +32,7 @@ public struct Router: Sendable {
         self.idle = idle
         self.tts = tts
         self.voices = voices
+        self.selection = ModelSelection(model: config().defaultModel, configURL: configURL)
         self.log = log
     }
 
@@ -44,6 +47,7 @@ public struct Router: Sendable {
             case ("GET", "/v1/diarization"): return diarizationCapabilities()
             case ("POST", "/v1/models/load"): return try await load(request)
             case ("POST", "/v1/models/unload"): return try await unload(request)
+            case ("POST", "/v1/models/select"): return try await selectModel(request)
             case ("POST", "/v1/audio/transcriptions"): return try await transcribe(request)
             case ("POST", "/v1/audio/diarization"): return try await diarize(request)
             case ("POST", "/v1/streams"): return try await openStream(request)
@@ -114,6 +118,7 @@ public struct Router: Sendable {
             "uptime_s": Int(Date().timeIntervalSince(startedAt)),
             "memory": MemoryReport.capture().json,
             "worker": workerState,
+            "default_model": (await selection.model) as Any? ?? NSNull(),
             "streams": await sessions.activeCount(),
             "tts": (try? await tts.stats()) ?? ["loaded": false],
         ])
@@ -131,6 +136,17 @@ public struct Router: Sendable {
         "word_timestamps": true,
         "diarization": false,
     ]
+
+    static func capabilities(for model: String) -> [String: Any] {
+        var result = capabilities
+        if model == "gigaam-v4-rnnt" {
+            // Full-context RNNT runs on completed VAD utterances. Its token
+            // emissions do not provide word alignment or interim hypotheses.
+            result["word_timestamps"] = false
+            result["native_streaming"] = false
+        }
+        return result
+    }
 
     /// Per-route cap for POST /v1/audio/diarization only. A meeting WAV is sent as base64
     /// inside JSON, so 4/3 expansion applies: 128 MiB of raw body allows ~96 MiB WAV, about
@@ -194,7 +210,7 @@ public struct Router: Sendable {
                 "path": entry.path,
                 "backend": entry.backend ?? "auto",
                 "languages": entry.languages ?? [],
-                "capabilities": Self.capabilities,
+                "capabilities": Self.capabilities(for: name),
                 "loading": loading.contains(name),
             ]
             if let live = loadedBy[name] {
@@ -208,7 +224,20 @@ public struct Router: Sendable {
             }
             rows.append(row)
         }
-        return .json(["models": rows])
+        return .json(["models": rows, "default_model": (await selection.model) as Any? ?? NSNull()])
+    }
+
+    private func selectModel(_ request: HTTPRequest) async throws -> HTTPResponse {
+        let body = try Self.body(request)
+        guard let model = body["model"] as? String, model != "runtime-default",
+              let entry = config().models[model] else {
+            throw RuntimeError.message("model must name a declared ASR model")
+        }
+        // Fail with the native load error instead of committing an unusable
+        // model/backend. Current sessions keep their original model handles.
+        _ = try await worker.load(model: model, path: entry.path, backend: entry.backend)
+        try await selection.select(model)
+        return .json(["default_model": model])
     }
 
     private func load(_ request: HTTPRequest) async throws -> HTTPResponse {
@@ -238,8 +267,9 @@ public struct Router: Sendable {
     // MARK: - One-shot
 
     private func transcribe(_ request: HTTPRequest) async throws -> HTTPResponse {
-        let model = request.query["model"] ?? ((try? Self.body(request))?["model"] as? String)
-        guard let model else { throw RuntimeError.message("query parameter \"model\" is required") }
+        let requested = request.query["model"] ?? ((try? Self.body(request))?["model"] as? String)
+        guard let requested else { throw RuntimeError.message("query parameter \"model\" is required") }
+        let model = try await selection.resolve(requested)
         guard let entry = config().models[model] else {
             throw RuntimeError.message("unknown model \(model)")
         }
@@ -507,9 +537,10 @@ public struct Router: Sendable {
 
     private func openStream(_ request: HTTPRequest) async throws -> HTTPResponse {
         let body = try Self.body(request)
-        guard let model = body["model"] as? String else {
+        guard let requested = body["model"] as? String else {
             throw RuntimeError.message("field \"model\" is required")
         }
+        let model = try await selection.resolve(requested)
         guard let entry = self.config().models[model] else {
             throw RuntimeError.message("unknown model \(model)")
         }

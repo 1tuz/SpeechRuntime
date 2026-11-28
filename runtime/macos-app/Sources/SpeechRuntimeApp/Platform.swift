@@ -69,12 +69,14 @@ enum AppPaths {
         .appendingPathComponent("Library/Application Support/SpeechRuntime", isDirectory: true)
     static let modelDirectory = support.appendingPathComponent("Models", isDirectory: true)
     static let model = modelDirectory.appendingPathComponent(ModelSpec.filename)
+    static let gigaamModel = modelDirectory.appendingPathComponent(GigaamModelSpec.filename)
     static let token = support.appendingPathComponent("token")
     // Do not overwrite a developer's existing config.json or models.json.
     static let config = support.appendingPathComponent("app-config.json")
     static let agent = support.appendingPathComponent("com.speechruntime.agent.plist")
     static let log = support.appendingPathComponent("daemon.log")
     static let receipt = support.appendingPathComponent("parakeet-receipt.json")
+    static let gigaamReceipt = support.appendingPathComponent("gigaam-v4-receipt.json")
     static let label = "com.speechruntime.agent"
     static var binaryDirectory: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS") }
     static func executable(_ name: String) -> URL { binaryDirectory.appendingPathComponent(name) }
@@ -89,11 +91,75 @@ enum AppPaths {
         try data.write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
-    static func writeConfiguration(idleSeconds: Int) throws {
+    static func readConfiguration() throws -> [String: Any] {
+        guard FileManager.default.fileExists(atPath: config.path) else { return [:] }
+        guard let object = try JSONSerialization.jsonObject(with: Data(contentsOf: config)) as? [String: Any] else {
+            throw AppFailure(L("asr.error.config"))
+        }
+        if let models = object["models"], !(models is [String: [String: Any]]) {
+            throw AppFailure(L("asr.error.config"))
+        }
+        return object
+    }
+    static var selectedModelID: String? {
+        guard let object = try? readConfiguration() else { return nil }
+        if object.keys.contains("defaultModel") { return object["defaultModel"] as? String }
+        return ModelSpec.id // Existing installations and first start retain Parakeet.
+    }
+    static func modelBackend(_ model: String) -> String {
+        let models = (try? readConfiguration())?["models"] as? [String: [String: Any]]
+        let backend = models?[model]?["backend"] as? String ?? (model == ModelSpec.id ? "ane" : "gpu")
+        return backend == "metal" ? "gpu" : backend
+    }
+    static func writeConfigObject(_ object: [String: Any]) throws {
         try createDirectories()
-        let data = try JSONSerialization.data(withJSONObject:
-            RuntimeFiles.modelConfig(path: model.path, idleSeconds: idleSeconds), options: [.prettyPrinted, .sortedKeys])
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
         try writePrivate(data, to: config)
+    }
+    static func writeConfiguration(idleSeconds: Int, includeParakeet: Bool) throws {
+        let object = RuntimeFiles.mergingModelConfig(try readConfiguration(),
+            parakeetPath: includeParakeet ? model.path : nil, idleSeconds: idleSeconds)
+        try writeConfigObject(object)
+    }
+    static func registerGigaam(idleSeconds: Int) throws {
+        var object = RuntimeFiles.mergingModelConfig(try readConfiguration(), parakeetPath: nil, idleSeconds: idleSeconds)
+        var models = object["models"] as? [String: Any] ?? [:]
+        var entry = models[GigaamModelSpec.id] as? [String: Any] ?? [:]
+        entry["path"] = gigaamModel.path
+        if entry["backend"] == nil { entry["backend"] = "gpu" }
+        if entry["languages"] == nil { entry["languages"] = ["ru", "en"] }
+        if entry["notes"] == nil {
+            entry["notes"] = "Local e2e export validated by sr-model-inspect; see receipt for SHA-256"
+        }
+        models[GigaamModelSpec.id] = entry
+        object["models"] = models
+        try writeConfigObject(object)
+    }
+    static func selectModel(_ model: String) throws {
+        var object = try readConfiguration()
+        guard let models = object["models"] as? [String: Any], models[model] != nil else {
+            throw AppFailure(L("asr.notInstalled"))
+        }
+        object["defaultModel"] = model
+        try writeConfigObject(object)
+    }
+    static func setBackend(_ backend: String, for model: String) throws {
+        guard ["cpu", "gpu", "ane"].contains(backend) else { throw AppFailure("Unknown ASR backend") }
+        var object = try readConfiguration()
+        guard var models = object["models"] as? [String: [String: Any]], models[model] != nil else {
+            throw AppFailure(L("asr.notInstalled"))
+        }
+        models[model]?["backend"] = backend
+        object["models"] = models
+        try writeConfigObject(object)
+    }
+    static func unregisterModel(_ model: String) throws {
+        var object = try readConfiguration()
+        var models = object["models"] as? [String: Any] ?? [:]
+        models.removeValue(forKey: model)
+        object["models"] = models
+        if selectedModelID == model { object["defaultModel"] = NSNull() }
+        try writeConfigObject(object)
     }
 }
 

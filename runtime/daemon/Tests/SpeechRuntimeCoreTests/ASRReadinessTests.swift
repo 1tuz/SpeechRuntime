@@ -80,6 +80,22 @@ final class ASRReadinessTests: XCTestCase {
         return (text ?? "").split(separator: "\n")
     }
 
+    func testDifferentBackendCannotReuseResidentModel() async throws {
+        _ = try await startWorker()
+        try Data().write(to: directory.appendingPathComponent("release-load"))
+        let client = try XCTUnwrap(worker)
+        _ = try await client.load(model: "alpha", path: "/model", backend: "ane")
+        do {
+            _ = try await client.load(model: "alpha", path: "/model", backend: "cpu")
+            XCTFail("an explicit CPU request must not reuse an ANE resident")
+        } catch { XCTAssertTrue(String(describing: error).contains("different path/backend")) }
+        do {
+            _ = try await client.load(model: "alpha", path: "/model", backend: "typo")
+            XCTFail("unknown backend must not become Auto")
+        } catch { XCTAssertTrue(String(describing: error).contains("unknown ASR backend")) }
+        XCTAssertEqual(calls().filter { $0 == "load" }.count, 1)
+    }
+
     private func request(_ path: String, method: String = "POST", language: String? = nil) -> HTTPRequest {
         let audio = path == "/v1/audio/transcriptions"
         var query = audio ? ["model": "alpha", "priority": "interactive"] : [:]

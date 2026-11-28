@@ -58,6 +58,31 @@ final class RuntimeUIModelTests: XCTestCase {
         XCTAssertTrue(ModelSpec.fileURL.absoluteString.contains(ModelSpec.revision))
         XCTAssertFalse(ModelSpec.fileURL.absoluteString.contains("/main/"))
     }
+    func testConfigMergePreservesModelsAndOptionalSettings() throws {
+        let existing: [String: Any] = [
+            "defaultModel": GigaamModelSpec.id,
+            "models": [ModelSpec.id: ["path": "/custom/parakeet.gguf", "backend": "cpu"],
+                       GigaamModelSpec.id: ["path": "/local/v4.gguf", "backend": "gpu"]],
+            "tts": ["binary": "/tts"], "diarization": ["backend": "cpu"], "batchChunkMs": 8000,
+        ]
+        let merged = RuntimeFiles.mergingModelConfig(existing, parakeetPath: "/managed/parakeet.gguf", idleSeconds: 300)
+        let models = try XCTUnwrap(merged["models"] as? [String: [String: Any]])
+        XCTAssertEqual(models.count, 2)
+        XCTAssertEqual(models[ModelSpec.id]?["path"] as? String, "/custom/parakeet.gguf")
+        XCTAssertEqual(models[ModelSpec.id]?["backend"] as? String, "cpu")
+        XCTAssertEqual(merged["defaultModel"] as? String, GigaamModelSpec.id)
+        XCTAssertEqual(merged["batchChunkMs"] as? Int, 8000)
+        XCTAssertEqual((merged["tts"] as? [String: String])?["binary"], "/tts")
+        XCTAssertEqual((merged["diarization"] as? [String: String])?["backend"], "cpu")
+    }
+    func testHealthUsesSelectedModelAndRespectsExplicitNoDefault() throws {
+        let data = Data(#"{"ok":true,"default_model":"gigaam-v4-rnnt","worker":{"models":[{"model":"parakeet-ultra","loaded":true},{"model":"gigaam-v4-rnnt","loaded":false}]}}"#.utf8)
+        let snapshot = try JSONDecoder().decode(RuntimeSnapshot.self, from: data)
+        XCTAssertEqual(snapshot.selectedModel?.model, GigaamModelSpec.id)
+        XCTAssertFalse(snapshot.modelLoaded)
+        let none = try JSONDecoder().decode(RuntimeSnapshot.self, from: Data(#"{"ok":true,"default_model":null,"worker":{"models":[{"model":"parakeet-ultra","loaded":true}]}}"#.utf8))
+        XCTAssertNil(none.selectedModel)
+    }
 }
 
 final class SetupWizardTests: XCTestCase {

@@ -47,6 +47,19 @@ public actor WorkerClient {
     }
     private var residents: [String: Resident] = [:]
     private var loads: [String: Task<[String: Any], Error>] = [:]
+    private struct LoadKey: Equatable {
+        let path: String
+        let backend: String
+        init(path: String, backend: String?) throws {
+            self.path = path
+            switch backend ?? "auto" {
+            case "auto", "cpu", "gpu", "ane": self.backend = backend ?? "auto"
+            case "metal": self.backend = "gpu"
+            default: throw RuntimeError.message("unknown ASR backend; use auto, cpu, gpu or ane")
+            }
+        }
+    }
+    private var loadKeys: [String: LoadKey] = [:]
     private var unloads: [String: Task<[String: Any], Error>] = [:]
     // A timeout stops waiting, not the worker mutation. Keep its slot until the wire reply.
     private var mutations: Set<String> = []
@@ -319,12 +332,16 @@ public actor WorkerClient {
     }
 
     private func ready(model: String, path: String, backend: String?, generation: Int) async throws -> [String: Any] {
+        let requested = try LoadKey(path: path, backend: backend)
         if let unload = unloads[model] {
             // A rejected unload leaves the model resident; a successful one makes it cold.
             _ = try? await unload.value
             try requireGeneration(generation)
         }
         try Task.checkCancellation()
+        if let existing = loadKeys[model], existing != requested {
+            throw RuntimeError.message("model \(model) is loaded or loading with a different path/backend; unload it first")
+        }
         if let load = loads[model] { return try await load.value }
         guard !mutations.contains(model) else { throw RuntimeError.message("model \(model) mutation still pending") }
         if let resident = residents[model] {
@@ -332,8 +349,14 @@ public actor WorkerClient {
         }
         var payload: [String: Any] = ["op": "load", "model": model, "path": path]
         if let backend { payload["backend"] = backend }
+        loadKeys[model] = requested
         let flight = Task {
-            defer { if self.generation == generation { loads[model] = nil } }
+            defer {
+                if self.generation == generation {
+                    loads[model] = nil
+                    if residents[model] == nil && !mutations.contains(model) { loadKeys[model] = nil }
+                }
+            }
             let result = try await request(payload, timeout: Self.loadTimeout, generation: generation, mutation: model)
             try requireGeneration(generation)
             return result
@@ -564,7 +587,10 @@ public actor WorkerClient {
                         residents[model] = Resident(device: result["device"] ?? NSNull(), lastUse: .now)
                     } else {
                         residents[model] = nil
+                        loadKeys[model] = nil
                     }
+                } else if loading {
+                    loadKeys[model] = nil
                 }
             }
             guard let id = (object["id"] as? NSNumber)?.uint64Value,
@@ -643,6 +669,7 @@ public actor WorkerClient {
     private func clearReadiness() {
         residents.removeAll()
         loads.removeAll()
+        loadKeys.removeAll()
         unloads.removeAll()
         mutations.removeAll()
         mutationModels.removeAll()

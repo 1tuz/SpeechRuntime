@@ -40,6 +40,7 @@ struct Session {
 
 struct Worker {
     models: HashMap<String, ModelHandle>,
+    model_configs: HashMap<String, (String, wavo::Backend)>,
     /// Client request id -> cancel flag of its job (or of its part group).
     client_jobs: HashMap<u64, Arc<AtomicBool>>,
     /// Split batch requests being reassembled: group id -> collected parts.
@@ -344,7 +345,19 @@ impl Worker {
     }
 
     fn load(&mut self, id: Option<u64>, model: String, path: String, backend: Option<String>) {
+        let target = match sr_worker::engine::parse_backend(backend.as_deref()) {
+            Ok(target) => target,
+            Err(message) => return self.err(id, message),
+        };
         if let Some(handle) = self.models.get(&model) {
+            if handle.is_unloading() {
+                return self.err(id, format!("model {model:?} is unloading"));
+            }
+            if (handle.is_loaded() || handle.has_work())
+                && self.model_configs.get(&model) != Some(&(path.clone(), target))
+            {
+                return self.err(id, format!("model {model:?} has a different path/backend; unload it first"));
+            }
             if handle.is_loaded() {
                 self.ok(id, json!({
                     "model": model,
@@ -359,11 +372,13 @@ impl Worker {
             .entry(model.clone())
             .or_insert_with(|| ModelHandle::spawn(model.clone(), self.results.clone()));
         if let Err(e) = handle.submit(
-            Kind::Load { path: PathBuf::from(path), backend },
+            Kind::Load { path: PathBuf::from(&path), backend },
             Priority::Interactive,
             Meta::Client(id.unwrap_or(0)),
         ) {
             self.err(id, e);
+        } else {
+            self.model_configs.insert(model, (path, target));
         }
     }
 
@@ -597,6 +612,7 @@ fn main() {
 
     let worker = Arc::new(Mutex::new(Worker {
         models: HashMap::new(),
+        model_configs: HashMap::new(),
         client_jobs: HashMap::new(),
         groups: HashMap::new(),
         next_group: AtomicU64::new(1),

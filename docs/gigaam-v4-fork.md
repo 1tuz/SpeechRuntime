@@ -1,0 +1,122 @@
+# GigaAM-v4 companion integration
+
+Patch base: `1tuz/SpeechRuntime` commit
+`5c116530c5f20834ba0b915a1fe633d9f5eb11d7`.
+
+The worker depends on the pinned `1tuz/wavo` fork at commit
+`9d7a02c969a6e5791c3f413e14fa0e64d884687b` (branch `codex/gigaam-v4`). This fork
+commit is based on upstream Wavo v0.6.0, commit
+`085e861993c5a143577c2772517f941f43f3b13e`, and contains the GigaAM-v4 patch.
+GitHub Actions fetches the pinned commit into the sibling `../wavo` before
+building. The build does not depend on an uncommitted local patch or a moving
+branch name.
+
+For a clean local checkout, prepare the sibling Wavo directory:
+
+```sh
+git init ../wavo
+git -C ../wavo remote add origin https://github.com/1tuz/wavo.git
+git -C ../wavo fetch --depth=1 origin 9d7a02c969a6e5791c3f413e14fa0e64d884687b
+git -C ../wavo checkout --detach FETCH_HEAD
+test "$(git -C ../wavo rev-parse HEAD)" = 9d7a02c969a6e5791c3f413e14fa0e64d884687b
+```
+
+`runtime/worker/Cargo.toml` uses that exact relative path with version `0.6.0`;
+there is no unpublished Git revision or silent crates.io fallback.
+The repository's `install.sh` and in-app updater still point at upstream released
+DMGs. They do not install this unpublished local patch. Build this fork locally;
+an upstream app replacement would remove its additional model support.
+
+## Build and checks
+
+Run these commands from `SpeechRuntime` on an Apple Silicon Mac with the project's
+Xcode/macOS SDK requirements:
+
+```sh
+bash scripts/check-wavo-fork.sh
+cargo test --manifest-path runtime/worker/Cargo.toml --locked
+cargo check --manifest-path runtime/worker/Cargo.toml --locked --examples
+swift test --package-path runtime/daemon
+swift test --package-path runtime/macos-app
+bash runtime/macos-app/scripts/build-app.sh
+```
+
+The application bundles `sr-worker`, `sr-model-prepare` and `sr-model-inspect`
+from one Cargo dependency graph. No Python, PyTorch or model conversion runs in
+the installed application. The fork-binding check uses Python only on the build
+machine to inspect Cargo metadata.
+
+## Import and model selection
+
+1. Use the companion Wavo converter to create an **RNN-T e2e** GGUF with
+   `general.architecture = gigaam_v4`. The native loader validates e2e metadata;
+   renamed v3, raw, CTC and incompatible files fail validation.
+2. Stop Speech Runtime and choose the import control beside GigaAM-v4 RNN-T.
+   The app copies the chosen file to a temporary managed path while computing
+   its SHA-256, then runs `sr-model-inspect` on CPU. It publishes the GGUF only
+   after native validation succeeds. An existing managed weight is not overwritten.
+3. Choose CPU, Metal GPU or Apple Neural Engine for that model while the daemon
+   is stopped. GigaAM's initial explicit choice is `gpu`; Parakeet retains its
+   existing backend and defaults to `ane`. ANE preparation uses the same native
+   helper. An unsupported backend fails; it does not become CPU or another model.
+4. Select the model with its circle control. Only a successfully installed model
+   can be selected. Deleting the selected model clears the preference; it never
+   chooses another model automatically.
+
+The import receipt lives at
+`~/Library/Application Support/SpeechRuntime/gigaam-v4-receipt.json` and records
+the actual digest, size, mtime and native architecture. This proves which local
+bytes were imported and accepted by the loader. It does **not** claim publisher
+authenticity, inference parity, accuracy or performance. No invented remote URL,
+weight size or expected digest is included. A published download needs an actual
+immutable revision, filename, size, digest and validated weights before it can
+be added to `ModelSpec`/the downloader.
+
+The importer and remover require a stopped daemon in this patch. They do not
+change files under an active session. Removal deletes only the managed GGUF and
+receipt, not the shared Hugging Face cache or other model caches.
+
+## Request semantics
+
+The config has an optional `defaultModel`. Existing configs that declare
+`parakeet-ultra` but omit the field keep Parakeet as the default. Explicit `null`
+means no selected model. Additional models, per-model settings, TTS and
+diarization sections survive app configuration updates.
+
+`POST /v1/models/select` with `{"model":"gigaam-v4-rnnt"}` loads that exact
+configured artifact/backend first, then atomically saves the preference.
+`GET /health` and `GET /v1/models` expose `default_model`.
+
+Clients that want to follow the runtime preference send `model=runtime-default`
+for one-shot transcription, or `{"model":"runtime-default"}` when opening a
+stream. The alias resolves once at request/session creation. An already open
+session retains its resolved model. Clients sending an exact ID, including
+`parakeet-ultra`, keep that exact model. A missing default produces an error.
+
+GigaAM-v4's native inference is full-context. Existing runtime streams still use
+VAD and endpointing to submit finished utterances; they do not produce interim
+RNN-T hypotheses. Inputs over the model/backend's supported window use Wavo's
+bounded long-audio path. The capability listing reports `interim_results=false`,
+`native_streaming=false` and `word_timestamps=false` for GigaAM-v4. Token emission
+offsets, if present, must not be advertised as forced word alignment.
+
+Backend strings are checked before cached-load reuse. Supported values are
+`cpu`, `gpu` (`metal` alias), `ane`, and an explicitly requested `auto` for legacy
+API/config clients. A changed path or backend requires a completed unload.
+Unknown values fail rather than selecting Auto. The reserved model ID
+`gigaam-v4-rnnt` rejects a loaded architecture other than `gigaam_v4`.
+
+The existing optional Nemotron diarization CLI, its pins and its post-transcription
+API are unchanged. Parakeet Ultra keeps its existing model revision and downloader.
+The worker's Wavo library moves from 0.4 to the forked 0.6 API; verify the existing
+Parakeet transcription suite on the target Mac before releasing the application.
+
+## Validation boundary
+
+This patch contains automated checks for explicit backend parsing, v4/v3 identity,
+cached backend mismatch, default resolution, selected-model status, and preservation
+of optional config. The main Wavo patch owns numerical validation and CPU/Metal/ANE
+tests. Native Swift compilation, app packaging, a real converted model import,
+ASR parity, ANE execution and latency/memory measurements require the target Mac
+and actual converted weights. A successful configuration or import is not such a
+measurement.

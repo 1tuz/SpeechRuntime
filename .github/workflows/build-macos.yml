@@ -19,6 +19,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Verify release tag matches app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          app_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' runtime/macos-app/Resources/Info.plist)
+          tag_version="${RELEASE_TAG#v}"
+          if [[ "$tag_version" != "$app_version" ]]; then
+            echo "Release tag $RELEASE_TAG does not match app version $app_version" >&2
+            exit 1
+          fi
+
+      - name: Checkout pinned Wavo fork
+        env:
+          WAVO_FORK_SHA: 9d7a02c969a6e5791c3f413e14fa0e64d884687b
+        run: |
+          git init ../wavo
+          git -C ../wavo remote add origin https://github.com/1tuz/wavo.git
+          git -C ../wavo fetch --depth=1 origin "$WAVO_FORK_SHA"
+          git -C ../wavo checkout --detach FETCH_HEAD
+          test "$(git -C ../wavo rev-parse HEAD)" = "$WAVO_FORK_SHA"
+
       - name: Rust cache
         uses: actions/cache@v4
         with:

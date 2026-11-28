@@ -280,6 +280,15 @@ impl ModelHandle {
         self.loaded.load(Ordering::SeqCst)
     }
 
+    pub fn is_unloading(&self) -> bool {
+        self.unloading.load(Ordering::SeqCst)
+    }
+
+    pub fn has_work(&self) -> bool {
+        let q = self.queues.0.lock().unwrap();
+        q.running.is_some() || !q.interactive.is_empty() || !q.batch.is_empty()
+    }
+
     pub fn device(&self) -> Option<String> {
         self.device.lock().unwrap().clone()
     }
@@ -300,6 +309,25 @@ impl ModelHandle {
         q.stop = true;
         cv.notify_all();
     }
+}
+
+/// An explicit hardware choice never falls back because of a typo.
+pub fn parse_backend(value: Option<&str>) -> Result<Backend, String> {
+    match value {
+        None | Some("auto") => Ok(Backend::Auto),
+        Some("cpu") => Ok(Backend::Cpu),
+        Some("gpu") | Some("metal") => Ok(Backend::Gpu),
+        Some("ane") => Ok(Backend::NeuralEngine),
+        Some(other) => Err(format!("unknown backend {other:?}; use auto, cpu, gpu or ane")),
+    }
+}
+
+/// Protect the stable v4 model ID from a renamed v3 GGUF or another family.
+fn check_model_identity(model_name: &str, architecture: &str) -> Result<(), String> {
+    if model_name == "gigaam-v4-rnnt" && architecture != "gigaam_v4" {
+        return Err(format!("gigaam-v4-rnnt requires gigaam_v4 weights, got {architecture}"));
+    }
+    Ok(())
 }
 
 /// Whether a failed load can be fixed by preparing the same file in place: an
@@ -344,16 +372,19 @@ fn run(
 ) -> Response {
     match kind {
         Kind::Load { path, backend } => {
-            let backend = match backend.as_deref() {
-                Some("gpu") => Backend::Gpu,
-                Some("ane") => Backend::NeuralEngine,
-                _ => Backend::Auto,
+            let backend = match parse_backend(backend.as_deref()) {
+                Ok(backend) => backend,
+                Err(message) => return Response::Failed { message },
             };
             let started = Instant::now();
             let outcome = Model::load_with(path, backend)
                 .or_else(|error| prepare_and_retry(path, backend, error));
             match outcome {
                 Ok(m) => {
+                    if let Err(message) = check_model_identity(model_name, m.architecture()) {
+                        failed.fetch_add(1, Ordering::SeqCst);
+                        return Response::Failed { message };
+                    }
                     let dev = m.device().to_string();
                     *device.lock().unwrap() = Some(dev.clone());
                     *held = Some(m);
@@ -383,12 +414,17 @@ fn run(
             let started = Instant::now();
             let mut options = Options::default();
             options.language = language.clone().filter(|_| m.takes_language());
+            let exceeds_v4_window = m.architecture() == "gigaam_v4"
+                && m.max_audio_ms().is_some_and(|limit| pcm.len() > limit as usize * 16);
             let outcome = match window_ms {
                 Some(window) => {
                     options.window_ms = Some(*window);
                     m.transcribe_long(pcm, &options, |_| std::ops::ControlFlow::Continue(()))
                         .map_err(|e| e.to_string())
                 }
+                None if exceeds_v4_window => m
+                    .transcribe_long(pcm, &options, |_| std::ops::ControlFlow::Continue(()))
+                    .map_err(|e| e.to_string()),
                 None => m.transcribe_with(pcm, &options).map_err(|e| e.to_string()),
             };
             match outcome {
@@ -449,6 +485,24 @@ pub fn finalize_response(cancelled: bool, response: Response) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backend_selection_is_explicit() {
+        assert_eq!(parse_backend(Some("cpu")).unwrap(), Backend::Cpu);
+        assert_eq!(parse_backend(Some("gpu")).unwrap(), Backend::Gpu);
+        assert_eq!(parse_backend(Some("metal")).unwrap(), Backend::Gpu);
+        assert_eq!(parse_backend(Some("ane")).unwrap(), Backend::NeuralEngine);
+        assert_eq!(parse_backend(None).unwrap(), Backend::Auto);
+        assert!(parse_backend(Some("cpo")).is_err());
+    }
+
+    #[test]
+    fn v4_never_accepts_a_renamed_v3_model() {
+        assert!(check_model_identity("gigaam-v4-rnnt", "gigaam_v4").is_ok());
+        assert!(check_model_identity("gigaam-v4-rnnt", "gigaam").is_err());
+        assert!(check_model_identity("gigaam-v4-rnnt", "parakeet").is_err());
+        assert!(check_model_identity("parakeet-ultra", "parakeet").is_ok());
+    }
 
     fn text() -> Response {
         Response::Text { text: "hi".into(), asr_ms: 1, queue_ms: 0, tokens: Vec::new(), confidence: None, no_speech_prob: None }

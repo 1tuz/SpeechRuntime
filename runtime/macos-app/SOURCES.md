@@ -57,3 +57,15 @@ https://huggingface.co/moondream/parakeet-ultra
 Model weights are not embedded in the patch or application bundle. Preserve model attribution and
 review the original model/conversion terms before redistributing weight files. UI/library licensing
 does not determine the weight license.
+
+## GigaAM-v4 fork integration
+
+The ASR worker links to the patched Wavo v0.6.0 checkout next to this repository.
+`scripts/check-wavo-fork.sh` checks the local Cargo binding. The optional diarization
+CLI keeps its existing separate pinned distribution.
+
+GigaAM-v4 has no configured download URL in this patch. The user explicitly imports
+a developer-converted RNN-T e2e GGUF. `sr-model-inspect` loads it on the native CPU
+backend and checks the architecture; the app records its actual SHA-256 and byte
+count in a local receipt. This is native format validation, not verification against
+a publisher's signed digest or an inference accuracy result.

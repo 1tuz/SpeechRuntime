@@ -87,7 +87,7 @@ struct Daemon {
             let snapshot = config
             let router = Router(
                 token: token, worker: worker, config: { snapshot }, idle: idle,
-                tts: tts, voices: voices, log: logger)
+                tts: tts, voices: voices, configURL: URL(fileURLWithPath: configPath), log: logger)
             let server = try HTTPServer(port: port) { request in
                 await router.handle(request)
             }

@@ -2,8 +2,8 @@
 import SwiftUI
 import RuntimeUIModel
 
-/// Stable model IDs for the ASR manager. GigaAM v4 is intentionally unavailable
-/// until a real native decoder and a pinned, verified model bundle are shipped.
+/// Stable model IDs. GigaAM uses an explicitly imported native e2e artifact;
+/// no remote download is offered until published artifact metadata exists.
 enum ASRModelChoice: String, CaseIterable, Identifiable, Hashable {
     case parakeetUltra = "parakeet-ultra"
     case gigaamV4RNNT = "gigaam-v4-rnnt"
@@ -52,6 +52,19 @@ struct ASRModelsSection: View {
                 Text(detail(choice)).font(.system(size: 10)).foregroundStyle(.secondary)
                 Text(status(choice)).font(.system(size: 10)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if model.isInstalled(choice) {
+                    Picker(L("asr.backend"), selection: Binding(
+                        get: { model.asrBackends[choice.id] ?? (choice == .parakeetUltra ? "ane" : "gpu") },
+                        set: { model.setASRBackend($0, for: choice) }
+                    )) {
+                        Text("CPU").tag("cpu")
+                        Text("Metal GPU").tag("gpu")
+                        Text("Apple Neural Engine").tag("ane")
+                    }
+                    .pickerStyle(.menu).font(.system(size: 10))
+                    .disabled(model.busy || model.running)
+                    .help(L("asr.backendHelp"))
+                }
             }
             Spacer(minLength: 3)
             controls(choice)
@@ -69,49 +82,59 @@ struct ASRModelsSection: View {
     }
 
     private func detail(_ choice: ASRModelChoice) -> String {
-        guard choice == .parakeetUltra else { return choice.detail }
-        let device = model.snapshot?.selectedModel?.device
+        let device = model.snapshot?.worker?.models?.first(where: { $0.model == choice.id })?.device
         let label = device.map { $0.lowercased().contains("ane") ? "Apple Neural Engine" : $0 }
-        return choice.detail + " · " + (label ?? "Apple Neural Engine")
+        return label.map { choice.detail + " · " + $0 } ?? choice.detail
     }
 
     private func status(_ choice: ASRModelChoice) -> String {
-        if choice == .gigaamV4RNNT { return L("asr.gigaam.unavailable") }
-        if model.parakeetInstalled {
+        if model.isInstalled(choice) {
+            let installed = choice == .gigaamV4RNNT ? L("asr.gigaam.imported") : L("asr.installed")
+            let label = installed + (model.selectedASRModelID == choice.id ? " · " + L("asr.default") : "")
             if model.running {
-                let state = model.snapshot?.selectedModel?.loading == true ? L("model.loading")
-                    : (model.snapshot?.modelLoaded == true ? L("model.loaded") : L("model.idle"))
-                return L("asr.defaultInstalled") + " · " + state
+                let current = model.snapshot?.worker?.models?.first(where: { $0.model == choice.id })
+                let state = current?.loading == true ? L("model.loading")
+                    : (current?.loaded == true ? L("model.loaded") : L("model.idle"))
+                return label + " · " + state
             }
-            return L("asr.defaultInstalled")
+            return label
         }
-        if model.parakeetArtifactExists { return L("asr.unverified") }
+        if model.hasArtifact(choice) { return L("asr.unverified") }
+        if choice == .gigaamV4RNNT { return L("asr.gigaam.localOnly") }
         return L("asr.notInstalled")
     }
 
     @ViewBuilder
     private func controls(_ choice: ASRModelChoice) -> some View {
-        if choice == .gigaamV4RNNT {
-            Image(systemName: "lock.circle")
-                .foregroundStyle(.secondary)
-                .accessibilityLabel(L("asr.gigaam.unavailable"))
+        if model.isInstalled(choice) {
+            let selected = model.selectedASRModelID == choice.id
+            Button { model.selectASRModel(choice) } label: {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected ? Color.green : Color.secondary)
+            }
+            .buttonStyle(.borderless)
+            .disabled(model.busy || selected)
+            .help(L("asr.select"))
+            .accessibilityLabel(L(selected ? "asr.default" : "asr.select"))
+        } else if choice == .gigaamV4RNNT {
+            Button { model.importGigaamModel() } label: {
+                Image(systemName: "square.and.arrow.down")
+            }
+            .buttonStyle(.borderless)
+            .disabled(model.busy || model.running || model.gigaamArtifactExists)
+            .help(model.running ? L("asr.error.stopFirst") : L("asr.import"))
+            .accessibilityLabel(L("asr.import"))
         } else {
-            if model.parakeetInstalled {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .accessibilityLabel(L("asr.defaultInstalled"))
-            } else {
-                Button { model.downloadASRModel(choice) } label: {
-                    Image(systemName: "arrow.down.circle")
-                }
-                .buttonStyle(.borderless)
-                .disabled(model.busy || model.running)
-                .help(model.running ? L("asr.error.stopFirst") : L("asr.download"))
-                .accessibilityLabel(L("asr.download"))
+            Button { model.downloadASRModel(choice) } label: {
+                Image(systemName: "arrow.down.circle")
             }
-            if model.parakeetArtifactExists {
-                removalControls(choice)
-            }
+            .buttonStyle(.borderless)
+            .disabled(model.busy || model.running)
+            .help(model.running ? L("asr.error.stopFirst") : L("asr.download"))
+            .accessibilityLabel(L("asr.download"))
+        }
+        if model.hasArtifact(choice) {
+            removalControls(choice)
         }
     }
 

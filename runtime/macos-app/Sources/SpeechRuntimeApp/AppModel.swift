@@ -5,6 +5,7 @@ import Foundation
 import ProcessMetrics
 import RuntimeUIModel
 import ServiceManagement
+import UniformTypeIdentifiers
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -17,6 +18,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var downloadProgress: Double?
     @Published private(set) var parakeetInstalled = false
     @Published private(set) var parakeetArtifactExists = false
+    @Published private(set) var gigaamInstalled = false
+    @Published private(set) var gigaamArtifactExists = false
+    @Published private(set) var selectedASRModelID: String? = AppPaths.selectedModelID
+    @Published private(set) var asrBackends: [String: String] = [:]
     @Published private(set) var cpuPercent: Double?
     @Published private(set) var rssBytes: UInt64?
     @Published private(set) var loginEnabled = false
@@ -36,6 +41,7 @@ final class AppModel: ObservableObject {
     let api = RuntimeAPI()
     private let agent = AgentManager()
     private let models = ModelStore()
+    private let gigaam = GigaamModelStore()
     let optionalModels = OptionalComponentsStore()
     private var operation: Task<Void, Never>?
     private var monitor: Task<Void, Never>?
@@ -226,6 +232,20 @@ final class AppModel: ObservableObject {
         let verified = models.isVerifiedInstalled
         if parakeetArtifactExists != exists { parakeetArtifactExists = exists }
         if parakeetInstalled != verified { parakeetInstalled = verified }
+        gigaamArtifactExists = gigaam.isInstalled
+        gigaamInstalled = gigaam.isVerifiedInstalled
+        selectedASRModelID = AppPaths.selectedModelID
+        asrBackends = Dictionary(uniqueKeysWithValues: ASRModelChoice.allCases.map {
+            ($0.id, AppPaths.modelBackend($0.id))
+        })
+    }
+
+    func isInstalled(_ choice: ASRModelChoice) -> Bool {
+        choice == .parakeetUltra ? parakeetInstalled : gigaamInstalled
+    }
+
+    func hasArtifact(_ choice: ASRModelChoice) -> Bool {
+        choice == .parakeetUltra ? parakeetArtifactExists : gigaamArtifactExists
     }
 
     private func requireStoppedASRService() async throws {
@@ -254,6 +274,7 @@ final class AppModel: ObservableObject {
                     }
                 }
                 try Task.checkCancellation()
+                try AppPaths.writeConfiguration(idleSeconds: idleMinutes * 60, includeParakeet: true)
                 // Preparation remains in enable(), as before. No daemon is started.
                 phase = .off
             } catch {
@@ -263,17 +284,84 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func removeASRModel(_ choice: ASRModelChoice) {
-        guard choice == .parakeetUltra, !busy, !running, models.isInstalled else { return }
+    func importGigaamModel() {
+        guard !busy, !running else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [UTType(filenameExtension: "gguf") ?? .data]
+        panel.message = L("asr.gigaam.importHelp")
+        guard panel.runModal() == .OK, let source = panel.url else { return }
+        busy = true; phase = .preparing; failure = nil
+        operation = Task {
+            defer { refreshASRModelState(); busy = false; operation = nil }
+            do {
+                try await requireStoppedASRService()
+                try await gigaam.importModel(from: source)
+                try AppPaths.registerGigaam(idleSeconds: idleMinutes * 60)
+                phase = .off
+            } catch {
+                if Task.isCancelled || error is CancellationError { phase = .off }
+                else { phase = .error; failure = error.localizedDescription }
+            }
+        }
+    }
+
+    func selectASRModel(_ choice: ASRModelChoice) {
+        guard !busy, isInstalled(choice) else { return }
+        busy = true; failure = nil
+        operation = Task {
+            defer { refreshASRModelState(); busy = false; operation = nil }
+            do {
+                if running {
+                    try await api.selectModel(choice.id)
+                    snapshot = try await api.health()
+                } else {
+                    try await requireStoppedASRService()
+                    if choice == .parakeetUltra {
+                        try AppPaths.writeConfiguration(idleSeconds: idleMinutes * 60, includeParakeet: true)
+                    } else {
+                        let entries = (try AppPaths.readConfiguration())["models"] as? [String: Any]
+                        if entries?[choice.id] == nil {
+                            try AppPaths.registerGigaam(idleSeconds: idleMinutes * 60)
+                        }
+                    }
+                    try AppPaths.selectModel(choice.id)
+                }
+                phase = running ? .idle : .off
+            } catch { phase = .error; failure = error.localizedDescription }
+        }
+    }
+
+    func setASRBackend(_ backend: String, for choice: ASRModelChoice) {
+        guard !busy, !running, isInstalled(choice) else { return }
         busy = true; failure = nil
         operation = Task {
             defer { refreshASRModelState(); busy = false; operation = nil }
             do {
                 try await requireStoppedASRService()
-                // Deleting the only installed ASR model is allowed, but must
-                // not trigger an automatic reinstall on the next launch.
+                if choice == .parakeetUltra {
+                    try AppPaths.writeConfiguration(idleSeconds: idleMinutes * 60, includeParakeet: true)
+                }
+                try AppPaths.setBackend(backend, for: choice.id)
+            } catch { phase = .error; failure = error.localizedDescription }
+        }
+    }
+
+    func removeASRModel(_ choice: ASRModelChoice) {
+        guard !busy, !running, hasArtifact(choice) else { return }
+        busy = true; failure = nil
+        operation = Task {
+            defer { refreshASRModelState(); busy = false; operation = nil }
+            do {
+                try await requireStoppedASRService()
+                // Removal never selects another model or triggers an automatic
+                // reinstall on the next launch.
                 desiredEnabled = false
-                try models.removeInstalled()
+                _ = try AppPaths.readConfiguration()
+                if choice == .parakeetUltra { try models.removeInstalled() }
+                else { try gigaam.removeInstalled() }
+                try AppPaths.unregisterModel(choice.id)
                 phase = .off
             } catch {
                 if Task.isCancelled || error is CancellationError { phase = .off }
@@ -293,14 +381,31 @@ final class AppModel: ObservableObject {
                         throw AppFailure(L("error.port"))
                     }
                 }
-                phase = .downloading; downloadProgress = nil
-                try await models.ensureInstalled { [weak self] progress in
-                    Task { @MainActor in self?.downloadProgress = progress }
+                guard let selected = AppPaths.selectedModelID else {
+                    throw AppFailure(L("asr.error.selectFirst"))
+                }
+                switch selected {
+                case ModelSpec.id:
+                    phase = .downloading; downloadProgress = nil
+                    try await models.ensureInstalled { [weak self] progress in
+                        Task { @MainActor in self?.downloadProgress = progress }
+                    }
+                    try Task.checkCancellation()
+                    if AppPaths.modelBackend(selected) == "ane" {
+                        phase = .preparing
+                        try await models.prepare()
+                    }
+                case GigaamModelSpec.id:
+                    guard gigaam.isVerifiedInstalled else { throw AppFailure(L("asr.unverified")) }
+                    if AppPaths.modelBackend(selected) == "ane" {
+                        phase = .preparing
+                        try await gigaam.prepare()
+                    }
+                default:
+                    throw AppFailure(L("asr.error.selectFirst"))
                 }
                 try Task.checkCancellation()
-                phase = .preparing
-                try await models.prepare()
-                try AppPaths.writeConfiguration(idleSeconds: idleMinutes * 60)
+                try AppPaths.writeConfiguration(idleSeconds: idleMinutes * 60, includeParakeet: models.isVerifiedInstalled)
                 phase = .starting
                 try await agent.start(idleSeconds: idleMinutes * 60)
                 // Child readiness is distinct from launchctl bootstrap success.
