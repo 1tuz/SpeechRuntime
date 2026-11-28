@@ -97,7 +97,11 @@ final class TurnAPITests: XCTestCase {
 
     // MARK: - Audio guards
 
+    /// The Router checks the asset before the audio, so these paths are only
+    /// reachable on a machine where the pinned asset is installed.
     func testTurnRejectsNon16kHzAudio() async throws {
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: Paths.smartTurnModel.path),
+                          "needs the installed pinned asset; CI sees the not-installed error first")
         let router = makeRouter()
         let response = await router.handle(request("POST", "/v1/audio/turn", body: wav(rate: 48_000, pcm: [Int16](repeating: 0, count: 48))))
         XCTAssertEqual(response.status, 400)
@@ -105,6 +109,8 @@ final class TurnAPITests: XCTestCase {
     }
 
     func testTurnRejectsEmptyRawAudio() async throws {
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: Paths.smartTurnModel.path),
+                          "needs the installed pinned asset; CI sees the not-installed error first")
         let router = makeRouter()
         let response = await router.handle(request("POST", "/v1/audio/turn", body: Data(), format: "s16le"))
         XCTAssertEqual(response.status, 400)
