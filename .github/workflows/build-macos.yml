@@ -17,7 +17,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Verify release tag matches app version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -41,7 +41,7 @@ jobs:
           test -f ../wavo/src/gigaam4/mod.rs
 
       - name: Rust cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -51,21 +51,21 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Swift cache (daemon)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: runtime/daemon/.build
           key: swift-daemon-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtime/daemon/Package.swift') }}
           restore-keys: swift-daemon-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Swift cache (enhance sidecar)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: runtime/enhance/.build
           key: swift-enhance-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtime/enhance/Package.resolved') }}
           restore-keys: swift-enhance-
 
       - name: Swift cache (macOS app)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: runtime/macos-app/.build
           key: swift-app-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtime/macos-app/Package.swift') }}
@@ -73,7 +73,9 @@ jobs:
 
       - name: Refresh Wavo build cache
         working-directory: runtime/worker
-        run: cargo clean -p wavo
+        run: |
+          cargo clean -p wavo
+          cargo clean -p wavo --release
 
       - name: Rust tests (worker)
         working-directory: runtime/worker
@@ -129,7 +131,7 @@ jobs:
           ls -l ./*.dmg ./*.sha256
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: speech-runtime-macos
           path: |
