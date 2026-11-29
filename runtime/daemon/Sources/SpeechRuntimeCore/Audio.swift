@@ -1,8 +1,8 @@
 import Foundation
+import AVFAudio
 
-/// Decodes the audio a client sends. Clients may send a WAV file or raw 16 kHz mono samples;
-/// anything else is rejected with an explicit error instead of silently resampling, because the
-/// engine's quality numbers were measured at 16 kHz.
+/// Decodes WAV files or raw 16 kHz mono samples. Multipart transcription callers may explicitly
+/// resample WAV after decoding; raw samples keep the declared 16 kHz contract.
 public enum Audio {
     public static let sampleRate: Double = 16_000
 
@@ -15,8 +15,15 @@ public enum Audio {
         if body.count >= 12, body.prefix(4) == Data("RIFF".utf8), body[8..<12] == Data("WAVE".utf8) {
             return try decodeWAV(body)
         }
+        if rawFormat == nil {
+            let hasMP3Header = body.starts(with: Data("ID3".utf8)) ||
+                (body.count >= 2 && body[0] == 0xFF && (body[1] & 0xE0) == 0xE0)
+            if hasMP3Header {
+                throw RuntimeError.message("MP3 audio is not supported; send a PCM WAV file or raw 16 kHz samples")
+            }
+        }
         guard let rawFormat else {
-            throw RuntimeError.message("body is not a WAV file; send raw samples with X-Sample-Format: s16le|f32le")
+            throw RuntimeError.message("audio is not a supported WAV file; send PCM WAV or raw samples with X-Sample-Format: s16le|f32le")
         }
         switch rawFormat {
         case "f32le":
@@ -103,6 +110,53 @@ public enum Audio {
             throw RuntimeError.message("unsupported WAV encoding: format \(format), \(bits) bits; convert to 16-bit PCM or float32")
         }
         return Decoded(samples: samples, sampleRate: Double(rate))
+    }
+
+    /// Resamples decoded mono audio with Apple's system converter. This is used
+    /// for multipart uploads from clients that send WAV at the device rate.
+    public static func resample(_ samples: [Float], from sourceRate: Double, to targetRate: Double) throws -> [Float] {
+        guard sourceRate.isFinite, targetRate.isFinite, sourceRate > 0, targetRate > 0 else {
+            throw RuntimeError.message("invalid audio sample rate")
+        }
+        guard !samples.isEmpty else { return [] }
+        guard abs(sourceRate - targetRate) > 1 else { return samples }
+        guard let inputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sourceRate,
+                                              channels: 1, interleaved: false),
+              let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: targetRate,
+                                               channels: 1, interleaved: false),
+              let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
+            throw RuntimeError.message("could not create audio sample-rate converter")
+        }
+        guard samples.count <= Int(UInt32.max) else { throw RuntimeError.message("audio is too long to resample") }
+        let inputCapacity = AVAudioFrameCount(samples.count)
+        guard let input = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: inputCapacity),
+              let inputChannel = input.floatChannelData?.pointee else {
+            throw RuntimeError.message("could not allocate audio conversion buffer")
+        }
+        input.frameLength = inputCapacity
+        samples.withUnsafeBufferPointer { source in
+            inputChannel.update(from: source.baseAddress!, count: samples.count)
+        }
+        let estimated = ceil(Double(samples.count) * targetRate / sourceRate) + 4096
+        guard estimated <= Double(UInt32.max),
+              let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: AVAudioFrameCount(estimated)) else {
+            throw RuntimeError.message("audio is too long to resample")
+        }
+        var suppliedInput = false
+        var conversionError: NSError?
+        let status = converter.convert(to: output, error: &conversionError) { _, inputStatus in
+            guard !suppliedInput else {
+                inputStatus.pointee = .endOfStream
+                return nil
+            }
+            suppliedInput = true
+            inputStatus.pointee = .haveData
+            return input
+        }
+        guard status != .error, conversionError == nil, let outputChannel = output.floatChannelData?.pointee else {
+            throw RuntimeError.message("audio sample-rate conversion failed: \(conversionError?.localizedDescription ?? "unknown error")")
+        }
+        return Array(UnsafeBufferPointer(start: outputChannel, count: Int(output.frameLength)))
     }
 
     /// Canonical 44-byte RIFF/WAVE header around 16-bit little-endian mono PCM.

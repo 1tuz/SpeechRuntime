@@ -161,4 +161,26 @@ final class ASRReadinessTests: XCTestCase {
         XCTAssertNotEqual(crashed.status, 200)
         XCTAssertEqual(Array(calls().dropFirst(5)), ["transcribe", "load", "transcribe"])
     }
+
+    func testTranscriptionAcceptsOpenAIStyleMultipartUpload() async throws {
+        let router = try await startWorker()
+        try Data().write(to: directory.appendingPathComponent("release-load"))
+        let boundary = "screenpipe-test-boundary"
+        var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nalpha\r\n".utf8)
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\nru\r\n".utf8))
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8))
+        let samples = (0..<4_800).map { Float(sin(2 * Double.pi * 440 * Double($0) / 48_000)) }
+        body.append(Audio.wav16(samples: samples, sampleRate: 48_000))
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        let request = HTTPRequest(
+            method: "POST", path: "/v1/audio/transcriptions", query: [:],
+            headers: ["authorization": "Bearer test", "content-type": "multipart/form-data; boundary=\(boundary)"],
+            body: body
+        )
+
+        let response = await router.handle(request)
+        XCTAssertEqual(response.status, 200)
+        XCTAssertEqual(try json(response)["text"] as? String, "ready")
+        XCTAssertEqual(calls(), ["load", "transcribe"])
+    }
 }
