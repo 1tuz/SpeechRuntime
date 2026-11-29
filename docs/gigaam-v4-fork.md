@@ -50,13 +50,12 @@ machine to inspect Cargo metadata.
 
 ## Import and model selection
 
-1. Use the companion Wavo converter to create an **RNN-T e2e** GGUF with
-   `general.architecture = gigaam_v4`. The native loader validates e2e metadata;
-   renamed v3, raw, CTC and incompatible files fail validation.
-2. Stop Speech Runtime and choose the import control beside GigaAM-v4 RNN-T.
-   The app copies the chosen file to a temporary managed path while computing
-   its SHA-256, then runs `sr-model-inspect` on CPU. It publishes the GGUF only
-   after native validation succeeds. An existing managed weight is not overwritten.
+1. Stop Speech Runtime and use the download control beside GigaAM-v4 RNN-T.
+   The Q8 artifact comes from the pinned GitHub model release, with size and
+   SHA-256 checked before native CPU validation and installation. Alternatively,
+   import an RNN-T e2e GGUF created with the companion Wavo converter.
+2. The app validates the model with `sr-model-inspect` and publishes it only
+   after validation succeeds. An existing managed weight is not overwritten.
 3. Choose CPU, Metal GPU or Apple Neural Engine for that model while the daemon
    is stopped. GigaAM's initial explicit choice is `gpu`; Parakeet retains its
    existing backend and defaults to `ane`. ANE preparation uses the same native
@@ -65,14 +64,10 @@ machine to inspect Cargo metadata.
    can be selected. Deleting the selected model clears the preference; it never
    chooses another model automatically.
 
-The import receipt lives at
-`~/Library/Application Support/SpeechRuntime/gigaam-v4-receipt.json` and records
-the actual digest, size, mtime and native architecture. This proves which local
-bytes were imported and accepted by the loader. It does **not** claim publisher
-authenticity, inference parity, accuracy or performance. No invented remote URL,
-weight size or expected digest is included. A published download needs an actual
-immutable revision, filename, size, digest and validated weights before it can
-be added to `ModelSpec`/the downloader.
+The receipt lives at `~/Library/Application Support/SpeechRuntime/gigaam-v4-receipt.json`.
+It records the digest, size, mtime, architecture and source. Downloads are
+checked against the pinned asset digest; local imports record their observed
+hash. Validation does not establish inference accuracy or performance.
 
 The importer and remover require a stopped daemon in this patch. They do not
 change files under an active session. Removal deletes only the managed GGUF and
@@ -122,3 +117,12 @@ tests. Native Swift compilation, app packaging, a real converted model import,
 ASR parity, ANE execution and latency/memory measurements require the target Mac
 and actual converted weights. A successful configuration or import is not such a
 measurement.
+
+## Exploratory quality check (2026-11-29)
+
+On 150 Veche-bench `data_simple` utterances from five meetings (660.23 s),
+Q8 and F16 produced 95 and 98 word errors respectively over 1,554 reference
+words (WER 6.11% and 6.31%). The source texts are unverified scenarios and
+the sample was not random; this does not establish a quality ranking. Both
+were loaded and transcribed using the installed v0.4.12 CPU worker. Metal and
+ANE remain unverified.

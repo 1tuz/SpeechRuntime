@@ -3,6 +3,13 @@ import XCTest
 @testable import RuntimeUIModel
 
 final class RuntimeUIModelTests: XCTestCase {
+    func testGigaamDownloadIntegrityRequiresExactSizeAndDigest() {
+        XCTAssertTrue(GigaamModelSpec.matchesPublishedAsset(size: 277_161_120, sha256: "84a20c7b77124813ebaf301488730bc43e72c4c981d2ac6f6dcb6dfffc292abb"))
+        XCTAssertFalse(GigaamModelSpec.matchesPublishedAsset(size: 277_161_119, sha256: "84a20c7b77124813ebaf301488730bc43e72c4c981d2ac6f6dcb6dfffc292abb"))
+        XCTAssertFalse(GigaamModelSpec.matchesPublishedAsset(size: 277_161_120, sha256: String(repeating: "0", count: 64)))
+        XCTAssertTrue(GigaamModelSpec.downloadURL.absoluteString.contains("/model-gigaam-v4-q8/"))
+    }
+
     func testCPUFirstSampleAndRestartAreUnknown() {
         var rate = CPURate()
         XCTAssertNil(rate.sample(identity: "1/a", time: 0, totalNanos: 0))

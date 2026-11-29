@@ -4,8 +4,7 @@ import Darwin
 import Foundation
 import RuntimeUIModel
 
-/// Explicit local import for developer-produced GGUFs. The receipt records
-/// observed bytes and native format validation, not publisher verification.
+/// Installs imported or integrity-checked downloaded GGUF weights.
 @MainActor
 final class GigaamModelStore {
     struct Receipt: Codable {
@@ -20,7 +19,19 @@ final class GigaamModelStore {
     var isInstalled: Bool { ModelStore.entryExists(AppPaths.gigaamModel.path) }
     var isVerifiedInstalled: Bool { (try? validReceipt()) == true }
 
-    func importModel(from source: URL) async throws {
+    func downloadModel(progress: @escaping @Sendable (Double?) -> Void) async throws {
+        try AppPaths.createDirectories()
+        guard !isInstalled else { throw AppFailure(L("asr.error.alreadyInstalled")) }
+        let temporary = AppPaths.modelDirectory.appendingPathComponent(UUID().uuidString + ".download")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let downloader = ModelDownload(destination: temporary, expectedBytes: GigaamModelSpec.expectedBytes, progress: progress)
+        try await downloader.fetch(GigaamModelSpec.downloadURL)
+        try Task.checkCancellation()
+        progress(nil)
+        try await importModel(from: temporary, requirePublishedAsset: true)
+    }
+
+    func importModel(from source: URL, requirePublishedAsset: Bool = false) async throws {
         guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw AppFailure(L("asr.error.import"))
         }
@@ -34,6 +45,9 @@ final class GigaamModelStore {
         defer { try? FileManager.default.removeItem(at: temporary) }
         let copied = try await Self.copyAndHash(source: source, destination: temporary)
         try Task.checkCancellation()
+        if requirePublishedAsset && !GigaamModelSpec.matchesPublishedAsset(size: copied.size, sha256: copied.hash) {
+            throw AppFailure(L("error.integrity"))
+        }
         let result = try await Command.run(helper, [temporary.path], timeout: 600)
         try Task.checkCancellation()
         guard result.status == 0,
@@ -53,7 +67,7 @@ final class GigaamModelStore {
                 throw AppFailure(L("error.integrity"))
             }
             let receipt = Receipt(model: GigaamModelSpec.id, architecture: GigaamModelSpec.architecture,
-                source: "local-native-validated", sha256: copied.hash, size: copied.size,
+                source: requirePublishedAsset ? "published-q8-native-validated" : "local-native-validated", sha256: copied.hash, size: copied.size,
                 modification: modified.timeIntervalSince1970)
             try AppPaths.writePrivate(JSONEncoder().encode(receipt), to: AppPaths.gigaamReceipt)
         } catch {
@@ -101,8 +115,10 @@ final class GigaamModelStore {
               info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { return false }
         let attributes = try FileManager.default.attributesOfItem(atPath: AppPaths.gigaamModel.path)
         return receipt.model == GigaamModelSpec.id && receipt.architecture == GigaamModelSpec.architecture &&
-            receipt.source == "local-native-validated" && receipt.sha256.count == 64 &&
-            receipt.sha256.allSatisfy({ $0.isHexDigit }) && receipt.size > 0 &&
+            (receipt.source == "local-native-validated" ||
+             (receipt.source == "published-q8-native-validated" &&
+              GigaamModelSpec.matchesPublishedAsset(size: receipt.size, sha256: receipt.sha256))) &&
+            receipt.sha256.count == 64 && receipt.sha256.allSatisfy({ $0.isHexDigit }) && receipt.size > 0 &&
             receipt.size == (attributes[.size] as? NSNumber)?.int64Value &&
             receipt.modification == (attributes[.modificationDate] as? Date)?.timeIntervalSince1970
     }

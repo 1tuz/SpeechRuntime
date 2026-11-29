@@ -2,8 +2,7 @@
 import SwiftUI
 import RuntimeUIModel
 
-/// Stable model IDs. GigaAM uses an explicitly imported native e2e artifact;
-/// no remote download is offered until published artifact metadata exists.
+/// Stable model IDs for the ASR manager.
 enum ASRModelChoice: String, CaseIterable, Identifiable, Hashable {
     case parakeetUltra = "parakeet-ultra"
     case gigaamV4RNNT = "gigaam-v4-rnnt"
@@ -94,7 +93,6 @@ struct ASRModelsSection: View {
             return label
         }
         if model.hasArtifact(choice) { return L("asr.unverified") }
-        if choice == .gigaamV4RNNT { return L("asr.gigaam.localOnly") }
         return L("asr.notInstalled")
     }
 
@@ -111,6 +109,13 @@ struct ASRModelsSection: View {
             .help(L("asr.select"))
             .accessibilityLabel(L(selected ? "asr.default" : "asr.select"))
         } else if choice == .gigaamV4RNNT {
+            Button { model.downloadASRModel(choice) } label: {
+                Image(systemName: "arrow.down.circle")
+            }
+            .buttonStyle(.borderless)
+            .disabled(model.busy || model.running || model.gigaamArtifactExists)
+            .help(model.running ? L("asr.error.stopFirst") : L("asr.download"))
+            .accessibilityLabel(L("asr.download"))
             Button { model.importGigaamModel() } label: {
                 Image(systemName: "square.and.arrow.down")
             }
