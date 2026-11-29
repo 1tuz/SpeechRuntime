@@ -71,6 +71,10 @@ jobs:
           key: swift-app-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtime/macos-app/Package.swift') }}
           restore-keys: swift-app-${{ runner.os }}-${{ runner.arch }}-
 
+      - name: Refresh Wavo build cache
+        working-directory: runtime/worker
+        run: cargo clean -p wavo
+
       - name: Rust tests (worker)
         working-directory: runtime/worker
         run: cargo test --locked
