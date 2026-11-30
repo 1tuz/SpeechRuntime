@@ -461,8 +461,8 @@ public struct Router: Sendable {
         let audio = try Audio.normalize(
             body: request.body,
             rawFormat: request.headers["x-sample-format"],
-            sampleRate: try inputSampleRate(request, body: nil),
-            channelCount: try inputChannelCount(request, body: nil)
+            sampleRate: try inputSampleRate(request, body: nil, audio: request.body),
+            channelCount: try inputChannelCount(request, body: nil, audio: request.body)
         )
         guard !audio.samples.isEmpty else { throw RuntimeError.message("empty audio") }
         let started = Date()
@@ -503,8 +503,8 @@ public struct Router: Sendable {
         let audio = try Audio.normalize(
             body: audioBytes,
             rawFormat: body["sample_format"] as? String,
-            sampleRate: try inputSampleRate(request, body: body),
-            channelCount: try inputChannelCount(request, body: body)
+            sampleRate: try inputSampleRate(request, body: body, audio: audioBytes),
+            channelCount: try inputChannelCount(request, body: body, audio: audioBytes)
         )
         guard !audio.samples.isEmpty else { throw RuntimeError.message("empty audio") }
         let audioMs = audio.samples.count * 1000 / 16_000
@@ -586,7 +586,8 @@ public struct Router: Sendable {
         return request.headers["x-sample-format"]
     }
 
-    private func inputSampleRate(_ request: HTTPRequest, body: [String: Any]?) throws -> Double? {
+    private func inputSampleRate(_ request: HTTPRequest, body: [String: Any]?, audio: Data? = nil) throws -> Double? {
+        if let audio, Audio.isWAV(audio) { return nil }
         if let body, let value = body["sample_rate"] {
             guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
                 throw RuntimeError.message("sample_rate must be a number")
@@ -598,7 +599,8 @@ public struct Router: Sendable {
         return rate
     }
 
-    private func inputChannelCount(_ request: HTTPRequest, body: [String: Any]?) throws -> UInt32? {
+    private func inputChannelCount(_ request: HTTPRequest, body: [String: Any]?, audio: Data? = nil) throws -> UInt32? {
+        if let audio, Audio.isWAV(audio) { return nil }
         if let body {
             if let value = body["channel_count"] ?? body["channels"] {
                 guard let number = value as? NSNumber,
@@ -637,8 +639,8 @@ public struct Router: Sendable {
         let mic = try Audio.normalize(
             body: micBytes,
             rawFormat: sampleFormat(request, body: body),
-            sampleRate: try inputSampleRate(request, body: body),
-            channelCount: try inputChannelCount(request, body: body)
+            sampleRate: try inputSampleRate(request, body: body, audio: micBytes),
+            channelCount: try inputChannelCount(request, body: body, audio: micBytes)
         )
         guard !mic.samples.isEmpty else { throw RuntimeError.message("empty audio") }
         let audioMs = mic.samples.count * 1000 / 16_000
@@ -650,8 +652,8 @@ public struct Router: Sendable {
             let decoded = try Audio.normalize(
                 body: referenceBytes,
                 rawFormat: sampleFormat(request, body: body),
-                sampleRate: try inputSampleRate(request, body: body),
-                channelCount: try inputChannelCount(request, body: body)
+                sampleRate: try inputSampleRate(request, body: body, audio: referenceBytes),
+                channelCount: try inputChannelCount(request, body: body, audio: referenceBytes)
             )
             reference = Self.alignedReference(decoded.samples, to: mic.samples)
         }
@@ -690,37 +692,37 @@ public struct Router: Sendable {
         let id = try streamID(request)
         let body = Self.isJSONBody(request) ? try Self.body(request, limit: Self.enhanceBodyBytes) : [:]
         let micBytes = try audioData(request, body: body, field: "mic_base64")
-        // Enhancement sessions currently consume canonical 16 kHz pushes. Do not
-        // resample each request independently: that would reset AVAudioConverter
-        // phase and create discontinuities between adjacent chunks.
-        let mic = try Audio.decode(
+        // Keep source PCM intact until the host can apply the stream-scoped
+        // normalizer; converting each HTTP push independently resets resampler
+        // phase and drops delayed output between chunks.
+        let mic = try Audio.decodeBuffer(
             body: micBytes,
             rawFormat: sampleFormat(request, body: body),
-            sampleRate: try inputSampleRate(request, body: body),
-            channelCount: try inputChannelCount(request, body: body)
+            sampleRate: try inputSampleRate(request, body: body, audio: micBytes),
+            channelCount: try inputChannelCount(request, body: body, audio: micBytes)
         )
-        guard abs(mic.sampleRate - Audio.sampleRate) <= 1 else {
-            throw RuntimeError.message("streaming enhancement requires 16000 Hz audio; send 16000 Hz")
-        }
-        guard !mic.samples.isEmpty else { throw RuntimeError.message("empty audio") }
-        let audioMs = mic.samples.count * 1000 / 16_000
-        guard mic.samples.count <= EnhanceHost.maxPushSamples else {
+        guard mic.frameLength > 0 else { throw RuntimeError.message("empty audio") }
+        let micFrames = Int(mic.frameLength)
+        let audioMs = Int(Double(micFrames) * 1000 / mic.format.sampleRate)
+        guard Double(micFrames) * Audio.sampleRate / mic.format.sampleRate <= Double(EnhanceHost.maxPushSamples) else {
             throw RuntimeError.message("audio is \(audioMs) ms; the limit is 60000 ms")
         }
-        var reference: [Float]?
+        var reference: AVAudioPCMBuffer?
         if let referenceBytes = try optionalAudioData(request, body: body, field: "reference_base64") {
-            let decoded = try Audio.decode(
+            let decoded = try Audio.decodeBuffer(
                 body: referenceBytes,
                 rawFormat: sampleFormat(request, body: body),
-                sampleRate: try inputSampleRate(request, body: body),
-                channelCount: try inputChannelCount(request, body: body)
+                sampleRate: try inputSampleRate(request, body: body, audio: referenceBytes),
+                channelCount: try inputChannelCount(request, body: body, audio: referenceBytes)
             )
-            guard abs(decoded.sampleRate - Audio.sampleRate) <= 1 else {
-                throw RuntimeError.message("streaming enhancement requires 16000 Hz audio; send 16000 Hz")
+            guard decoded.frameLength > 0 else { throw RuntimeError.message("empty reference audio") }
+            guard Double(decoded.frameLength) * Audio.sampleRate / decoded.format.sampleRate <= Double(EnhanceHost.maxPushSamples) else {
+                let referenceMs = Int(Double(decoded.frameLength) * 1000 / decoded.format.sampleRate)
+                throw RuntimeError.message("reference audio is \(referenceMs) ms; the limit is 60000 ms")
             }
-            reference = Self.alignedReference(decoded.samples, to: mic.samples)
+            reference = decoded
         }
-        let result = try await enhance.streamAudio(id: id, mic: mic.samples, reference: reference)
+        let result = try await enhance.streamAudio(id: id, mic: mic, reference: reference)
         return .json([
             "stream": id,
             "samples_base64": Audio.encodeF32LE(result.samples),
@@ -1012,8 +1014,8 @@ public struct Router: Sendable {
         let input = try Audio.decodeBuffer(
             body: request.body,
             rawFormat: request.headers["x-sample-format"],
-            sampleRate: try inputSampleRate(request, body: nil),
-            channelCount: try inputChannelCount(request, body: nil)
+            sampleRate: try inputSampleRate(request, body: nil, audio: request.body),
+            channelCount: try inputChannelCount(request, body: nil, audio: request.body)
         )
         guard input.frameLength > 0 else { throw RuntimeError.message("empty audio") }
         try await sessions.acquireAudio(id)

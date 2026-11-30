@@ -112,7 +112,7 @@ This checklist tracks the remaining scope from the cross-repository Speech Runti
 - [ ] Keep child-work admission pins until the child reply or process exit, even after the request waiter times out or is cancelled. Verify TTS explicit unload, enhancement unload, and model replacement cannot unload a model still used by another client.
 - [ ] Give TTS and other long routes response budgets consistent with their sidecar/worker budgets. Verify a disconnected client does not leave unbounded work or hold general request capacity indefinitely.
 - [ ] Add independent concurrent microphone and system-track streams, end/cancel races, worker restart, and model-use/unload tests.
-- [ ] Add a stateful enhancement normalizer per stream for both microphone and reference tracks before accepting non-16-kHz enhancement streaming. Do not reset resampler phase on each push.
+- [x] Add a stateful enhancement normalizer per stream for both microphone and reference tracks before accepting non-16-kHz enhancement streaming. Do not reset resampler phase on each push.
 
 ### Validation and publication gates
 

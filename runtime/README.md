@@ -259,18 +259,27 @@ LocalVQE v1.3 (4.8M параметров, Core ML, Apache-2.0) — отдель�
 |---|---|---|---|
 | POST | `/v1/audio/enhance` | WAV или raw PCM (`X-Sample-Format: s16le`/`f32le`) — только микрофонный сигнал; либо JSON (`Content-Type: application/json`): `mic_base64`, `reference_base64?`, `sample_format?`, `sample_rate?`, `channel_count?`, `model?` | `{model, engine, audio_base64 (WAV 16 кГц, 16 бит), sample_rate, sample_format, audio_ms, inference_ms, wall_ms, echo_cancellation}` |
 | POST | `/v1/enhance/streams` | `{"model": "local-vqe"?}` | `{stream, model}` |
-| POST | `/v1/enhance/streams/audio?stream=` | raw mono PCM 16 кГц или JSON с `mic_base64`/`reference_base64`; до 60 с за запрос | `{stream, samples_base64 (f32le), sample_format, samples, audio_ms, inference_ms}` |
+| POST | `/v1/enhance/streams/audio?stream=` | WAV или raw PCM (`X-Sample-Format: s16le`/`f32le`); JSON: `mic_base64`, `reference_base64?`, `sample_format?`, `sample_rate?`, `channel_count?`; до 60 с на дорожку за запрос | `{stream, samples_base64 (f32le), sample_format, samples, audio_ms, inference_ms}` |
 | POST | `/v1/enhance/streams/end?stream=` | — | `{stream, samples_base64, sample_format, samples, ended: true}` — хвост задержки |
 | DELETE | `/v1/enhance/streams?stream=` | — | `{stream, cancelled: true}` |
 
-Вход и выход — 16 кГц, моно; длина выхода равна длине входа (задержка одного хопа
-16 мс компенсируется при сбросе). `reference_base64` — сигнал дальнего конца (то, что
-играло в динамик); короткий дополняется нулями, длинный обрезается; без него
-обрабатывается шумоподавление и дереверберация. `echo_cancellation` сообщает, был ли
-опорный сигнал. Поток отвечает синхронно тем, что успело обработаться; без активного
-запроса дольше 15 минут поток закрывается, а модель не выгружается по простою, пока
-открыт хотя бы один поток. Лимиты: 600 с одним запросом, 60 с на push, до 64 потоков,
-тело запроса ≤ 128 МиБ.
+Входные WAV и raw PCM могут использовать исходную частоту 1–384 кГц и 1–32 канала;
+каждая дорожка приводится к моно 16 кГц отдельным потоковым конвертером. Частота и
+число каналов остаются постоянными для каждой дорожки в рамках потока. Задержанные
+выходные отсчёты микрофона и reference накапливаются и отправляются попарно; хвосты
+конвертеров отправляются до `stream_flush`. Для canonical mono 16 кГц сохраняется
+совместимость: reference остаётся необязательным в каждом push, может появиться
+позже, а его длина подгоняется к микрофону только в этом push. Для потоков с другой
+частотой или числом каналов reference нужно передать уже в первом push; дальнейшие
+пропуски заполняются тишиной. Поздний reference в таком потоке отклоняется до
+продвижения конвертера.
+Вход и выход модели — моно 16 кГц; задержка одного хопа 16 мс компенсируется при
+сбросе. `reference_base64` — сигнал дальнего конца (то, что играло в динамик);
+без него обрабатывается шумоподавление и дереверберация. `echo_cancellation`
+сообщает, был ли опорный сигнал. Поток отвечает синхронно тем, что успело
+обработаться; без активного запроса дольше 15 минут поток закрывается, а модель не
+выгружается по простою, пока открыт хотя бы один поток. Лимиты: 600 с одним
+запросом, 60 с на push, до 64 потоков, тело запроса ≤ 128 МиБ.
 
 Настройка: `enhancement.binary` (путь к сайдкару; иначе `Contents/MacOS/sr-enhance`
 внутри `.app` или рядом с демоном), `enhancement.model` (явный путь к каталогу

@@ -128,6 +128,35 @@ final class EnhanceAPITests: XCTestCase {
         return url.path
     }
 
+    /// Returns one zero sample for every input mic sample and rejects a reference
+    /// whose canonical length is not paired to the mic request.
+    private func sampleEchoSidecar(delaySeconds: Double = 0) throws -> String {
+        let url = workDir.appendingPathComponent("sample-echo-enhance")
+        try """
+        #!/usr/bin/env python3
+        import base64, json, struct, sys, time
+        for line in sys.stdin:
+            request = json.loads(line)
+            time.sleep(\(delaySeconds))
+            op = request.get("op")
+            samples = []
+            if op == "stream_audio":
+                mic = base64.b64decode(request["pcm"])
+                mic_count = len(mic) // 4
+                reference = request.get("reference")
+                if reference is not None and len(base64.b64decode(reference)) != len(mic):
+                    print(json.dumps({"id": request["id"], "error": "unpaired reference"}), flush=True)
+                    continue
+                samples = [0.0] * mic_count
+            print(json.dumps({"id": request["id"], "ok": {
+                "samples": base64.b64encode(struct.pack("<" + "f" * len(samples), *samples)).decode(),
+                "inference_ms": 0
+            }}), flush=True)
+        """.write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        return url.path
+    }
+
     private func crashingSidecar() throws -> String {
         let url = workDir.appendingPathComponent("crashing-enhance")
         try "#!/bin/sh\n".write(to: url, atomically: true, encoding: .utf8)
@@ -194,6 +223,199 @@ final class EnhanceAPITests: XCTestCase {
             request("POST", "/v1/audio/enhance", body: wav(rate: 48_000, pcm: [Int16](repeating: 0, count: 480))))
         XCTAssertEqual(response.status, 400)
         XCTAssertTrue(text(response).contains("not found"), text(response))
+    }
+
+    func testWAVFormatOverridesMalformedJSONMetadataForEnhancementMicAndReference() async throws {
+        let router = makeRouter(binary: "/nonexistent/sr-enhance")
+        let audio = wav(rate: 16_000, pcm: [Int16](repeating: 0, count: 160))
+        let response = await router.handle(request(
+            "POST", "/v1/audio/enhance",
+            body: [
+                "mic_base64": audio.base64EncodedString(),
+                "reference_base64": audio.base64EncodedString(),
+                "sample_rate": "not-a-number",
+                "channels": true,
+            ]))
+        XCTAssertEqual(response.status, 400)
+        XCTAssertTrue(text(response).contains("not found"), text(response))
+    }
+
+    func testWAVFormatOverridesMalformedJSONMetadataOnEnhancementStreamMicAndReference() async throws {
+        let bundle = try makeBundle()
+        let router = makeRouter(binary: try fakeSidecar(), bundle: bundle)
+        let opened = try json(await router.handle(request("POST", "/v1/enhance/streams", body: [:])))
+        let id = try XCTUnwrap(opened["stream"] as? String)
+        let audio = wav(rate: 16_000, pcm: [Int16](repeating: 0, count: 160))
+        let response = await router.handle(request(
+            "POST", "/v1/enhance/streams/audio", body: [
+                "stream": id,
+                "mic_base64": audio.base64EncodedString(),
+                "reference_base64": audio.base64EncodedString(),
+                "sample_rate": "not-a-number",
+                "channels": true,
+            ]))
+        XCTAssertEqual(response.status, 400)
+        XCTAssertTrue(text(response).contains("returned no samples"), text(response))
+        _ = await router.handle(request("DELETE", "/v1/enhance/streams", query: ["stream": id]))
+    }
+
+    func testEnhancementStreamResamplesUnevenMicAndReferenceChunksWithTails() async throws {
+        let bundle = try makeBundle()
+        let router = makeRouter(binary: try sampleEchoSidecar(), bundle: bundle)
+        let opened = try json(await router.handle(request("POST", "/v1/enhance/streams", body: [:])))
+        let id = try XCTUnwrap(opened["stream"] as? String)
+        let micParts = [137, 1_000, 3_273]
+        let referenceParts = [100, 700, 4_000]
+        var converted = 0
+        for (micCount, referenceCount) in zip(micParts, referenceParts) {
+            let response = await router.handle(request(
+                "POST", "/v1/enhance/streams/audio", body: [
+                    "stream": id,
+                    "mic_base64": wav(rate: 44_100, pcm: [Int16](repeating: 0, count: micCount)).base64EncodedString(),
+                    "reference_base64": wav(rate: 48_000, pcm: [Int16](repeating: 0, count: referenceCount)).base64EncodedString(),
+                ]))
+            XCTAssertEqual(response.status, 200, text(response))
+            converted += try XCTUnwrap(try json(response)["samples"] as? Int)
+        }
+        let ended = await router.handle(request("POST", "/v1/enhance/streams/end", body: ["stream": id]))
+        XCTAssertEqual(ended.status, 200, text(ended))
+        converted += try XCTUnwrap(try json(ended)["samples"] as? Int)
+
+        let wholeMic = try Audio.decodeBuffer(
+            body: wav(rate: 44_100, pcm: [Int16](repeating: 0, count: micParts.reduce(0, +))),
+            rawFormat: nil)
+        let expected = try AudioNormalizer.normalize(wholeMic).count
+        XCTAssertEqual(converted, expected, "stream chunks plus converter tail must equal one-shot output")
+    }
+
+    func testEnhancementStreamPadsMissingReferenceChunksWithSilence() async throws {
+        let bundle = try makeBundle()
+        let router = makeRouter(binary: try sampleEchoSidecar(), bundle: bundle)
+        let opened = try json(await router.handle(request("POST", "/v1/enhance/streams", body: [:])))
+        let id = try XCTUnwrap(opened["stream"] as? String)
+        var converted = 0
+        for index in 0..<3 {
+            var body: [String: Any] = [
+                "stream": id,
+                "mic_base64": wav(rate: 16_000, pcm: [Int16](repeating: 0, count: 160)).base64EncodedString(),
+            ]
+            if index != 1 {
+                body["reference_base64"] = wav(rate: 16_000, pcm: [Int16](repeating: 0, count: 160)).base64EncodedString()
+            }
+            let response = await router.handle(request("POST", "/v1/enhance/streams/audio", body: body))
+            XCTAssertEqual(response.status, 200, text(response))
+            converted += try XCTUnwrap(try json(response)["samples"] as? Int)
+        }
+        let ended = await router.handle(request("POST", "/v1/enhance/streams/end", body: ["stream": id]))
+        XCTAssertEqual(ended.status, 200, text(ended))
+        converted += try XCTUnwrap(try json(ended)["samples"] as? Int)
+        XCTAssertEqual(converted, 480, "missing reference is silence for that mic interval")
+    }
+
+    func testCanonicalEnhancementStreamAllowsLateAndIntermittentReferenceWithPerPushAlignment() async throws {
+        let bundle = try makeBundle()
+        let router = makeRouter(binary: try sampleEchoSidecar(), bundle: bundle)
+        let opened = try json(await router.handle(request("POST", "/v1/enhance/streams", body: [:])))
+        let id = try XCTUnwrap(opened["stream"] as? String)
+        let mic = wav(rate: 16_000, pcm: [Int16](repeating: 0, count: 160)).base64EncodedString()
+        let first = await router.handle(request(
+            "POST", "/v1/enhance/streams/audio", body: ["stream": id, "mic_base64": mic]))
+        XCTAssertEqual(first.status, 200, text(first))
+        let lateReference = await router.handle(request(
+            "POST", "/v1/enhance/streams/audio", body: [
+                "stream": id, "mic_base64": mic,
+                "reference_base64": wav(rate: 16_000, pcm: [Int16](repeating: 0, count: 120)).base64EncodedString(),
+            ]))
+        XCTAssertEqual(lateReference.status, 200, text(lateReference))
+        XCTAssertEqual(try json(lateReference)["samples"] as? Int, 160)
+        let next = await router.handle(request(
+            "POST", "/v1/enhance/streams/audio", body: ["stream": id, "mic_base64": mic]))
+        XCTAssertEqual(next.status, 200, text(next))
+        let returnedReference = await router.handle(request(
+            "POST", "/v1/enhance/streams/audio", body: [
+                "stream": id, "mic_base64": mic,
+                "reference_base64": wav(rate: 16_000, pcm: [Int16](repeating: 0, count: 200)).base64EncodedString(),
+            ]))
+        XCTAssertEqual(returnedReference.status, 200, text(returnedReference))
+        let ended = await router.handle(request("POST", "/v1/enhance/streams/end", body: ["stream": id]))
+        XCTAssertEqual(ended.status, 200, text(ended))
+        XCTAssertEqual(try json(first)["samples"] as? Int, 160)
+        XCTAssertEqual(try json(next)["samples"] as? Int, 160)
+        XCTAssertEqual(try json(returnedReference)["samples"] as? Int, 160)
+    }
+
+    func testResampledEnhancementStreamRejectsLateReferenceBeforeConverterAdvances() async throws {
+        let bundle = try makeBundle()
+        let router = makeRouter(binary: try sampleEchoSidecar(), bundle: bundle)
+        let opened = try json(await router.handle(request("POST", "/v1/enhance/streams", body: [:])))
+        let id = try XCTUnwrap(opened["stream"] as? String)
+        let mic = wav(rate: 44_100, pcm: [Int16](repeating: 0, count: 441)).base64EncodedString()
+        let first = await router.handle(request(
+            "POST", "/v1/enhance/streams/audio", body: ["stream": id, "mic_base64": mic]))
+        XCTAssertEqual(first.status, 200, text(first))
+        let late = await router.handle(request(
+            "POST", "/v1/enhance/streams/audio", body: [
+                "stream": id, "mic_base64": mic,
+                "reference_base64": wav(rate: 48_000, pcm: [Int16](repeating: 0, count: 480)).base64EncodedString(),
+            ]))
+        XCTAssertEqual(late.status, 400)
+        XCTAssertTrue(text(late).contains("present from the first"), text(late))
+        let next = await router.handle(request(
+            "POST", "/v1/enhance/streams/audio", body: ["stream": id, "mic_base64": mic]))
+        XCTAssertEqual(next.status, 200, text(next))
+        let ended = await router.handle(request("POST", "/v1/enhance/streams/end", body: ["stream": id]))
+        XCTAssertEqual(ended.status, 200, text(ended))
+    }
+
+    func testEnhancementStreamSerializesPushBeforeEnd() async throws {
+        let bundle = try makeBundle()
+        let router = makeRouter(binary: try sampleEchoSidecar(delaySeconds: 0.25), bundle: bundle)
+        let opened = try json(await router.handle(request("POST", "/v1/enhance/streams", body: [:])))
+        let id = try XCTUnwrap(opened["stream"] as? String)
+        let audio = wav(rate: 44_100, pcm: [Int16](repeating: 0, count: 441)).base64EncodedString()
+        let push = Task {
+            await router.handle(request(
+                "POST", "/v1/enhance/streams/audio", body: ["stream": id, "mic_base64": audio]))
+        }
+        let active = await waitForEnhancement({ await router.enhance.pendingRequestCount == 1 })
+        XCTAssertTrue(active, "the first push should be awaiting its sidecar response")
+        let queuedPush = Task {
+            await router.handle(request(
+                "POST", "/v1/enhance/streams/audio", body: ["stream": id, "mic_base64": audio]))
+        }
+        let pushQueued = await waitForEnhancement({ await router.enhance.queuedStreamOperationCount(id: id) == 1 })
+        XCTAssertTrue(pushQueued, "second push should queue behind the first push")
+        let queuedEnd = Task {
+            await router.handle(request("POST", "/v1/enhance/streams/end", body: ["stream": id]))
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        let activeWireCount = await router.enhance.activeWireRequestCount
+        XCTAssertEqual(activeWireCount, 1,
+                       "queued stream operations must not submit while a push owns the lane")
+        let firstResponse = await push.value
+        let secondResponse = await queuedPush.value
+        let endResponse = await queuedEnd.value
+        XCTAssertEqual(firstResponse.status, 200, text(firstResponse))
+        XCTAssertEqual(secondResponse.status, 200, text(secondResponse))
+        XCTAssertEqual(endResponse.status, 200, text(endResponse))
+    }
+
+    func testEnhancementStreamRetiresAfterSidecarFailureFollowingConversion() async throws {
+        let bundle = try makeBundle()
+        let router = makeRouter(binary: try fakeSidecar(), bundle: bundle)
+        let opened = try json(await router.handle(request("POST", "/v1/enhance/streams", body: [:])))
+        let id = try XCTUnwrap(opened["stream"] as? String)
+        let audio = wav(rate: 44_100, pcm: [Int16](repeating: 0, count: 441)).base64EncodedString()
+        let failed = await router.handle(request(
+            "POST", "/v1/enhance/streams/audio", body: ["stream": id, "mic_base64": audio]))
+        XCTAssertEqual(failed.status, 400)
+        XCTAssertTrue(text(failed).contains("returned no samples"), text(failed))
+        let afterFailure = await router.enhance.stats()
+        XCTAssertEqual(afterFailure["streams"] as? Int, 0)
+        let retry = await router.handle(request(
+            "POST", "/v1/enhance/streams/audio", body: ["stream": id, "mic_base64": audio]))
+        XCTAssertEqual(retry.status, 400)
+        XCTAssertTrue(text(retry).contains("unknown enhancement stream"), text(retry))
     }
 
     func testEnhanceRejectsEmptyAudio() async throws {

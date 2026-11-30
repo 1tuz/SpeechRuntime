@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 /// Hosts the NDJSON `sr-enhance` sidecar (LocalVQE speech enhancement). The
@@ -15,6 +16,46 @@ public actor EnhanceHost {
     /// Per-stream bookkeeping; the samples live inside the sidecar.
     private struct Stream {
         var lastUse: Date
+        var micNormalizer: AudioNormalizer?
+        var referenceNormalizer: AudioNormalizer?
+        var micFormat: AVAudioFormat?
+        var referenceFormat: AVAudioFormat?
+        var referenceMode: Bool?
+        var micInputFrames = 0
+        var referenceInputFrames = 0
+        var micPending = SampleFIFO()
+        var referencePending = SampleFIFO()
+        var operationBusy = false
+        var operationWaiters: [StreamOperationWaiter] = []
+    }
+
+    private struct StreamOperationWaiter {
+        let id: UUID
+        let continuation: CheckedContinuation<Void, Error>
+    }
+
+    /// FIFO with O(1) prefix consumption in the common case. Converter output
+    /// from mic and reference can arrive on different pushes, so keep the excess
+    /// until the other track reaches the same canonical sample clock.
+    private struct SampleFIFO {
+        private var values: [Float] = []
+        private var head = 0
+        var count: Int { values.count - head }
+        mutating func append(contentsOf samples: [Float]) { values.append(contentsOf: samples) }
+        mutating func take(_ count: Int) -> [Float] {
+            let end = min(head + count, values.count)
+            let result = Array(values[head..<end])
+            head = end
+            if head > 16_384 && head * 2 > values.count {
+                values.removeFirst(head)
+                head = 0
+            }
+            return result
+        }
+        mutating func padOrTrim(to count: Int) {
+            if self.count > count { values.removeLast(self.count - count) }
+            else if self.count < count { values.append(contentsOf: repeatElement(0, count: count - self.count)) }
+        }
     }
 
     public static let modelName = "local-vqe"
@@ -229,7 +270,11 @@ public actor EnhanceHost {
     private func clearResident() {
         loadedBundle = nil
         loadedEngine = nil
+        let waiting = streams.values.flatMap(\.operationWaiters)
         streams.removeAll()
+        for waiter in waiting {
+            waiter.continuation.resume(throwing: RuntimeError.message("enhancement sidecar stopped"))
+        }
         releaseLock()
     }
 
@@ -462,36 +507,173 @@ public actor EnhanceHost {
         return id
     }
 
-    public func streamAudio(id: String, mic: [Float], reference: [Float]?) async throws
+    public func streamAudio(id: String, mic: AVAudioPCMBuffer, reference: AVAudioPCMBuffer?) async throws
         -> (samples: [Float], inferenceMs: Double) {
-        guard streams[id] != nil else {
+        try await acquireStreamOperation(id)
+        defer { releaseStreamOperation(id) }
+        try Task.checkCancellation()
+        guard var stream = streams[id] else {
             throw RuntimeError.message("unknown enhancement stream \(id)")
         }
-        var payload: [String: Any] = [
-            "op": "stream_audio", "stream": id, "pcm": WorkerClient.encode(mic),
-        ]
-        if let reference { payload["reference"] = WorkerClient.encode(reference) }
-        let result = try await request(payload, timeout: Self.requestTimeout)
-        streams[id]?.lastUse = Date()
-        return (
-            try Self.decodeSamples(result["samples"]),
-            (result["inference_ms"] as? NSNumber)?.doubleValue ?? 0
-        )
+        // Validate each source format before advancing converter state. Resampled
+        // streams must choose their reference mode on the first push so delayed
+        // converter output has a known shared clock. Canonical 16 kHz mono keeps
+        // its legacy per-push optional reference behavior below.
+        if let existing = stream.micFormat, !mic.format.isEqual(existing) {
+            throw RuntimeError.message("microphone audio format changed during enhancement stream")
+        }
+        if let reference, let existing = stream.referenceFormat, !reference.format.isEqual(existing) {
+            throw RuntimeError.message("reference audio format changed during enhancement stream")
+        }
+        let canonicalMic = Self.isCanonical(mic.format)
+        let lateCanonicalReference = reference != nil && canonicalMic && reference.map { Self.isCanonical($0.format) } == true
+        let canonicalReferencePush = canonicalMic && (reference == nil || reference.map { Self.isCanonical($0.format) } == true)
+        if let referenceMode = stream.referenceMode {
+            if referenceMode && reference == nil && stream.referenceFormat == nil {
+                throw RuntimeError.message("reference audio format is unavailable")
+            }
+            if !referenceMode && reference != nil && !lateCanonicalReference {
+                throw RuntimeError.message("reference audio must be present from the first enhancement stream push")
+            }
+        }
+
+        do {
+            if stream.micNormalizer == nil {
+                stream.micFormat = mic.format
+                stream.micNormalizer = try AudioNormalizer(inputFormat: mic.format)
+                stream.referenceMode = reference != nil
+                if let reference {
+                    stream.referenceFormat = reference.format
+                    stream.referenceNormalizer = try AudioNormalizer(inputFormat: reference.format)
+                }
+            }
+            if stream.referenceMode == false, let reference, lateCanonicalReference {
+                stream.referenceMode = true
+                stream.referenceFormat = reference.format
+                stream.referenceNormalizer = try AudioNormalizer(inputFormat: reference.format)
+            }
+            let micSamples = try stream.micNormalizer!.append(mic)
+            stream.micInputFrames += Int(mic.frameLength)
+            var referenceSamples: [Float]?
+            if let referenceNormalizer = stream.referenceNormalizer {
+                if let reference {
+                    referenceSamples = try referenceNormalizer.append(reference)
+                    stream.referenceInputFrames += Int(reference.frameLength)
+                } else if !canonicalMic, let referenceFormat = stream.referenceFormat {
+                    let expectedFrames = Int((Double(stream.micInputFrames) * referenceFormat.sampleRate / mic.format.sampleRate).rounded())
+                    let missingFrames = max(0, expectedFrames - stream.referenceInputFrames)
+                    if missingFrames > 0 {
+                        let silence = try Self.silence(format: referenceFormat, frames: missingFrames)
+                        referenceSamples = try referenceNormalizer.append(silence)
+                        stream.referenceInputFrames += missingFrames
+                    } else {
+                        referenceSamples = []
+                    }
+                }
+                if !canonicalReferencePush {
+                    stream.micPending.append(contentsOf: micSamples)
+                    stream.referencePending.append(contentsOf: referenceSamples ?? [])
+                    guard stream.micPending.count <= Self.maxPushSamples,
+                          stream.referencePending.count <= Self.maxPushSamples else {
+                        throw ResourceLimitError("enhancement stream resampler backlog exceeded its limit", status: 503)
+                    }
+                }
+            }
+
+            var output: [Float] = []
+            var inferenceMs = 0.0
+            if canonicalReferencePush {
+                let aligned: [Float]? = reference == nil ? nil : Self.alignReference(referenceSamples ?? [], to: micSamples)
+                if !micSamples.isEmpty {
+                    streams[id] = stream
+                    let result = try await sendStreamAudio(id: id, mic: micSamples, reference: aligned)
+                    output = result.samples
+                    inferenceMs += result.inferenceMs
+                    guard let current = streams[id] else {
+                        throw RuntimeError.message("enhancement stream was closed during audio processing")
+                    }
+                    stream = current
+                }
+            } else if stream.referenceMode == true {
+                let paired = min(stream.micPending.count, stream.referencePending.count)
+                if paired > 0 {
+                    let micPart = stream.micPending.take(paired)
+                    let referencePart = stream.referencePending.take(paired)
+                    streams[id] = stream
+                    let result = try await sendStreamAudio(id: id, mic: micPart, reference: referencePart)
+                    output = result.samples
+                    inferenceMs += result.inferenceMs
+                    guard let current = streams[id] else {
+                        throw RuntimeError.message("enhancement stream was closed during audio processing")
+                    }
+                    stream = current
+                }
+            } else if !micSamples.isEmpty {
+                streams[id] = stream
+                let result = try await sendStreamAudio(id: id, mic: micSamples, reference: nil)
+                output = result.samples
+                inferenceMs += result.inferenceMs
+                guard let current = streams[id] else {
+                    throw RuntimeError.message("enhancement stream was closed during audio processing")
+                }
+                stream = current
+            }
+            stream.lastUse = Date()
+            streams[id] = stream
+            return (output, inferenceMs)
+        } catch {
+            // Conversion is stateful. Once a converter may have advanced, a
+            // failed push cannot safely be retried on this stream.
+            removeStreamAndFailWaiters(id, error: error)
+            if process?.isRunning == true { _ = try? await closeStream(id: id) }
+            throw error
+        }
     }
 
     /// Flushes the stream's tail and forgets it: the sidecar removes it on flush.
     public func streamEnd(id: String) async throws -> [Float] {
-        guard streams[id] != nil else {
+        try await acquireStreamOperation(id)
+        defer { releaseStreamOperation(id) }
+        try Task.checkCancellation()
+        guard var stream = streams[id] else {
             throw RuntimeError.message("unknown enhancement stream \(id)")
         }
-        let result = try await request(["op": "stream_flush", "stream": id], timeout: Self.requestTimeout)
-        streams.removeValue(forKey: id)
-        return try Self.decodeSamples(result["samples"])
+        do {
+            let micTail = try stream.micNormalizer?.finish() ?? []
+            let referenceTail = try stream.referenceNormalizer?.finish() ?? []
+            var output: [Float] = []
+            if stream.referenceMode == true {
+                stream.micPending.append(contentsOf: micTail)
+                stream.referencePending.append(contentsOf: referenceTail)
+                stream.referencePending.padOrTrim(to: stream.micPending.count)
+                let mic = stream.micPending.take(stream.micPending.count)
+                let reference = stream.referencePending.take(stream.referencePending.count)
+                if !mic.isEmpty {
+                    streams[id] = stream
+                    output = try await sendStreamAudio(id: id, mic: mic, reference: reference).samples
+                }
+            } else if !micTail.isEmpty {
+                streams[id] = stream
+                output = try await sendStreamAudio(id: id, mic: micTail, reference: nil).samples
+            }
+            let result = try await request(["op": "stream_flush", "stream": id], timeout: Self.requestTimeout)
+            removeStreamAndFailWaiters(id, error: RuntimeError.message("enhancement stream ended"))
+            output.append(contentsOf: try Self.decodeSamples(result["samples"]))
+            return output
+        } catch {
+            removeStreamAndFailWaiters(id, error: error)
+            if process?.isRunning == true { _ = try? await closeStream(id: id) }
+            throw error
+        }
     }
 
     /// Best-effort close: the caller is done with the stream either way.
     public func streamCancel(id: String) async {
-        guard streams.removeValue(forKey: id) != nil else { return }
+        do { try await acquireStreamOperation(id, forCancellation: true) }
+        catch { return }
+        defer { releaseStreamOperation(id) }
+        guard streams[id] != nil else { return }
+        removeStreamAndFailWaiters(id, error: RuntimeError.message("enhancement stream cancelled"))
         guard process?.isRunning == true else { return }
         _ = try? await closeStream(id: id)
     }
@@ -500,15 +682,120 @@ public actor EnhanceHost {
         streams.count
     }
 
+    func queuedStreamOperationCount(id: String) -> Int {
+        streams[id]?.operationWaiters.count ?? 0
+    }
+
     private func closeStream(id: String) async throws -> [String: Any] {
         try await request(["op": "stream_close", "stream": id], timeout: Self.requestTimeout)
+    }
+
+    private func acquireStreamOperation(_ id: String, forCancellation: Bool = false) async throws {
+        guard var stream = streams[id] else {
+            throw RuntimeError.message("unknown enhancement stream \(id)")
+        }
+        if !stream.operationBusy {
+            stream.operationBusy = true
+            streams[id] = stream
+            return
+        }
+        let waiterID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                guard var current = streams[id] else {
+                    continuation.resume(throwing: RuntimeError.message("unknown enhancement stream \(id)"))
+                    return
+                }
+                if !current.operationBusy {
+                    current.operationBusy = true
+                    streams[id] = current
+                    continuation.resume()
+                } else if current.operationWaiters.count >= (forCancellation ? 9 : 8) {
+                    continuation.resume(throwing: ResourceLimitError("enhancement stream audio queue is full", status: 503))
+                } else {
+                    current.operationWaiters.append(StreamOperationWaiter(id: waiterID, continuation: continuation))
+                    streams[id] = current
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelStreamWaiter(id: id, waiterID: waiterID) }
+        }
+    }
+
+    private func cancelStreamWaiter(id: String, waiterID: UUID) {
+        guard var stream = streams[id],
+              let index = stream.operationWaiters.firstIndex(where: { $0.id == waiterID }) else { return }
+        let waiter = stream.operationWaiters.remove(at: index)
+        streams[id] = stream
+        waiter.continuation.resume(throwing: CancellationError())
+    }
+
+    private func releaseStreamOperation(_ id: String) {
+        guard var stream = streams[id] else { return }
+        while !stream.operationWaiters.isEmpty {
+            let waiter = stream.operationWaiters.removeFirst()
+            streams[id] = stream
+            waiter.continuation.resume()
+            return
+        }
+        stream.operationBusy = false
+        streams[id] = stream
+    }
+
+    private func removeStreamAndFailWaiters(_ id: String, error: Error) {
+        guard let stream = streams.removeValue(forKey: id) else { return }
+        for waiter in stream.operationWaiters { waiter.continuation.resume(throwing: error) }
+    }
+
+    private func sendStreamAudio(id: String, mic: [Float], reference: [Float]?) async throws
+        -> (samples: [Float], inferenceMs: Double) {
+        var payload: [String: Any] = ["op": "stream_audio", "stream": id, "pcm": WorkerClient.encode(mic)]
+        if let reference { payload["reference"] = WorkerClient.encode(reference) }
+        let result = try await request(payload, timeout: Self.requestTimeout)
+        return (
+            try Self.decodeSamples(result["samples"]),
+            (result["inference_ms"] as? NSNumber)?.doubleValue ?? 0
+        )
+    }
+
+    private static func silence(format: AVAudioFormat, frames: Int) throws -> AVAudioPCMBuffer {
+        guard frames > 0, frames <= Int(UInt32.max),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else {
+            throw RuntimeError.message("could not allocate reference silence buffer")
+        }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        guard let channels = buffer.floatChannelData else {
+            throw RuntimeError.message("reference audio format has no float samples")
+        }
+        for channel in 0..<Int(format.channelCount) {
+            channels[channel].initialize(repeating: 0, count: frames)
+        }
+        return buffer
+    }
+
+    private static func isCanonical(_ format: AVAudioFormat) -> Bool {
+        format.sampleRate == AudioNormalizer.outputSampleRate
+            && format.channelCount == 1
+            && format.commonFormat == .pcmFormatFloat32
+            && !format.isInterleaved
+    }
+
+    private static func alignReference(_ reference: [Float], to mic: [Float]) -> [Float] {
+        if reference.count == mic.count { return reference }
+        if reference.count > mic.count { return Array(reference.prefix(mic.count)) }
+        return reference + [Float](repeating: 0, count: mic.count - reference.count)
     }
 
     /// `stats()` must stay a local snapshot, so stale streams are forgotten here
     /// and their sidecar halves are closed best-effort in the background.
     private func sweepStaleStreams() {
         let now = Date()
-        for (id, stream) in streams where now.timeIntervalSince(stream.lastUse) >= Self.streamIdleSeconds {
+        for (id, stream) in streams where !stream.operationBusy
+            && now.timeIntervalSince(stream.lastUse) >= Self.streamIdleSeconds {
             streams.removeValue(forKey: id)
             guard process?.isRunning == true else { continue }
             Task {
