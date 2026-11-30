@@ -257,24 +257,30 @@ final class AppModel: ObservableObject {
     }
 
     func downloadASRModel(_ choice: ASRModelChoice) {
-        // Never show a downloaded/selected state for an unsupported backend.
-        guard choice == .parakeetUltra, !busy, !running else { return }
+        guard !busy, !running else { return }
         busy = true; phase = .downloading; failure = nil; downloadProgress = nil
-        operation = Task {
+        operation = Task { [self] in
             defer {
                 refreshASRModelState()
                 downloadProgress = nil; busy = false; operation = nil
             }
             do {
                 try await requireStoppedASRService()
-                try await models.ensureInstalled { [weak self] progress in
+                let progress: @Sendable (Double?) -> Void = { [weak self] progress in
                     Task { @MainActor in
                         guard let self, self.busy, self.phase == .downloading else { return }
                         self.downloadProgress = progress
                     }
                 }
-                try Task.checkCancellation()
-                try AppPaths.writeConfiguration(idleSeconds: idleMinutes * 60, includeParakeet: true)
+                if choice == .parakeetUltra {
+                    try await models.ensureInstalled(progress: progress)
+                    try Task.checkCancellation()
+                    try AppPaths.writeConfiguration(idleSeconds: idleMinutes * 60, includeParakeet: true)
+                } else {
+                    try await gigaam.downloadModel(progress: progress)
+                    try Task.checkCancellation()
+                    try AppPaths.registerGigaam(idleSeconds: idleMinutes * 60)
+                }
                 // Preparation remains in enable(), as before. No daemon is started.
                 phase = .off
             } catch {

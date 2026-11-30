@@ -138,6 +138,43 @@ final class HTTPTests: XCTestCase {
 }
 
 final class AudioTests: XCTestCase {
+    func testParsesMultipartFieldsAndBinaryFile() throws {
+        let boundary = "sr-boundary"
+        var body = Data()
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nalpha\r\n".utf8))
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8))
+        let audio = Data([0, 255, 13, 10, 1, 2, 3])
+        body.append(audio)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+
+        let parsed = try MultipartFormData.parse(body, boundary: XCTUnwrap(MultipartFormData.boundary(from: "multipart/form-data; boundary=\(boundary)")))
+        XCTAssertEqual(parsed.count, 2)
+        XCTAssertEqual(parsed[0].name, "model")
+        XCTAssertEqual(String(data: parsed[0].data, encoding: .utf8), "alpha")
+        XCTAssertEqual(parsed[1].name, "file")
+        XCTAssertEqual(parsed[1].filename, "audio.wav")
+        XCTAssertEqual(parsed[1].data, audio)
+    }
+
+    func testRejectsMultipartWithoutBoundaryOrFile() throws {
+        XCTAssertThrowsError(try MultipartFormData.boundary(from: "multipart/form-data"))
+        let boundary = Data("x".utf8)
+        XCTAssertTrue(try MultipartFormData.parse(Data("--x--".utf8), boundary: boundary).isEmpty)
+    }
+
+    func testResamplesDeviceRateWavToRuntimeRate() throws {
+        let source = (0..<4_800).map { Float(sin(2 * Double.pi * 440 * Double($0) / 48_000)) }
+        let converted = try Audio.resample(source, from: 48_000, to: 16_000)
+        XCTAssertTrue((1_598...1_602).contains(converted.count), "got \(converted.count) samples")
+        XCTAssertTrue(converted.allSatisfy(\.isFinite))
+    }
+
+    func testReportsMp3AsUnsupportedAudio() {
+        XCTAssertThrowsError(try Audio.decode(body: Data("ID3header".utf8), rawFormat: nil)) { error in
+            XCTAssertTrue(String(describing: error).contains("MP3 audio is not supported"))
+        }
+    }
+
     func testDecodes16BitMonoWAV() throws {
         let samples: [Int16] = [0, 16_384, -16_384, 32_767]
         let data = makeWAV(samples: samples, channels: 1, rate: 16_000, bits: 16)

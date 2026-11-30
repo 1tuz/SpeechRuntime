@@ -82,12 +82,17 @@ public enum ModelSpec {
     public static let metadataURL = URL(string: "https://huggingface.co/api/models/\(repository)/tree/\(revision)")!
 }
 
-/// No published GGUF artifact is assumed. A local export must pass the native
-/// inspector before this ID is registered or selectable in the application.
+/// The published Q8 artifact is pinned by URL, size and SHA-256.
 public enum GigaamModelSpec {
     public static let id = "gigaam-v4-rnnt"
     public static let filename = "gigaam-v4-rnnt-e2e.gguf"
     public static let architecture = "gigaam_v4"
+    public static let expectedBytes: Int64 = 277_161_120
+    public static let sha256 = "84a20c7b77124813ebaf301488730bc43e72c4c981d2ac6f6dcb6dfffc292abb"
+    public static let downloadURL = URL(string: "https://github.com/1tuz/SpeechRuntime/releases/download/model-gigaam-v4-q8/gigaam-v4-rnnt-e2e-q8.gguf")!
+    public static func matchesPublishedAsset(size: Int64, sha256: String) -> Bool {
+        size == expectedBytes && sha256 == self.sha256
+    }
 }
 
 /// CPU in Activity Monitor units: 100% = one fully occupied logical core.

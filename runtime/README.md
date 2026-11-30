@@ -73,6 +73,49 @@ sr stream file.wav --model gigaam --realtime 1   # подача в темпе р
 сообщает сайдкар. Текущее API не сообщает системное memory pressure или свободный бюджет; эти
 значения нужно снимать средствами macOS и не выводить из footprint отдельных процессов.
 
+## Подключение Screenpipe по OpenAI-compatible STT
+
+В настройках Screenpipe выберите OpenAI-compatible transcription и укажите базовый URL
+Speech Runtime: `http://127.0.0.1:8477` (без `/v1`). Для установленного демона используйте
+его фактический порт. В поле API key вставьте токен из
+`~/Library/Application Support/SpeechRuntime/token`. Токен нужен для списка моделей и
+транскрибации; только `GET /health` доступен без него.
+
+Выберите модель из списка Runtime. Например, если в `models.json` объявлена
+`parakeet-ultra`, укажите ID `parakeet-ultra`. Runtime отдаёт список в OpenAI-формате
+`data[].id` и сохраняет расширенный каталог в `models`.
+
+Включите отправку аудио в WAV. Screenpipe по умолчанию отправляет MP3, а Runtime принимает
+PCM WAV (8/16/24/32-bit integer или 32/64-bit float) либо raw PCM с явным форматом. WAV в
+multipart-запросе можно передать с исходной частотой дискретизации: Runtime приводит его к 16 кГц.
+MP3 не поддержан.
+
+Screenpipe отправляет `model`, `response_format`, `language`, а при заданном словаре также
+`prompt` и `context`. Runtime использует `model` и `language`; `response_format` не меняет
+ответ. Поля `prompt` и `context` сейчас игнорируются, поэтому они не задают подсказки или
+терминологический словарь модели.
+
+Проверить доступ и увидеть ID моделей можно так:
+
+```bash
+TOKEN="$(<"$HOME/Library/Application Support/SpeechRuntime/token")"
+curl -fsS -H "Authorization: Bearer $TOKEN" \
+  http://127.0.0.1:8477/v1/models | jq -r '.data[].id'
+```
+
+Проверить транскрибацию тем же multipart-контрактом можно отдельным WAV-файлом:
+
+```bash
+curl -fsS -H "Authorization: Bearer $TOKEN" \
+  -F 'model=parakeet-ultra' -F 'response_format=json' \
+  -F 'file=@sample.wav;type=audio/wav' \
+  http://127.0.0.1:8477/v1/audio/transcriptions
+```
+
+В Screenpipe запустите проверку подключения и тестовой транскрибации после сохранения этих
+параметров. Если запрос вернул `401`, проверьте API key. Если вернулась ошибка про MP3,
+включите отправку WAV.
+
 ## TTS: один резидентный синтезатор на весь рантайм
 
 Синтез обслуживает тот же NDJSON-сайдкар `soniqo-tts-sidecar`, который использует Speech

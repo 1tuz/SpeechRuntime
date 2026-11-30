@@ -260,7 +260,16 @@ public struct Router: Sendable {
             }
             rows.append(row)
         }
-        return .json(["models": rows, "default_model": (await selection.model) as Any? ?? NSNull()])
+        let openAIModels = rows.compactMap { row -> [String: String]? in
+            guard let id = row["model"] as? String else { return nil }
+            return ["id": id, "object": "model"]
+        }
+        return .json([
+            "models": rows,
+            "data": openAIModels,
+            "object": "list",
+            "default_model": (await selection.model) as Any? ?? NSNull(),
+        ])
     }
 
     private func selectModel(_ request: HTTPRequest) async throws -> HTTPResponse {
@@ -316,21 +325,40 @@ public struct Router: Sendable {
     // MARK: - One-shot
 
     private func transcribe(_ request: HTTPRequest) async throws -> HTTPResponse {
-        let requested = request.query["model"] ?? ((try? Self.body(request))?["model"] as? String)
+        let form = try transcriptionForm(request)
+        let requested = request.query["model"] ?? form.fields["model"] ?? ((try? Self.body(request))?["model"] as? String)
         guard let requested else { throw RuntimeError.message("query parameter \"model\" is required") }
         let model = try await selection.resolve(requested)
         guard let entry = config().models[model] else {
             throw RuntimeError.message("unknown model \(model)")
         }
+        // A WAV's own container metadata is authoritative, including when a client
+        // also sends stale optional rate/channel fields. Multipart metadata applies
+        // to raw PCM only; all paths use the same stateful-capable normalizer.
+        let wavHasFormat = Audio.isWAV(form.audio)
+        let multipartRate: Double?
+        if !wavHasFormat, let value = form.fields["sample_rate"] {
+            guard let parsed = Double(value), parsed.isFinite else {
+                throw RuntimeError.message("sample_rate must be a number")
+            }
+            multipartRate = parsed
+        } else { multipartRate = nil }
+        let multipartChannels: UInt32?
+        if !wavHasFormat, let value = form.fields["channel_count"] ?? form.fields["channels"] {
+            guard let parsed = Int(value), (1...32).contains(parsed) else {
+                throw RuntimeError.message("channel_count must be an integer from 1 to 32")
+            }
+            multipartChannels = UInt32(parsed)
+        } else { multipartChannels = nil }
         let audio = try Audio.normalize(
-            body: request.body,
+            body: form.audio,
             rawFormat: request.headers["x-sample-format"],
-            sampleRate: try inputSampleRate(request, body: nil),
-            channelCount: try inputChannelCount(request, body: nil)
+            sampleRate: wavHasFormat ? nil : (multipartRate ?? (try inputSampleRate(request, body: nil))),
+            channelCount: wavHasFormat ? nil : (multipartChannels ?? (try inputChannelCount(request, body: nil)))
         )
         guard !audio.samples.isEmpty else { throw RuntimeError.message("empty audio") }
-        let priority = request.query["priority"] ?? "batch"
-        let window = request.query["window_ms"].flatMap(Int.init)
+        let priority = request.query["priority"] ?? form.fields["priority"] ?? "batch"
+        let window = (request.query["window_ms"] ?? form.fields["window_ms"]).flatMap(Int.init)
         // Only batch transcriptions are split, so only they carry the limit;
         // interactive requests keep the single-job path.
         let batchChunkMs: Int? = priority == "batch" ? config().batchChunkMs : nil
@@ -339,7 +367,7 @@ public struct Router: Sendable {
             pcm: audio.samples,
             model: model,
             entry: entry,
-            language: request.query["language"],
+            language: request.query["language"] ?? form.fields["language"],
             windowMs: window,
             maxChunkMs: batchChunkMs,
             priority: priority
@@ -349,6 +377,30 @@ public struct Router: Sendable {
         payload["wall_ms"] = Int(Date().timeIntervalSince(started) * 1000)
         payload["audio_ms"] = audio.samples.count * 1000 / 16_000
         return .json(payload)
+    }
+
+    /// OpenAI-compatible clients upload `file` and metadata as multipart form data;
+    /// the original raw WAV/PCM request remains supported unchanged.
+    private func transcriptionForm(_ request: HTTPRequest) throws -> (audio: Data, fields: [String: String], isMultipart: Bool) {
+        guard let boundary = try MultipartFormData.boundary(from: request.headers["content-type"]) else {
+            return (request.body, [:], false)
+        }
+        let parts = try MultipartFormData.parse(request.body, boundary: boundary)
+        var fields: [String: String] = [:]
+        var audio: Data?
+        for part in parts {
+            if part.name == "file" {
+                guard audio == nil else { throw RuntimeError.message("multipart form contains more than one file field") }
+                audio = part.data
+            } else if part.filename == nil {
+                guard let value = String(data: part.data, encoding: .utf8) else {
+                    throw RuntimeError.message("multipart field \(part.name) must be UTF-8")
+                }
+                fields[part.name] = value
+            }
+        }
+        guard let audio else { throw RuntimeError.message("multipart form is missing file") }
+        return (audio, fields, true)
     }
 
     // MARK: - Explicit optional operations (never on the ASR path)

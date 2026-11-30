@@ -64,11 +64,14 @@ The ASR worker links to the patched Wavo v0.6.0 checkout next to this repository
 `scripts/check-wavo-fork.sh` checks the local Cargo binding. The optional diarization
 CLI keeps its existing separate pinned distribution.
 
-GigaAM-v4 has no configured download URL in this patch. The user explicitly imports
-a developer-converted RNN-T e2e GGUF. `sr-model-inspect` loads it on the native CPU
-backend and checks the architecture; the app records its actual SHA-256 and byte
-count in a local receipt. This is native format validation, not verification against
-a publisher's signed digest or an inference accuracy result.
+The app downloads the Q8 model from the `model-gigaam-v4-q8` GitHub release.
+The 277,161,120-byte asset is pinned to SHA-256
+`84a20c7b77124813ebaf301488730bc43e72c4c981d2ac6f6dcb6dfffc292abb`.
+It was converted from `ai-sage/GigaAM-v4` revision
+`9fe3ebf50c9e0cce5eed60d546938632238b6a96` (MIT) using the Wavo fork
+converter at `4f98318b2d6ea0b8dc2ffda07e3c4e8a5ad8ff19`. The download is
+checked against the pinned size and digest and validated by `sr-model-inspect`.
+Local imports remain available and do not claim publisher verification.
 
 ## Optional component provenance
 
