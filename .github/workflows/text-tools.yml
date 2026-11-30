@@ -21,7 +21,8 @@ concurrency:
 
 jobs:
   swift:
-    runs-on: macos-26
+    # Intel avoids current macOS arm64 hosted-runner capacity delays; app build still targets Apple Silicon.
+    runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -38,7 +39,7 @@ jobs:
         run: swift test --package-path runtime/daemon --scratch-path "$RUNNER_TEMP/sr-dictionary-api" --filter TextNormalizationAPITests
 
       - name: Build dictionary UI integration
-        run: swift build --package-path runtime/macos-app --scratch-path "$RUNNER_TEMP/sr-dictionary-ui"
+        run: swift build --package-path runtime/macos-app --scratch-path "$RUNNER_TEMP/sr-dictionary-ui" --arch arm64
 
       - name: Remove temporary Swift build products
         if: always()

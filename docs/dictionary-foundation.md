@@ -155,6 +155,12 @@ app, or run the unrelated daemon/ASR suites. Build products use `$RUNNER_TEMP` a
 are removed. The existing release workflow is unchanged and will still run when
 its own triggers match.
 
+The focused workflow uses `macos-26-intel` after the arm64 hosted pool failed to
+acquire a runner due to capacity constraints. The seven core and two API tests
+execute on Intel; the single application build uses `--arch arm64`. This checks
+Apple Silicon compilation, not execution on Apple Silicon hardware. It does not
+validate Metal, ANE or any model engine.
+
 Local checks are limited to patch applicability, whitespace and source review;
 all compilation and test execution happens in `text-tools.yml`. The draft PR
 records the tested head SHA, Actions run URL and actual outcomes. The intended
