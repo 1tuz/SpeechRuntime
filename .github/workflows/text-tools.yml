@@ -23,11 +23,13 @@ jobs:
   swift:
     runs-on: macos-26
     timeout-minutes: 20
-    env:
-      SWIFTPM_MODULECACHE_OVERRIDE: ${{ runner.temp }}/sr-swift-module-cache
-      CLANG_MODULE_CACHE_PATH: ${{ runner.temp }}/sr-clang-module-cache
     steps:
       - uses: actions/checkout@v6
+
+      - name: Configure temporary Swift caches
+        run: |
+          echo "SWIFTPM_MODULECACHE_OVERRIDE=$RUNNER_TEMP/sr-swift-module-cache" >> "$GITHUB_ENV"
+          echo "CLANG_MODULE_CACHE_PATH=$RUNNER_TEMP/sr-clang-module-cache" >> "$GITHUB_ENV"
 
       - name: Test text tools
         run: swift test --package-path runtime/text-tools --scratch-path "$RUNNER_TEMP/sr-text-tests"
