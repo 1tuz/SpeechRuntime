@@ -89,3 +89,35 @@
 цикл `serve`, переиспользование нумерации `since`. Критерий: клиент на EventSource
 получает все события непрерывной 60-минутной сессии без потерь при переподключении
 с `Last-Event-ID`.
+
+## Speech Runtime consolidation and resource work
+
+This checklist tracks the remaining scope from the cross-repository Speech Runtime task. The current implementation checkpoint adds shared audio normalization, explicit request admission bounds, pending-request caps, and partial session-lifecycle handling. Those changes do not establish full feature parity, Finder support, or long-run stability.
+
+### Finder media transcription
+
+- [ ] Finish the native macOS Finder Services action in `runtime/macos-app`; register it in the shipped app and verify it works without Automator, a separately installed script, paid signing, or another application.
+- [ ] Add a content-based fixture matrix for WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, CAF, MP4, MOV, MKV, AVI, WebM, and other common formats. Record the AVFoundation/AVAssetReader support gaps on the minimum supported macOS version.
+- [ ] Evaluate the minimal LGPL FFmpeg 8.1.3 fallback for codecs AVFoundation cannot decode. Verify upstream and binary licenses, distribution/configuration, architecture slices, and the smallest required decoder set before adopting it; do not add an unverified binary dependency.
+- [ ] Decode long files in bounded AVAssetReader chunks into the shared AudioNormalizer; retain converter state for each asset track and keep separate sources separate. Use batch priority so Finder does not block interactive sessions.
+- [ ] Implement queued jobs with observable progress and cancellation; save UTF-8 text as “<original name> Transcribed.txt” beside the input using atomic no-overwrite behavior. Never modify the source media.
+- [ ] Verify file-read/write consent, App Sandbox/TCC behavior, security-scoped URL start/stop, denied access recovery, and files in Downloads, Desktop, Documents, and external volumes without requesting Full Disk Access.
+
+### Sessions, queue bounds, and model ownership
+
+- [ ] Bound every daemon and worker `AsyncStream`, line buffer, Rust inference queue, session/job/group table, and retained event buffer by both count and bytes where payload sizes vary. Expose useful current counts in `/health`.
+- [ ] Complete active-session TTL and cleanup for abandoned sessions; verify cleanup releases converter state, waiters, event buffers, and worker resources without dropping unprocessed recorded audio.
+- [ ] Test cancellation and disconnect races before and after admission, body reservation, queue acquisition, conversion, worker submission, and response completion. A rejected/retried stream chunk must not reuse shifted converter state.
+- [ ] Keep child-work admission pins until the child reply or process exit, even after the request waiter times out or is cancelled. Verify TTS explicit unload, enhancement unload, and model replacement cannot unload a model still used by another client.
+- [ ] Give TTS and other long routes response budgets consistent with their sidecar/worker budgets. Verify a disconnected client does not leave unbounded work or hold general request capacity indefinitely.
+- [ ] Add independent concurrent microphone and system-track streams, end/cancel races, worker restart, and model-use/unload tests.
+- [ ] Add a stateful enhancement normalizer per stream for both microphone and reference tracks before accepting non-16-kHz enhancement streaming. Do not reset resampler phase on each push.
+
+### Validation and publication gates
+
+- [ ] Run the complete daemon unit suite and macOS app/package build for the exact checkpoint; record the toolchain, command, revision, failures, and logs.
+- [ ] Exercise repeated meeting processing, long media batches, cancellation, runtime/client restart, and simultaneous SpeechCast + LokalBot. Verify Screenpipe compatibility and existing API defaults.
+- [ ] Run 1–8-hour soak and multi-client tests. Measure CPU/GPU, physical footprint, RSS, swap, memory pressure, request latency, and queue wait on available 8/16/48-GB systems; report unavailable hardware runs without extrapolating.
+- [ ] Compare ASR WER/CER, Russian-English IT term precision/recall, timestamps, VAD, enhancement/echo, diarization, and alignment on the same labeled fixtures before retiring any LokalBot engine, model, dependency, or Pyannote feature.
+- [ ] Keep recordings and resumable jobs through runtime downtime; verify there is no hidden local or cloud fallback. Run regression checks for cancellation, TTS, source diarization, Finder permission denial, and atomic output collision.
+- [ ] Update `runtime/README.md` and `runtime/macos-app/README.md` with the final API/codec limits, client retry contract, and measured results. Do not describe the checkpoint as complete until the remaining gates have evidence.

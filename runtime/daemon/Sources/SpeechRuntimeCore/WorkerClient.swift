@@ -13,7 +13,7 @@ public actor WorkerClient {
     private var stdinPipe: Pipe?
     private var reader: Task<Void, Never>?
     private var stderrReader: Task<Void, Never>?
-    private nonisolated let pending = PendingReplies()
+    private nonisolated let pending = PendingReplies(cap: 128)
     private var nextID: UInt64 = 1
     /// Ops whose traffic is per-audio-chunk or periodic: logging them buries real events.
     private static let highFrequency: Set<String> = ["session_audio", "stats"]
@@ -263,7 +263,10 @@ public actor WorkerClient {
                 // continuation is always resumed exactly once.
                 guard pending.insert(id, continuation) else {
                     _ = opNames.take(id)
-                    continuation.resume(throwing: CancellationError())
+                    let failure: Error = pending.count >= 128
+                        ? ResourceLimitError("worker request limit reached; retry when capacity is available")
+                        : CancellationError()
+                    continuation.resume(throwing: failure)
                     return
                 }
                 do {
@@ -746,6 +749,7 @@ public actor WorkerClient {
 /// continuation that is waiting for it. Each entry owns its timeout task, so a reply cancels the
 /// timer instead of leaving a stray task asleep for the whole timeout window.
 final class PendingReplies: @unchecked Sendable {
+    private let cap: Int
     private let lock = NSLock()
     private var map: [UInt64: Entry] = [:]
     /// Ids whose caller was cancelled before the registration landed. Bounded: entries are
@@ -755,6 +759,10 @@ final class PendingReplies: @unchecked Sendable {
     private struct Entry {
         var continuation: CheckedContinuation<[String: Any], Error>
         var timer: CancelableTimeout?
+    }
+
+    init(cap: Int = 256) {
+        self.cap = max(1, cap)
     }
 
     var count: Int {
@@ -767,6 +775,7 @@ final class PendingReplies: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if cancelled.remove(id) != nil { return false }
+        guard map.count < cap else { return false }
         map[id] = Entry(continuation: continuation, timer: nil)
         return true
     }

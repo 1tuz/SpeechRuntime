@@ -48,6 +48,31 @@ sr transcribe file.wav --model gigaam --priority batch
 sr stream file.wav --model gigaam --realtime 1   # подача в темпе реального времени
 ```
 
+## Admission и учёт памяти
+
+Демон ограничивает одновременную работу до 20 HTTP-соединений. Внутри лимита зарезервированы
+отдельные слоты: четыре для long-poll событий сессий, два для health/каталога и восемь для
+остальных запросов. Объявленный `Content-Length` резервирует место сразу после разбора заголовков;
+совокупный бюджет тел запросов — 256 МиБ. Одна заявка всё ещё ограничена маршрутным лимитом
+(не более 256 МиБ). Тайм-аут незавершённой загрузки освобождает резерв; принятая задача держит
+его до завершения обработчика и отправки ответа. Это ограничивает объём объявленных тел, а не
+пиковое потребление всего процесса: декодирование JSON/base64 и буферы вычислительного движка
+могут временно занимать дополнительную память.
+
+При нехватке слота или бюджета демон отвечает `503 Service Unavailable` и `Retry-After: 1` до
+обработки тела запроса. Клиент должен сохранить данные и повторить запрос после указанного
+интервала; runtime не ставит непомещающийся запрос в неограниченную очередь. Воркер допускает до
+128 незавершённых IPC-запросов, а сайдкары TTS и LocalVQE — по 16 каждый.
+Превышение постоянного лимита одного запроса получает `413` без `Retry-After`; это не сигнал
+повторять неизменённое тело.
+
+`GET /health` сообщает память отдельно по процессам: верхний `memory` — сам демон с `pid`,
+`worker.pid` и `worker.memory` — ASR-воркер. Для оценки их совокупного `phys_footprint_bytes`
+складываются только эти два поля, если оба измерены; `resident_bytes` и footprint — разные
+метрики и их не складывают между собой. Память TTS/LocalVQE учитывается отдельно, когда её
+сообщает сайдкар. Текущее API не сообщает системное memory pressure или свободный бюджет; эти
+значения нужно снимать средствами macOS и не выводить из footprint отдельных процессов.
+
 ## TTS: один резидентный синтезатор на весь рантайм
 
 Синтез обслуживает тот же NDJSON-сайдкар `soniqo-tts-sidecar`, который использует Speech
@@ -109,7 +134,26 @@ Smart Turn v3.2 — отдельная необязательная модель
 | Метод | Путь | Тело | Ответ |
 |---|---|---|---|
 | GET | `/v1/audio/features` | — | `{turn_detection, word_alignment, enhancement}` — `available` отражает файлы на диске, а не константу; `loaded` — резидентное состояние |
-| POST | `/v1/audio/turn` | WAV или raw (`X-Sample-Format: s16le`/`f32le`), mono 16 кГц; `model` в query, по умолчанию `smart-turn` | `{model, probability, is_turn_complete, inference_ms, audio_ms, wall_ms}` |
+| POST | `/v1/audio/turn` | WAV или raw (`X-Sample-Format: s16le`/`f32le`); `model` в query, по умолчанию `smart-turn` | `{model, probability, is_turn_complete, inference_ms, audio_ms, wall_ms}` |
+
+## Формат входного аудио
+
+Одноразовые ASR, Smart Turn, выравнивание и подавление шума приводятся к mono float32 16 кГц
+общим `AudioNormalizer` на AVFoundation. WAV берёт частоту, каналы и разрядность из содержимого
+RIFF: поддерживаются PCM 8/16/24/32 бит и float 32/64 бит. Raw PCM остаётся обратно совместимым:
+`X-Sample-Format: s16le|f32le`, необязательные `X-Sample-Rate` и `X-Channel-Count` (по умолчанию
+16 000 Гц и один канал). Raw многоканальные сэмплы передаются interleaved и сводятся в mono.
+JSON-варианты аудио используют `sample_format`, `sample_rate` и `channel_count` (также принимается
+`channels`). Неизвестный формат, некорректная частота, число каналов или неполный raw-кадр дают
+явную ошибку.
+
+Для `/v1/streams/audio` каждый клиент по-прежнему открывает собственную сессию и отдельно
+передаёт дорожку `mic` или `system` через `source`. Сессия держит один конвертер между чанками;
+при завершении он выдаёт оставшийся хвост. Разные сессии не смешиваются. Одновременные отправки
+в одну сессию сериализуются; после отказа воркера сессия завершается, поэтому клиенту следует
+сохранить аудио и открыть новую сессию после восстановления воркера. Буфер преобразования для
+поддерживаемых входов выделяется на один запрос; производительность на реальном захвате ещё
+нужно измерить.
 
 Аудио длиннее 8 с обрезается до последних 8 с, более короткое дополняется нулями слева —
 как в референсе. Неизвестное имя модели даёт явную ошибку, а не скрытую подмену.
@@ -159,9 +203,9 @@ LocalVQE v1.3 (4.8M параметров, Core ML, Apache-2.0) — отдель�
 
 | Метод | Путь | Тело | Ответ |
 |---|---|---|---|
-| POST | `/v1/audio/enhance` | WAV или raw PCM (`X-Sample-Format: s16le`/`f32le`) — только микрофонный сигнал; либо JSON (`Content-Type: application/json`): `mic_base64`, `reference_base64?`, `sample_format?`, `model?` | `{model, engine, audio_base64 (WAV 16 кГц, 16 бит), sample_rate, sample_format, audio_ms, inference_ms, wall_ms, echo_cancellation}` |
+| POST | `/v1/audio/enhance` | WAV или raw PCM (`X-Sample-Format: s16le`/`f32le`) — только микрофонный сигнал; либо JSON (`Content-Type: application/json`): `mic_base64`, `reference_base64?`, `sample_format?`, `sample_rate?`, `channel_count?`, `model?` | `{model, engine, audio_base64 (WAV 16 кГц, 16 бит), sample_rate, sample_format, audio_ms, inference_ms, wall_ms, echo_cancellation}` |
 | POST | `/v1/enhance/streams` | `{"model": "local-vqe"?}` | `{stream, model}` |
-| POST | `/v1/enhance/streams/audio?stream=` | raw PCM или JSON с `mic_base64`/`reference_base64`; до 60 с за запрос | `{stream, samples_base64 (f32le), sample_format, samples, audio_ms, inference_ms}` |
+| POST | `/v1/enhance/streams/audio?stream=` | raw mono PCM 16 кГц или JSON с `mic_base64`/`reference_base64`; до 60 с за запрос | `{stream, samples_base64 (f32le), sample_format, samples, audio_ms, inference_ms}` |
 | POST | `/v1/enhance/streams/end?stream=` | — | `{stream, samples_base64, sample_format, samples, ended: true}` — хвост задержки |
 | DELETE | `/v1/enhance/streams?stream=` | — | `{stream, cancelled: true}` |
 

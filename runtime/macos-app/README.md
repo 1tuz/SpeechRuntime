@@ -129,13 +129,15 @@ Each independent client uses the **same** token and daemon, but owns its own ses
 1. Request or rely on on-demand loading: `POST /v1/models/load` with
    `{"model":"parakeet-ultra","backend":"ane"}` is optional for one-shot clients.
 2. `POST /v1/streams` with `{"model":"parakeet-ultra"}`.
-3. Send mono 16 kHz PCM to `/v1/streams/audio`, specifying `X-Sample-Format`.
+3. Send WAV or raw PCM to `/v1/streams/audio`. Raw audio keeps the 16 kHz mono default;
+   other rates and interleaved channel counts use `X-Sample-Rate` and `X-Channel-Count`.
 4. Poll `/v1/streams/events` with the returned cursor.
 5. End or cancel only the client's own session.
 
 Loading is cached by the existing worker; it does not start one ASR process per application.
 One-shot clients may retry once after an observed worker restart with the same in-memory PCM.
-Stream clients must reopen after restart and must not assume their recording is recoverable.
+Stream clients must retain unsent audio; a rejected audio push retires that session, and a worker
+restart requires reopening it. They must not assume the service retains the original recording.
 Clients must preserve audio they could not submit and must not substitute another model.
 The existing Swift `RuntimeClient` can be used; the included `examples/two_clients.py` is a bounded
 transport smoke with two half-second silent streams, not a transcription benchmark.

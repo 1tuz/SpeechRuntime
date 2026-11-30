@@ -19,6 +19,7 @@ public actor EnhanceHost {
 
     public static let modelName = "local-vqe"
     public static let engine = "localvqe-v1.3-4.8M-16ms"
+    static let maxPendingRequests = 16
     static let loadTimeout: TimeInterval = 120
     static let requestTimeout: TimeInterval = 120
     public static let maxOneShotSamples = 16_000 * 600
@@ -41,6 +42,7 @@ public actor EnhanceHost {
     private var stderrReader: Task<Void, Never>?
     private var nextID: UInt64 = 1
     private var pending: [UInt64: Pending] = [:]
+    var pendingRequestCount: Int { pending.count }
     private var loadedBundle: URL?
     private var loadedEngine: String?
     /// A load in flight; the actor suspends inside the `load` request, so
@@ -235,6 +237,9 @@ public actor EnhanceHost {
         try Task.checkCancellation()
         guard let stdinHandle else {
             throw RuntimeError.message("speech enhancement sidecar is not running")
+        }
+        guard pending.count < Self.maxPendingRequests else {
+            throw ResourceLimitError("enhancement sidecar request limit reached; retry when capacity is available")
         }
         let id = nextID
         nextID += 1

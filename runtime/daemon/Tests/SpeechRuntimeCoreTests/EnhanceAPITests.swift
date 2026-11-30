@@ -114,11 +114,12 @@ final class EnhanceAPITests: XCTestCase {
     // MARK: - Fake sidecar and bundle
 
     /// Echoes the protocol contract: every request gets `{"id":N,"ok":{"pong":true}}`.
-    private func fakeSidecar() throws -> String {
+    private func fakeSidecar(delaySeconds: Double = 0) throws -> String {
         let url = workDir.appendingPathComponent("fake-enhance")
         try """
         #!/bin/sh
         while IFS= read -r line; do
+          sleep \"\(delaySeconds)\"
           id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\\1/')
           printf '{"id":%s,"ok":{"pong":true}}\\n' "$id"
         done
@@ -187,12 +188,12 @@ final class EnhanceAPITests: XCTestCase {
 
     // MARK: - Audio guards
 
-    func testEnhanceRejectsNon16kHzAudio() async throws {
+    func testOneShotEnhanceNormalizesNon16kHzAudioBeforeSidecar() async throws {
         let router = makeRouter(binary: "/nonexistent/sr-enhance")
         let response = await router.handle(
-            request("POST", "/v1/audio/enhance", body: wav(rate: 48_000, pcm: [0, 0, 0, 0])))
+            request("POST", "/v1/audio/enhance", body: wav(rate: 48_000, pcm: [Int16](repeating: 0, count: 480))))
         XCTAssertEqual(response.status, 400)
-        XCTAssertTrue(text(response).contains("send 16000 Hz"), text(response))
+        XCTAssertTrue(text(response).contains("not found"), text(response))
     }
 
     func testEnhanceRejectsEmptyAudio() async throws {
@@ -211,8 +212,8 @@ final class EnhanceAPITests: XCTestCase {
         let response = await router.handle(request(
             "POST", "/v1/audio/enhance",
             body: ["mic_base64": audio.base64EncodedString(), "sample_format": "s16le"]))
-        XCTAssertEqual(response.status, 400)
-        XCTAssertTrue(text(response).contains("the limit is 600000 ms"), text(response))
+        XCTAssertEqual(response.status, 413)
+        XCTAssertTrue(text(response).contains("10-minute request limit"), text(response))
     }
 
     // MARK: - Reference alignment helper
@@ -343,6 +344,18 @@ final class EnhanceAPITests: XCTestCase {
         try await host.unload()
         XCTAssertTrue(lock.tryLock(), "unload must release the component lock")
         lock.unlock()
+    }
+
+    func testEnhancementSidecarPendingRequestsHaveAFixedCap() async throws {
+        let host = track(EnhanceHost(binaryPath: try fakeSidecar(delaySeconds: 0.08), lockURL: lockFile, log: { _ in }))
+        let requests = (0..<17).map { _ in
+            Task { try await host.request(["op": "ping"], timeout: 5) }
+        }
+        var failures = 0
+        for request in requests {
+            if case .failure = await request.result { failures += 1 }
+        }
+        XCTAssertEqual(failures, 1, "the seventeenth simultaneous IPC request must be rejected")
     }
 
     /// Idle unload must spare an open stream: a silent client still owns its session.

@@ -1,4 +1,5 @@
 import CoreFoundation
+import AVFoundation
 import Foundation
 
 /// HTTP surface. Kept deliberately small: models, one-shot transcription, streaming sessions and
@@ -77,6 +78,8 @@ public struct Router: Sendable {
             case ("POST", "/v1/text/postprocess"): return try await textPostProcess(request)
             default: return .error("no route for \(request.method) \(request.path)", status: 404)
             }
+        } catch let error as ResourceLimitError {
+            return .resourceLimit(error)
         } catch let error as RuntimeError {
             return .error(error.description, status: 400)
         } catch let loss as WorkerClient.WorkerLoss {
@@ -319,10 +322,12 @@ public struct Router: Sendable {
         guard let entry = config().models[model] else {
             throw RuntimeError.message("unknown model \(model)")
         }
-        let audio = try Audio.decode(body: request.body, rawFormat: request.headers["x-sample-format"])
-        if abs(audio.sampleRate - Audio.sampleRate) > 1 {
-            throw RuntimeError.message("audio is \(Int(audio.sampleRate)) Hz; send 16000 Hz")
-        }
+        let audio = try Audio.normalize(
+            body: request.body,
+            rawFormat: request.headers["x-sample-format"],
+            sampleRate: try inputSampleRate(request, body: nil),
+            channelCount: try inputChannelCount(request, body: nil)
+        )
         guard !audio.samples.isEmpty else { throw RuntimeError.message("empty audio") }
         let priority = request.query["priority"] ?? "batch"
         let window = request.query["window_ms"].flatMap(Int.init)
@@ -401,10 +406,12 @@ public struct Router: Sendable {
         guard FileManager.default.fileExists(atPath: path) else {
             throw RuntimeError.message("smart-turn model is not installed; install the optional component")
         }
-        let audio = try Audio.decode(body: request.body, rawFormat: request.headers["x-sample-format"])
-        if abs(audio.sampleRate - Audio.sampleRate) > 1 {
-            throw RuntimeError.message("audio is \(Int(audio.sampleRate)) Hz; send 16000 Hz")
-        }
+        let audio = try Audio.normalize(
+            body: request.body,
+            rawFormat: request.headers["x-sample-format"],
+            sampleRate: try inputSampleRate(request, body: nil),
+            channelCount: try inputChannelCount(request, body: nil)
+        )
         guard !audio.samples.isEmpty else { throw RuntimeError.message("empty audio") }
         let started = Date()
         var payload = try await worker.turn(pcm: audio.samples, model: model, path: path)
@@ -441,10 +448,12 @@ public struct Router: Sendable {
             throw RuntimeError.message("alignment.backend must be auto, cpu, gpu or ane")
         }
         let audioBytes = try audioData(request, body: body, field: "audio_base64")
-        let audio = try Audio.decode(body: audioBytes, rawFormat: body["sample_format"] as? String)
-        if abs(audio.sampleRate - Audio.sampleRate) > 1 {
-            throw RuntimeError.message("audio is \(Int(audio.sampleRate)) Hz; send 16000 Hz")
-        }
+        let audio = try Audio.normalize(
+            body: audioBytes,
+            rawFormat: body["sample_format"] as? String,
+            sampleRate: try inputSampleRate(request, body: body),
+            channelCount: try inputChannelCount(request, body: body)
+        )
         guard !audio.samples.isEmpty else { throw RuntimeError.message("empty audio") }
         let audioMs = audio.samples.count * 1000 / 16_000
         guard audioMs <= 25_000 else {
@@ -525,6 +534,36 @@ public struct Router: Sendable {
         return request.headers["x-sample-format"]
     }
 
+    private func inputSampleRate(_ request: HTTPRequest, body: [String: Any]?) throws -> Double? {
+        if let body, let value = body["sample_rate"] {
+            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
+                throw RuntimeError.message("sample_rate must be a number")
+            }
+            return number.doubleValue
+        }
+        guard let value = request.headers["x-sample-rate"] else { return nil }
+        guard let rate = Double(value) else { throw RuntimeError.message("X-Sample-Rate must be a number") }
+        return rate
+    }
+
+    private func inputChannelCount(_ request: HTTPRequest, body: [String: Any]?) throws -> UInt32? {
+        if let body {
+            if let value = body["channel_count"] ?? body["channels"] {
+                guard let number = value as? NSNumber,
+                      CFGetTypeID(number) != CFBooleanGetTypeID(),
+                      number.doubleValue.isFinite,
+                      number.doubleValue.rounded(.towardZero) == number.doubleValue,
+                      number.doubleValue >= 1, number.doubleValue <= 32 else {
+                    throw RuntimeError.message("channel_count must be an integer from 1 to 32")
+                }
+                return number.uint32Value
+            }
+        }
+        guard let value = request.headers["x-channel-count"] else { return nil }
+        guard let count = UInt32(value) else { throw RuntimeError.message("X-Channel-Count must be a positive integer") }
+        return count
+    }
+
     /// The sidecar requires matching lengths: a short reference is zero-padded, a
     /// long one truncated, so a client never has to.
     static func alignedReference(_ reference: [Float]?, to mic: [Float]) -> [Float]? {
@@ -543,10 +582,12 @@ public struct Router: Sendable {
             throw RuntimeError.message("unknown enhancement model \(model); use local-vqe")
         }
         let micBytes = try audioData(request, body: body, field: "mic_base64")
-        let mic = try Audio.decode(body: micBytes, rawFormat: sampleFormat(request, body: body))
-        if abs(mic.sampleRate - Audio.sampleRate) > 1 {
-            throw RuntimeError.message("audio is \(Int(mic.sampleRate)) Hz; send 16000 Hz")
-        }
+        let mic = try Audio.normalize(
+            body: micBytes,
+            rawFormat: sampleFormat(request, body: body),
+            sampleRate: try inputSampleRate(request, body: body),
+            channelCount: try inputChannelCount(request, body: body)
+        )
         guard !mic.samples.isEmpty else { throw RuntimeError.message("empty audio") }
         let audioMs = mic.samples.count * 1000 / 16_000
         guard mic.samples.count <= EnhanceHost.maxOneShotSamples else {
@@ -554,10 +595,12 @@ public struct Router: Sendable {
         }
         var reference: [Float]?
         if let referenceBytes = try optionalAudioData(request, body: body, field: "reference_base64") {
-            let decoded = try Audio.decode(body: referenceBytes, rawFormat: sampleFormat(request, body: body))
-            if abs(decoded.sampleRate - Audio.sampleRate) > 1 {
-                throw RuntimeError.message("audio is \(Int(decoded.sampleRate)) Hz; send 16000 Hz")
-            }
+            let decoded = try Audio.normalize(
+                body: referenceBytes,
+                rawFormat: sampleFormat(request, body: body),
+                sampleRate: try inputSampleRate(request, body: body),
+                channelCount: try inputChannelCount(request, body: body)
+            )
             reference = Self.alignedReference(decoded.samples, to: mic.samples)
         }
         let bundle = enhancementBundle()
@@ -595,9 +638,17 @@ public struct Router: Sendable {
         let id = try streamID(request)
         let body = Self.isJSONBody(request) ? try Self.body(request, limit: Self.enhanceBodyBytes) : [:]
         let micBytes = try audioData(request, body: body, field: "mic_base64")
-        let mic = try Audio.decode(body: micBytes, rawFormat: sampleFormat(request, body: body))
-        if abs(mic.sampleRate - Audio.sampleRate) > 1 {
-            throw RuntimeError.message("audio is \(Int(mic.sampleRate)) Hz; send 16000 Hz")
+        // Enhancement sessions currently consume canonical 16 kHz pushes. Do not
+        // resample each request independently: that would reset AVAudioConverter
+        // phase and create discontinuities between adjacent chunks.
+        let mic = try Audio.decode(
+            body: micBytes,
+            rawFormat: sampleFormat(request, body: body),
+            sampleRate: try inputSampleRate(request, body: body),
+            channelCount: try inputChannelCount(request, body: body)
+        )
+        guard abs(mic.sampleRate - Audio.sampleRate) <= 1 else {
+            throw RuntimeError.message("streaming enhancement requires 16000 Hz audio; send 16000 Hz")
         }
         guard !mic.samples.isEmpty else { throw RuntimeError.message("empty audio") }
         let audioMs = mic.samples.count * 1000 / 16_000
@@ -606,9 +657,14 @@ public struct Router: Sendable {
         }
         var reference: [Float]?
         if let referenceBytes = try optionalAudioData(request, body: body, field: "reference_base64") {
-            let decoded = try Audio.decode(body: referenceBytes, rawFormat: sampleFormat(request, body: body))
-            if abs(decoded.sampleRate - Audio.sampleRate) > 1 {
-                throw RuntimeError.message("audio is \(Int(decoded.sampleRate)) Hz; send 16000 Hz")
+            let decoded = try Audio.decode(
+                body: referenceBytes,
+                rawFormat: sampleFormat(request, body: body),
+                sampleRate: try inputSampleRate(request, body: body),
+                channelCount: try inputChannelCount(request, body: body)
+            )
+            guard abs(decoded.sampleRate - Audio.sampleRate) <= 1 else {
+                throw RuntimeError.message("streaming enhancement requires 16000 Hz audio; send 16000 Hz")
             }
             reference = Self.alignedReference(decoded.samples, to: mic.samples)
         }
@@ -901,28 +957,58 @@ public struct Router: Sendable {
     private func streamAudio(_ request: HTTPRequest) async throws -> HTTPResponse {
         let id = try streamID(request)
         try await guardGeneration(id)
-        let audio = try Audio.decode(body: request.body, rawFormat: request.headers["x-sample-format"])
-        guard !audio.samples.isEmpty else { throw RuntimeError.message("empty audio") }
-        try await worker.sessionAudio(id: id, pcm: audio.samples)
-        let total = await sessions.addedSamples(id, count: audio.samples.count)
-        await worker.cleanup()
-        return .json(["stream": id, "samples": total, "audio_ms": total * 1000 / 16_000])
+        let input = try Audio.decodeBuffer(
+            body: request.body,
+            rawFormat: request.headers["x-sample-format"],
+            sampleRate: try inputSampleRate(request, body: nil),
+            channelCount: try inputChannelCount(request, body: nil)
+        )
+        guard input.frameLength > 0 else { throw RuntimeError.message("empty audio") }
+        try await sessions.acquireAudio(id)
+        do {
+            let samples = try await sessions.normalize(id, input: input)
+            do {
+                if !samples.isEmpty { try await worker.sessionAudio(id: id, pcm: samples) }
+            } catch {
+                // Converter state has advanced. Retiring the session makes the failed
+                // input non-retryable rather than silently processing a shifted stream.
+                await sessions.markEnded(id)
+                try? await worker.cancelSession(id: id)
+                await idle.streamClosed(id)
+                throw error
+            }
+            let total = await sessions.addedSamples(id, count: samples.count)
+            await worker.cleanup()
+            await sessions.releaseAudio(id)
+            return .json(["stream": id, "samples": total, "audio_ms": total * 1000 / 16_000])
+        } catch {
+            await sessions.releaseAudio(id)
+            throw error
+        }
     }
 
     private func endStream(_ request: HTTPRequest) async throws -> HTTPResponse {
         let id = try streamID(request)
         try await guardGeneration(id)
+        try await sessions.acquireAudio(id)
         do {
+            let tail = try await sessions.finishAudio(id)
+            if !tail.isEmpty {
+                try await worker.sessionAudio(id: id, pcm: tail)
+                _ = await sessions.addedSamples(id, count: tail.count)
+            }
             let result = try await worker.endSessionAndWait(id: id)
             await sessions.markEnded(id)
             await idle.streamClosed(id)
             await worker.cleanup()
+            await sessions.releaseAudio(id)
             return .json(["stream": id, "ended": true, "result": result])
         } catch {
             // A failed end must still release the stream slot; otherwise a dead worker keeps
             // its model "in use" forever and idle unload can never run.
             await sessions.markEnded(id)
             await idle.streamClosed(id)
+            await sessions.releaseAudio(id)
             throw error
         }
     }
@@ -930,6 +1016,7 @@ public struct Router: Sendable {
     private func cancelStream(_ request: HTTPRequest) async throws -> HTTPResponse {
         let id = try streamID(request)
         try await guardGeneration(id)
+        try await sessions.acquireAudio(id)
         do {
             try await worker.cancelSession(id: id)
         } catch {
@@ -938,6 +1025,7 @@ public struct Router: Sendable {
         await worker.forgetSession(id)
         await sessions.remove(id)
         await idle.streamClosed(id)
+        await sessions.releaseAudio(id)
         return .json(["stream": id, "cancelled": true])
     }
 
@@ -993,23 +1081,39 @@ public struct Router: Sendable {
     }
 }
 
-private actor SessionTable {
-    struct Entry {
+actor SessionTable {
+    private enum AudioWaiterResult {
+        case acquired
+        case cancelled
+    }
+
+    private struct AudioWaiter {
+        var id: UUID
+        var continuation: CheckedContinuation<AudioWaiterResult, Never>
+    }
+
+    private struct Entry {
         var model: String
         var samples: Int
         var ended: Bool
         var endedAt: Date?
         /// Worker generation the session was opened against; mismatch means the worker died.
         var generation: Int
+        /// Converter state belongs to this stream only and is released when it ends.
+        var audioNormalizer: AudioNormalizer?
+        var audioBusy: Bool
+        var audioWaiters: [AudioWaiter]
     }
 
     /// Ended/cancelled sessions live this much longer so late event polls can still read them.
     static let endedGrace: TimeInterval = 300
+    static let maxQueuedAudioRequests = 8
 
     private var entries: [String: Entry] = [:]
 
     func insert(_ id: String, model: String, config: [String: Any], generation: Int) {
-        entries[id] = Entry(model: model, samples: 0, ended: false, endedAt: nil, generation: generation)
+        entries[id] = Entry(model: model, samples: 0, ended: false, endedAt: nil, generation: generation,
+                            audioNormalizer: nil, audioBusy: false, audioWaiters: [])
     }
 
     func generation(of id: String) -> Int? {
@@ -1023,10 +1127,94 @@ private actor SessionTable {
         return entry.samples
    }
 
+    func normalize(_ id: String, input: AVAudioPCMBuffer) throws -> [Float] {
+        guard var entry = entries[id], !entry.ended else { throw RuntimeError.message("stream is not active") }
+        if entry.audioNormalizer == nil {
+            entry.audioNormalizer = try AudioNormalizer(inputFormat: input.format)
+        }
+        let samples = try entry.audioNormalizer!.append(input)
+        entries[id] = entry
+        return samples
+    }
+
+    /// Serializes chunk conversion, worker submission, and end/cancel for one stream.
+    /// Different stream ids remain independent.
+    func acquireAudio(_ id: String) async throws {
+        try Task.checkCancellation()
+        guard var entry = entries[id], !entry.ended else { throw RuntimeError.message("stream is not active") }
+        if !entry.audioBusy {
+            entry.audioBusy = true
+            entries[id] = entry
+            if Task.isCancelled {
+                releaseAudio(id)
+                throw CancellationError()
+            }
+            return
+        }
+        guard entry.audioWaiters.count < Self.maxQueuedAudioRequests else {
+            throw RuntimeError.message("too many concurrent audio pushes for stream; retry after the current push")
+        }
+        let waiterID = UUID()
+        let result = await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<AudioWaiterResult, Never>) in
+                guard var current = entries[id], !current.ended else {
+                    continuation.resume(returning: .cancelled)
+                    return
+                }
+                current.audioWaiters.append(AudioWaiter(id: waiterID, continuation: continuation))
+                entries[id] = current
+            }
+        } onCancel: {
+            Task { await self.cancelAudioWaiter(id, waiterID: waiterID) }
+        }
+        guard case .acquired = result else {
+            if Task.isCancelled { throw CancellationError() }
+            throw RuntimeError.message("stream is not active")
+        }
+        if Task.isCancelled {
+            releaseAudio(id)
+            throw CancellationError()
+        }
+        guard let current = entries[id], !current.ended else {
+            releaseAudio(id)
+            throw RuntimeError.message("stream is not active")
+        }
+    }
+
+    func releaseAudio(_ id: String) {
+        guard var entry = entries[id], entry.audioBusy else { return }
+        if entry.audioWaiters.isEmpty {
+            entry.audioBusy = false
+        } else {
+            let next = entry.audioWaiters.removeFirst()
+            entries[id] = entry
+            next.continuation.resume(returning: .acquired)
+            return
+        }
+        entries[id] = entry
+    }
+
+    private func cancelAudioWaiter(_ id: String, waiterID: UUID) {
+        guard var entry = entries[id],
+              let index = entry.audioWaiters.firstIndex(where: { $0.id == waiterID }) else { return }
+        let waiter = entry.audioWaiters.remove(at: index)
+        entries[id] = entry
+        waiter.continuation.resume(returning: .cancelled)
+    }
+
+    func finishAudio(_ id: String) throws -> [Float] {
+        guard var entry = entries[id], !entry.ended else { return [] }
+        let tail = try entry.audioNormalizer?.finish() ?? []
+        entry.audioNormalizer = nil
+        entries[id] = entry
+        return tail
+    }
+
     func markEnded(_ id: String) {
         guard entries[id] != nil else { return }
         entries[id]!.ended = true
         entries[id]!.endedAt = Date()
+        entries[id]!.audioNormalizer = nil
     }
 
     func isEnded(_ id: String) -> Bool {
@@ -1034,7 +1222,12 @@ private actor SessionTable {
    }
 
     func remove(_ id: String) {
-        entries.removeValue(forKey: id)
+        guard let entry = entries.removeValue(forKey: id) else { return }
+        entry.audioWaiters.forEach { $0.continuation.resume(returning: .cancelled) }
+    }
+
+    func queuedAudioRequests(_ id: String) -> Int {
+        entries[id]?.audioWaiters.count ?? 0
     }
 
     func count() -> Int {
@@ -1049,12 +1242,17 @@ private actor SessionTable {
     /// Returns the removed ids so the caller can release their idle-policy slots.
     func sweep(now: Date = Date(), grace: TimeInterval = SessionTable.endedGrace) -> [String] {
         var removed: [String] = []
-        entries = entries.filter { entry in
-            guard entry.value.ended, let endedAt = entry.value.endedAt else { return true }
-            let keep = now.timeIntervalSince(endedAt) < grace
-            if !keep { removed.append(entry.key) }
-            return keep
+        var retained: [String: Entry] = [:]
+        for (id, entry) in entries {
+            guard entry.ended, let endedAt = entry.endedAt,
+                  now.timeIntervalSince(endedAt) >= grace else {
+                retained[id] = entry
+                continue
+            }
+            removed.append(id)
+            entry.audioWaiters.forEach { $0.continuation.resume(returning: .cancelled) }
         }
+        entries = retained
         return removed
     }
 }

@@ -42,12 +42,25 @@ final class ASRReadinessTests: XCTestCase {
                     fi
                     result='{"sessions":0,"ending_sessions":0,"memory":{},"models":'"$rows"'}'
                     ;;
-                transcribe|session_open)
+                transcribe|session_open|session_audio|session_end|session_cancel)
                     if [ "$loaded" = false ] || [ ! -f release-load ]; then
                         type=error; message='cold model'
                     elif [ "$op" = session_open ]; then
                         session=${line#*'"session":"'}; session=${session%%\"*}
                         result='{"session_open":"'"$session"'"}'
+                    elif [ "$op" = session_audio ]; then
+                        session=${line#*'"session":"'}; session=${session%%\"*}
+                        if [ -f reject-audio ]; then
+                            type=error; message='worker rejected audio'
+                        else
+                            result='{"session_audio":"'"$session"'"}'
+                        fi
+                    elif [ "$op" = session_end ]; then
+                        session=${line#*'"session":"'}; session=${session%%\"*}
+                        result='{"session_end":"'"$session"'","ending":true,"pending":0}'
+                    elif [ "$op" = session_cancel ]; then
+                        session=${line#*'"session":"'}; session=${session%%\"*}
+                        result='{"session_cancel":"'"$session"'"}'
                     else
                         if [ -f crash ]; then
                             [ "$(cat crash)" != once ] || rm crash
@@ -160,5 +173,57 @@ final class ASRReadinessTests: XCTestCase {
         let crashed = await router.handle(request("/v1/audio/transcriptions"))
         XCTAssertNotEqual(crashed.status, 200)
         XCTAssertEqual(Array(calls().dropFirst(5)), ["transcribe", "load", "transcribe"])
+    }
+
+    func testStreamingAudioNormalizesDeclaredRateAndKeepsPerStreamTotals() async throws {
+        let router = try await startWorker()
+        try Data().write(to: directory.appendingPathComponent("release-load"))
+        let firstOpen = await router.handle(request("/v1/streams"))
+        let secondOpen = await router.handle(request("/v1/streams"))
+        let firstID = try XCTUnwrap(try json(firstOpen)["stream"] as? String)
+        let secondID = try XCTUnwrap(try json(secondOpen)["stream"] as? String)
+
+        func chunk(stream: String, rate: String) -> HTTPRequest {
+            var body = Data()
+            for _ in 0..<480 {
+                for value in [Int16(8_192), Int16(0)] {
+                    body.append(contentsOf: withUnsafeBytes(of: value.littleEndian) { Array($0) })
+                }
+            }
+            return HTTPRequest(method: "POST", path: "/v1/streams/audio", query: ["stream": stream],
+                               headers: ["authorization": "Bearer test", "x-sample-format": "s16le",
+                                         "x-sample-rate": rate, "x-channel-count": "2"], body: body)
+        }
+
+        let firstChunk = try json(await router.handle(chunk(stream: firstID, rate: "48000")))
+        let secondStreamFirstChunk = try json(await router.handle(chunk(stream: secondID, rate: "16000")))
+        let firstStreamSecondChunk = try json(await router.handle(chunk(stream: firstID, rate: "48000")))
+
+        XCTAssertGreaterThan(firstChunk["samples"] as? Int ?? 0, 140)
+        XCTAssertLessThan(firstChunk["samples"] as? Int ?? 0, 160, "resampler keeps a short filter tail until finish")
+        XCTAssertEqual(secondStreamFirstChunk["samples"] as? Int, 480)
+        XCTAssertGreaterThan(firstStreamSecondChunk["samples"] as? Int ?? 0, 300)
+        XCTAssertLessThan(firstStreamSecondChunk["samples"] as? Int ?? 0, 320)
+        XCTAssertEqual(calls().filter { $0 == "session_audio" }.count, 3)
+    }
+
+    func testWorkerRejectedStreamChunkRetiresConverterStateAndRejectsRetry() async throws {
+        let router = try await startWorker()
+        try Data().write(to: directory.appendingPathComponent("release-load"))
+        let opened = await router.handle(request("/v1/streams"))
+        let id = try XCTUnwrap(try json(opened)["stream"] as? String)
+        try Data().write(to: directory.appendingPathComponent("reject-audio"))
+        let audio = HTTPRequest(method: "POST", path: "/v1/streams/audio", query: ["stream": id],
+                                headers: ["authorization": "Bearer test", "x-sample-format": "s16le"],
+                                body: Data([0, 0]))
+
+        let rejected = await router.handle(audio)
+        let retry = await router.handle(audio)
+
+        XCTAssertEqual(rejected.status, 400)
+        XCTAssertTrue(try json(rejected)["error"] as? String == "worker rejected audio")
+        XCTAssertEqual(retry.status, 400)
+        XCTAssertTrue((try json(retry)["error"] as? String)?.contains("not active") == true)
+        XCTAssertEqual(calls().filter { $0 == "session_audio" }.count, 1)
     }
 }

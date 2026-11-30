@@ -129,14 +129,14 @@ final class AlignAPITests: XCTestCase {
 
     // MARK: - Audio guards
 
-    func testAlignRejectsNon16kHzAudio() async throws {
+    func testAlignNormalizesNon16kHzAudioBeforeWorker() async throws {
         let router = makeRouter()
         let audio = wav(rate: 48_000, pcm: [Int16](repeating: 0, count: 480))
         let response = await router.handle(request(
             "POST", "/v1/audio/align",
             body: alignBody(audioBase64: audio.base64EncodedString())))
         XCTAssertEqual(response.status, 400)
-        XCTAssertTrue(text(response).contains("send 16000 Hz"), text(response))
+        XCTAssertFalse(text(response).contains("send 16000 Hz"), text(response))
     }
 
     func testAlignRejectsEmptyAudio() async throws {

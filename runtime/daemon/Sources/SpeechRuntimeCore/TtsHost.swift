@@ -9,15 +9,22 @@ public actor TtsHost {
     private struct Pending {
         var continuation: CheckedContinuation<[String: Any], Error>
         var requestId: String?
+        var timer: CancelableTimeout?
     }
+
+    static let maxPendingRequests = 16
 
     private let binaryPath: String
     private let log: @Sendable (String) -> Void
     private var process: Process?
+    private var generation = 0
     private var stdinHandle: FileHandle?
     private var reader: Task<Void, Never>?
     private var nextID: UInt64 = 1
     private var pending: [UInt64: Pending] = [:]
+    /// Requests still executing in the child, including callers that timed out or cancelled.
+    /// This keeps admission and idle unload tied to child work, not waiter continuations.
+    private var activeWireRequests: Set<UInt64> = []
     private var lineBuffer = Data()
     private var loadedEngine: String?
     private var loadedModelId: String?
@@ -28,8 +35,6 @@ public actor TtsHost {
     /// Updated on load and synthesize; the daemon's idle monitor uses it to
     /// unload the resident TTS model after `idleUnloadSeconds` of silence.
     private var lastTtsActivity = Date()
-    /// Number of requests awaiting a sidecar reply; guards idle unload.
-    private var inFlight = 0
 
     public init(binaryPath: String, log: @escaping @Sendable (String) -> Void) {
         self.binaryPath = (binaryPath as NSString).expandingTildeInPath
@@ -41,6 +46,7 @@ public actor TtsHost {
     public var residentVariant: String? { loadedVariant }
     public var restartCount: Int { reloads }
     public var memoryReport: [String: Any]? { memory }
+    var pendingRequestCount: Int { activeWireRequests.count }
 
     /// Unloads the resident model when no request is in flight. Returns true
     /// if an unload was issued (or nothing was resident); false when a
@@ -48,7 +54,8 @@ public actor TtsHost {
     @discardableResult
     public func unloadIdleTTS() async -> Bool {
         guard process?.isRunning == true else { return true }
-        guard inFlight == 0, loadedEngine != nil else { return true }
+        guard loadedEngine != nil else { return true }
+        guard activeWireRequests.isEmpty else { return false }
         _ = try? await unload(model: "")
         return true
     }
@@ -74,6 +81,8 @@ public actor TtsHost {
         child.standardOutput = output
         child.standardError = errors
         try child.run()
+        generation += 1
+        let startedGeneration = generation
         process = child
         stdinHandle = input.fileHandleForWriting
         reloads += 1
@@ -86,7 +95,7 @@ public actor TtsHost {
                 if let text = String(data: chunk, encoding: .utf8) {
                     for line in text.split(separator: "\n") {
                         log("[tts] \(line)")
-                        await self?.parseMemoryLine(String(line))
+                        await self?.parseMemoryLine(String(line), generation: startedGeneration)
                     }
                 }
             }
@@ -96,14 +105,15 @@ public actor TtsHost {
             while true {
                 let chunk = handle.availableData
                 if chunk.isEmpty { break }
-                await self?.consume(chunk)
+                await self?.consume(chunk, generation: startedGeneration)
             }
-            await self?.processExited()
+            await self?.processExited(generation: startedGeneration)
         }
         log("[tts] started \(binaryPath) pid=\(child.processIdentifier)")
     }
 
     public func stop() {
+        generation += 1
         stdinHandle?.closeFile()
         stdinHandle = nil
         if let process {
@@ -117,26 +127,35 @@ public actor TtsHost {
         loadedModelId = nil
         loadedVariant = nil
         memory = nil
+        activeWireRequests.removeAll()
+        failPending("TTS sidecar stopped")
     }
 
-    private func consume(_ chunk: Data) {
+    private func consume(_ chunk: Data, generation: Int) {
+        guard generation == self.generation else { return }
         lineBuffer.append(chunk)
         while let newline = lineBuffer.firstIndex(of: 0x0A) {
             let line = String(decoding: lineBuffer[..<newline], as: UTF8.self)
             lineBuffer.removeSubrange(lineBuffer.startIndex...newline)
-            handle(line: line)
+            handle(line: line, generation: generation)
         }
     }
 
-    private func handle(line: String) {
+    private func handle(line: String, generation: Int) {
+        guard generation == self.generation else { return }
         guard let data = line.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let id = (object["id"] as? String).flatMap(Self.parseID),
-              let pending = pending.removeValue(forKey: id)
+              let id = (object["id"] as? String).flatMap(Self.parseID)
         else {
             if !line.isEmpty { log("[tts] unparsed: \(line.prefix(200))") }
             return
         }
+        activeWireRequests.remove(id)
+        guard let pending = pending.removeValue(forKey: id) else {
+            log("[tts] late reply without waiter id=\(id)")
+            return
+        }
+        pending.timer?.cancel()
         if object["ok"] as? Bool == true {
             pending.continuation.resume(returning: object["result"] as? [String: Any] ?? [:])
         } else {
@@ -149,7 +168,8 @@ public actor TtsHost {
         raw.hasPrefix("runtime-") ? UInt64(raw.dropFirst("runtime-".count)) : UInt64(raw)
     }
 
-    private func processExited() {
+    private func processExited(generation: Int) {
+        guard generation == self.generation, process != nil else { return }
         log("[tts] sidecar exited")
         process = nil
         stdinHandle = nil
@@ -159,8 +179,9 @@ public actor TtsHost {
         memory = nil
         let waiting = pending.values
         pending.removeAll()
-        inFlight = 0
+        activeWireRequests.removeAll()
         for entry in waiting {
+            entry.timer?.cancel()
             entry.continuation.resume(
                 throwing: RuntimeError.message("TTS sidecar exited during the request"))
         }
@@ -169,7 +190,8 @@ public actor TtsHost {
     /// Parses `[sidecar] mem <label> active=..M cache=..M peak=..M rss=..M
     /// footprint=..M` from the sidecar's stderr and keeps the newest sample
     /// (rss, footprint, peak) for `/health` and the TTS model listing.
-    private func parseMemoryLine(_ raw: String) {
+    private func parseMemoryLine(_ raw: String, generation: Int) {
+        guard generation == self.generation else { return }
         guard raw.hasPrefix("[sidecar] mem ") else { return }
         var rss: Int?, footprint: Int?, peak: Int?
         for token in raw.split(separator: " ").dropFirst(2) {
@@ -198,6 +220,9 @@ public actor TtsHost {
         timeout: TimeInterval = 300
     ) async throws -> [String: Any] {
         try ensureStarted()
+        guard activeWireRequests.count < Self.maxPendingRequests else {
+            throw ResourceLimitError("TTS sidecar request limit reached; retry when capacity is available")
+        }
         nextID += 1
         let id = nextID
         let wireID = "runtime-\(id)"
@@ -205,28 +230,42 @@ public actor TtsHost {
         body["id"] = wireID
         body["command"] = command
         let payload = try JSONSerialization.data(withJSONObject: body)
-        inFlight += 1
-        defer { inFlight -= 1 }
         return try await withCheckedThrowingContinuation { continuation in
-            pending[id] = Pending(continuation: continuation, requestId: requestId)
-            Task {
-                try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                await self.timeout(id: id)
+            pending[id] = Pending(continuation: continuation, requestId: requestId, timer: nil)
+            activeWireRequests.insert(id)
+            let timer = CancelableTimeout(nanoseconds: UInt64(max(timeout, 0) * 1_000_000_000)) { [weak self] in
+                guard let self else { return }
+                Task { await self.timeout(id: id) }
             }
+            pending[id]?.timer = timer
             do {
                 guard let stdinHandle else {
                     throw RuntimeError.message("TTS sidecar stdin is closed")
                 }
                 try stdinHandle.write(contentsOf: payload + Data([0x0A]))
             } catch {
-                self.pending.removeValue(forKey: id)?.continuation.resume(throwing: error)
+                let entry = self.pending.removeValue(forKey: id)
+                activeWireRequests.remove(id)
+                entry?.timer?.cancel()
+                entry?.continuation.resume(throwing: error)
             }
         }
     }
 
     private func timeout(id: UInt64) {
         guard let entry = pending.removeValue(forKey: id) else { return }
+        entry.timer?.cancel()
         entry.continuation.resume(throwing: RuntimeError.message("TTS sidecar request timed out"))
+    }
+
+    private func failPending(_ message: String) {
+        let waiting = pending.values
+        pending.removeAll()
+        for entry in waiting {
+            entry.timer?.cancel()
+            entry.continuation.resume(throwing: RuntimeError.message(message))
+        }
+        activeWireRequests.removeAll()
     }
 
     // MARK: - Model lifecycle
@@ -352,8 +391,9 @@ public actor TtsHost {
     public func cancel(requestId: String) -> Int {
         let ids = pending.filter { $0.value.requestId == requestId }.map(\.key)
         for id in ids {
-            pending.removeValue(forKey: id)?.continuation.resume(
-                throwing: RuntimeError.message("request cancelled"))
+            guard let entry = pending.removeValue(forKey: id) else { continue }
+            entry.timer?.cancel()
+            entry.continuation.resume(throwing: RuntimeError.message("request cancelled"))
         }
         return ids.count
     }

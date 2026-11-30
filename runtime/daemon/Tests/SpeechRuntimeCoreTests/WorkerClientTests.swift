@@ -99,6 +99,27 @@ final class PendingRepliesTests: XCTestCase {
         XCTAssertEqual(remaining, 0)
     }
 
+    func testRequestTableRefusesEntriesPastItsConfiguredBound() async {
+        let pending = PendingReplies(cap: 1)
+        let first = parked { continuation in
+            XCTAssertTrue(pending.insert(10, continuation))
+        }
+        await waitUntil { pending.count == 1 }
+        let secondAccepted = Box<Bool?>(nil)
+        let second = parked { continuation in
+            let accepted = pending.insert(11, continuation)
+            secondAccepted.mutate { $0 = accepted }
+            if !accepted { continuation.resume(throwing: TestFailure.timedOut) }
+        }
+
+        await waitUntil { secondAccepted.current != nil }
+        XCTAssertEqual(secondAccepted.current, false)
+        XCTAssertEqual(pending.count, 1)
+        _ = pending.take(10)?.resume(returning: [:])
+        _ = await first.value
+        _ = await second.value
+    }
+
     func testTimeoutResumesTheParkedWaiter() async {
         let pending = PendingReplies()
         let waiter = parked { continuation in

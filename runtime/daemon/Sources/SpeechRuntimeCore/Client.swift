@@ -114,31 +114,40 @@ public struct RuntimeClient: Sendable {
     }
 
     /// Optional forced alignment of an existing transcript; never on the ASR path.
-    /// `audio` is a WAV file or raw 16 kHz mono samples (with `sampleFormat`).
+    /// `audio` is WAV or raw PCM. Raw audio defaults to 16 kHz mono; callers can
+    /// provide `sampleRate` and `channelCount` for other interleaved formats.
     public func align(
         audio: Data,
         text: String,
         model: String? = nil,
-        sampleFormat: String? = nil
+        sampleFormat: String? = nil,
+        sampleRate: Double? = nil,
+        channelCount: Int? = nil
     ) async throws -> [String: Any] {
         var body: [String: Any] = ["text": text, "audio_base64": audio.base64EncodedString()]
         if let model { body["model"] = model }
         if let sampleFormat { body["sample_format"] = sampleFormat }
+        if let sampleRate { body["sample_rate"] = sampleRate }
+        if let channelCount { body["channel_count"] = channelCount }
         return try await send("POST", "/v1/audio/align", body: try JSONSerialization.data(withJSONObject: body))
     }
 
     /// Optional one-shot speech enhancement (JSON form with base64 audio).
-    /// `mic`/`reference` are WAV files or raw 16 kHz mono samples.
+    /// `mic`/`reference` are WAV files or raw PCM; raw defaults to 16 kHz mono.
     public func enhance(
         mic: Data,
         reference: Data? = nil,
         sampleFormat: String? = nil,
-        model: String? = nil
+        model: String? = nil,
+        sampleRate: Double? = nil,
+        channelCount: Int? = nil
     ) async throws -> [String: Any] {
         var body: [String: Any] = ["mic_base64": mic.base64EncodedString()]
         if let reference { body["reference_base64"] = reference.base64EncodedString() }
         if let sampleFormat { body["sample_format"] = sampleFormat }
         if let model { body["model"] = model }
+        if let sampleRate { body["sample_rate"] = sampleRate }
+        if let channelCount { body["channel_count"] = channelCount }
         return try await send("POST", "/v1/audio/enhance", body: try JSONSerialization.data(withJSONObject: body))
     }
 
@@ -187,8 +196,7 @@ public struct RuntimeClient: Sendable {
         try await send("DELETE", "/v1/streams", query: ["stream": id])
     }
 
-    /// Optional streaming speech enhancement: `streamAudio` pushes raw 16 kHz
-    /// mono samples with `X-Sample-Format`, exactly like the ASR stream feed.
+    /// Optional streaming speech enhancement: pushes canonical 16 kHz mono samples.
     public func enhanceStreamOpen(model: String? = nil) async throws -> [String: Any] {
         var body: [String: Any] = [:]
         if let model { body["model"] = model }

@@ -169,6 +169,86 @@ final class AudioTests: XCTestCase {
         XCTAssertEqual(decoded.samples, [0, 0.5])
     }
 
+    func testNormalizesWAVUsingItsDeclaredRateAnd24BitDepth() throws {
+        var payload = Data()
+        for value: Int32 in [0, 0x3F_FFFF, 0x7F_FFFF] {
+            let packed = UInt32(bitPattern: value)
+            payload.append(UInt8(packed & 0xff))
+            payload.append(UInt8((packed >> 8) & 0xff))
+            payload.append(UInt8((packed >> 16) & 0xff))
+        }
+        let wav = makeWAV(payload: payload, channels: 1, rate: 48_000, bits: 24)
+
+        let normalized = try Audio.normalize(body: wav, rawFormat: nil)
+
+        XCTAssertEqual(normalized.sampleRate, 16_000)
+        XCTAssertEqual(normalized.samples.count, 1, "three 48 kHz frames become one 16 kHz frame")
+        XCTAssertGreaterThan(normalized.samples[0], 0.1)
+    }
+
+    func testRawFormatUsesProvidedInputRateAndChannelCount() throws {
+        var body = Data()
+        // 480 frames at 48 kHz: full left, silent right.
+        for _ in 0..<480 {
+            for value in [Int16.max, Int16(0)] {
+                body.append(contentsOf: withUnsafeBytes(of: value.littleEndian) { Array($0) })
+            }
+        }
+
+        let input = try Audio.decodeBuffer(body: body, rawFormat: "s16le", sampleRate: 48_000, channelCount: 2)
+        let normalized = try AudioNormalizer.normalize(input)
+
+        XCTAssertEqual(normalized.count, 160, accuracy: 2)
+        XCTAssertEqual(normalized[40], 0.5, accuracy: 0.02)
+    }
+
+    func testMalformedWAVBitDepthIsRejectedWithoutIntegerOverflow() {
+        var wav = makeWAV(payload: Data(), channels: 32, rate: 16_000, bits: 16)
+        wav[34] = 0xff
+        wav[35] = 0xff
+        XCTAssertThrowsError(try Audio.decodeWAV(wav))
+    }
+
+    func testRawFloatNonFiniteSamplesAreSanitized() throws {
+        let values: [Float] = [.nan, .infinity, -.infinity, 0.25]
+        var body = Data()
+        for value in values {
+            var bits = value.bitPattern.littleEndian
+            withUnsafeBytes(of: &bits) { body.append(contentsOf: $0) }
+        }
+        let decoded = try Audio.decode(body: body, rawFormat: "f32le")
+        XCTAssertEqual(decoded.samples, [0, 0, 0, 0.25])
+    }
+
+    func testEnhanceJSONRejectsBooleanRateAndOutOfRangeChannelCount() async throws {
+        let router = Router(
+            token: AuthToken(value: "test"),
+            worker: WorkerClient(workerPath: "/nonexistent/worker") { _ in },
+            config: { RuntimeConfig(jsonObject: ["models": [:]]) },
+            idle: IdlePolicy(),
+            log: { _ in }
+        )
+        let sample = Data([0, 0, 0, 0]).base64EncodedString()
+        func send(_ fields: [String: Any]) async throws -> HTTPResponse {
+            var body = fields
+            body["mic_base64"] = sample
+            body["sample_format"] = "f32le"
+            return await router.handle(HTTPRequest(
+                method: "POST", path: "/v1/audio/enhance", query: [:],
+                headers: ["authorization": "Bearer test", "content-type": "application/json"],
+                body: try JSONSerialization.data(withJSONObject: body)
+            ))
+        }
+
+        let booleanRate = try await send(["sample_rate": true])
+        let hugeChannelCount = try await send(["sample_rate": 16_000, "channel_count": 4_294_967_296])
+
+        XCTAssertEqual(booleanRate.status, 400)
+        XCTAssertTrue(String(data: booleanRate.body, encoding: .utf8)?.contains("sample_rate must be a number") == true)
+        XCTAssertEqual(hugeChannelCount.status, 400)
+        XCTAssertTrue(String(data: hugeChannelCount.body, encoding: .utf8)?.contains("channel_count must be an integer") == true)
+    }
+
     private func makeWAV(samples: [Int16], channels: UInt16, rate: UInt32, bits: UInt16) -> Data {
         var payload = Data()
         for value in samples { payload.append(contentsOf: withUnsafeBytes(of: value.littleEndian) { Array($0) }) }

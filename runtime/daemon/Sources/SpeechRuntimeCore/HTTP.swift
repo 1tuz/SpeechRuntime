@@ -29,6 +29,124 @@ public struct HTTPResponse: Sendable {
     public static func error(_ message: String, status: Int) -> HTTPResponse {
         .json(["error": message], status: status)
     }
+
+    static func resourceLimit(_ error: ResourceLimitError) -> HTTPResponse {
+        var response = HTTPResponse.error(error.description, status: error.status)
+        if let retryAfter = error.retryAfter { response.headers["Retry-After"] = retryAfter }
+        return response
+    }
+}
+
+/// Caps the number of request bodies and handlers the daemon can retain at once.
+/// A lease follows a connection from accept through response transmission and releases once.
+final class HTTPAdmissionGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let capacity: Int
+    private var active = 0
+
+    init(capacity: Int) {
+        self.capacity = max(1, capacity)
+    }
+
+    var activeCount: Int {
+        lock.lock(); defer { lock.unlock() }
+        return active
+    }
+
+    func acquire() -> HTTPAdmissionLease? {
+        lock.lock()
+        guard active < capacity else {
+            lock.unlock()
+            return nil
+        }
+        active += 1
+        lock.unlock()
+        return HTTPAdmissionLease(gate: self)
+    }
+
+    fileprivate func release() {
+        lock.lock()
+        active = max(0, active - 1)
+        lock.unlock()
+    }
+}
+
+final class HTTPAdmissionLease: @unchecked Sendable {
+    private let lock = NSLock()
+    private var releaseAction: (@Sendable () -> Void)?
+    private var released = false
+
+    fileprivate init(gate: HTTPAdmissionGate) {
+        releaseAction = { [weak gate] in gate?.release() }
+    }
+
+    fileprivate init(releaseAction: @escaping @Sendable () -> Void) {
+        self.releaseAction = releaseAction
+    }
+
+    static func combining(_ leases: [HTTPAdmissionLease]) -> HTTPAdmissionLease {
+        HTTPAdmissionLease(releaseAction: { leases.forEach { $0.release() } })
+    }
+
+    func release() {
+        lock.lock()
+        guard !released else { lock.unlock(); return }
+        released = true
+        let action = releaseAction
+        releaseAction = nil
+        lock.unlock()
+        action?()
+    }
+
+    deinit { release() }
+}
+
+/// Reserves declared body bytes before the rest of the upload is received.
+final class HTTPBodyAdmissionGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let capacityBytes: Int
+    private var reserved = 0
+
+    init(capacityBytes: Int) { self.capacityBytes = max(0, capacityBytes) }
+
+    var reservedBytes: Int {
+        lock.lock(); defer { lock.unlock() }
+        return reserved
+    }
+
+    func acquire(bytes: Int) -> HTTPAdmissionLease? {
+        guard bytes >= 0, bytes <= capacityBytes else { return nil }
+        lock.lock()
+        guard reserved <= capacityBytes - bytes else { lock.unlock(); return nil }
+        reserved += bytes
+        lock.unlock()
+        return HTTPAdmissionLease(releaseAction: { [weak self] in self?.release(bytes: bytes) })
+    }
+
+    private func release(bytes: Int) {
+        lock.lock(); reserved = max(0, reserved - bytes); lock.unlock()
+    }
+}
+
+/// Upload timeout can release a reservation acquired by a later receive callback.
+final class HTTPBodyLeaseHolder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lease: HTTPAdmissionLease?
+
+    var hasLease: Bool { lock.lock(); defer { lock.unlock() }; return lease != nil }
+
+    func install(_ lease: HTTPAdmissionLease) {
+        lock.lock(); self.lease = lease; lock.unlock()
+    }
+
+    func take() -> HTTPAdmissionLease? {
+        lock.lock(); defer { lock.unlock() }
+        let lease = self.lease
+        self.lease = nil
+        return lease
+    }
+
+    func release() { take()?.release() }
 }
 
 /// Minimal HTTP/1.1 server on loopback: one request per connection, `Content-Length` bodies.
@@ -38,14 +156,49 @@ public struct HTTPResponse: Sendable {
 public final class HTTPServer: @unchecked Sendable {
     private let listener: NWListener
     private let handler: @Sendable (HTTPRequest) async -> HTTPResponse
+    private let responseTimeoutOverride: TimeInterval?
     private let queue = DispatchQueue(label: "speech-runtime.http", attributes: .concurrent)
+    // Audio requests can contain large bodies. Keep a small, process-wide number of them alive;
+    // overload is rejected before the body buffer is allocated.
+    private let connectionAdmission = HTTPAdmissionGate(capacity: 20)
+    // Reserve slots for event long-polls and control/readiness calls so saturated audio uploads
+    // cannot starve them. These permits are acquired after the complete request has been framed.
+    private let eventAdmission = HTTPAdmissionGate(capacity: 4)
+    private let controlAdmission = HTTPAdmissionGate(capacity: 2)
+    private let requestAdmission = HTTPAdmissionGate(capacity: 8)
+    private let bodyAdmission = HTTPBodyAdmissionGate(capacityBytes: Limits.aggregateBodyBytes)
 
-    public init(port: UInt16, handler: @escaping @Sendable (HTTPRequest) async -> HTTPResponse) throws {
+    static var overloadedResponse: HTTPResponse {
+        HTTPResponse(status: 503, headers: ["Content-Type": "application/json", "Retry-After": "1"],
+                     body: Data("{\"error\":\"server is at its concurrent request limit\"}".utf8))
+    }
+
+    private func requestLease(for request: HTTPRequest) -> HTTPAdmissionLease? {
+        if request.method == "GET", request.path == "/v1/streams/events" {
+            return eventAdmission.acquire()
+        }
+        if request.path == "/health" || request.path == "/v1/models" || request.path == "/v1/capabilities" {
+            return controlAdmission.acquire()
+        }
+        return requestAdmission.acquire()
+    }
+
+    public convenience init(port: UInt16, handler: @escaping @Sendable (HTTPRequest) async -> HTTPResponse) throws {
+        try self.init(port: port, responseTimeoutOverride: nil, handler: handler)
+    }
+
+    init(port: UInt16, responseTimeoutOverride: TimeInterval?,
+         handler: @escaping @Sendable (HTTPRequest) async -> HTTPResponse) throws {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
         self.listener = try NWListener(using: params)
+        self.responseTimeoutOverride = responseTimeoutOverride
         self.handler = handler
+    }
+
+    private func responseTimeout(for request: HTTPRequest) -> TimeInterval? {
+        responseTimeoutOverride ?? Limits.asrResponseTimeout(request)
     }
 
     /// Hard limits for one loopback request. Clients are few and trusted-ish, but a malformed or
@@ -54,6 +207,7 @@ public final class HTTPServer: @unchecked Sendable {
         static let headerBytes = 32 * 1024
         static let headerCount = 100
         static let bodyBytes = 256 * 1024 * 1024
+        static let aggregateBodyBytes = 256 * 1024 * 1024
         static let requestTimeout: TimeInterval = 30
 
         static func asrResponseTimeout(_ request: HTTPRequest) -> TimeInterval? {
@@ -94,14 +248,26 @@ public final class HTTPServer: @unchecked Sendable {
     public func start() {
         listener.newConnectionHandler = { [weak self] connection in
             guard let self else { return }
+            guard let lease = self.connectionAdmission.acquire() else {
+                connection.start(queue: self.queue)
+                self.write(HTTPServer.overloadedResponse,
+                           to: connection, timeout: CancelableTimeout(nanoseconds: 1_000_000_000) {
+                    connection.cancel()
+                })
+                return
+            }
             connection.start(queue: self.queue)
             // A client that opened a socket and stalled would otherwise pin the connection (and
             // its buffer) until the peer goes away. `cancel` on a finished connection is a no-op.
             let uploadDeadline = DispatchTime.now() + Limits.requestTimeout
+            let bodyLeaseHolder = HTTPBodyLeaseHolder()
             let timeout = CancelableTimeout(nanoseconds: UInt64(Limits.requestTimeout * 1_000_000_000)) {
+                bodyLeaseHolder.release()
+                lease.release()
                 connection.cancel()
             }
-            self.receive(on: connection, buffer: Data(), deadline: uploadDeadline, timeout: timeout)
+            self.receive(on: connection, buffer: Data(), deadline: uploadDeadline, timeout: timeout,
+                         connectionLease: lease, bodyLeaseHolder: bodyLeaseHolder)
         }
         listener.start(queue: queue)
     }
@@ -110,16 +276,48 @@ public final class HTTPServer: @unchecked Sendable {
         listener.cancel()
     }
 
-    private func receive(on connection: NWConnection, buffer: Data, deadline: DispatchTime, timeout: CancelableTimeout) {
+    private func receive(on connection: NWConnection, buffer: Data, deadline: DispatchTime,
+                         timeout: CancelableTimeout, connectionLease: HTTPAdmissionLease,
+                         bodyLeaseHolder: HTTPBodyLeaseHolder) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, isComplete, error in
-            guard let self else { return }
-            guard DispatchTime.now() < deadline else { connection.cancel(); return }
+            guard let self else { bodyLeaseHolder.release(); connectionLease.release(); return }
+            guard DispatchTime.now() < deadline else {
+                bodyLeaseHolder.release(); connectionLease.release(); connection.cancel(); return
+            }
             var buffer = buffer
             if let data { buffer.append(data) }
 
             switch Self.parse(buffer) {
-            case .ready(let parsed) where parsed.request.body.count >= parsed.contentLength:
+            case .ready(let parsed):
+                if !bodyLeaseHolder.hasLease {
+                    guard let reservation = self.bodyAdmission.acquire(bytes: parsed.contentLength) else {
+                        connectionLease.release()
+                        self.write(Self.overloadedResponse, to: connection, timeout: timeout)
+                        return
+                    }
+                    bodyLeaseHolder.install(reservation)
+                }
+                guard parsed.request.body.count >= parsed.contentLength else {
+                    self.receive(on: connection, buffer: buffer, deadline: deadline, timeout: timeout,
+                                 connectionLease: connectionLease, bodyLeaseHolder: bodyLeaseHolder)
+                    return
+                }
+                guard let bodyLease = bodyLeaseHolder.take() else {
+                    connectionLease.release()
+                    self.write(Self.overloadedResponse, to: connection, timeout: timeout)
+                    return
+                }
                 let request = parsed.request
+                guard let requestLease = self.requestLease(for: request) else {
+                    bodyLease.release()
+                    connectionLease.release()
+                    self.write(Self.overloadedResponse, to: connection, timeout: timeout)
+                    return
+                }
+                // The route permit now owns the body and handler budget. Release the shorter
+                // connection/upload slot so long polls and uploads do not reserve both lanes.
+                connectionLease.release()
+                let resourceLease = HTTPAdmissionLease.combining([requestLease, bodyLease])
                 // Only the diarization and one-shot enhancement routes get a cancellable
                 // handler task. The response timeout cancels both the task and the
                 // connection (bounded lifetime: a peer that silently disappears cannot pin
@@ -127,7 +325,7 @@ public final class HTTPServer: @unchecked Sendable {
                 // may not surface a TCP FIN during a one-request-per-connection exchange).
                 // The CLI subprocess is separately bounded by its own watchdog. ASR routes
                 // keep their existing fire-and-forget behavior untouched.
-                if Limits.cancelsHandlerTask(request), let seconds = Limits.asrResponseTimeout(request) {
+                if Limits.cancelsHandlerTask(request), let seconds = self.responseTimeout(for: request) {
                     timeout.cancel()
                     let handlerTask = Task { await self.handler(request) }
                     let responseTimeout = CancelableTimeout(nanoseconds: UInt64(seconds * 1_000_000_000)) {
@@ -142,14 +340,15 @@ public final class HTTPServer: @unchecked Sendable {
                         connection.stateUpdateHandler = nil
                         guard !handlerTask.isCancelled else {
                             responseTimeout.cancel()
+                            resourceLease.release()
                             connection.cancel()
                             return
                         }
-                        self.write(response, to: connection, timeout: responseTimeout)
+                        self.write(response, to: connection, timeout: responseTimeout, lease: resourceLease)
                     }
                 } else {
                     let responseTimeout: CancelableTimeout
-                    if let seconds = Limits.asrResponseTimeout(request) {
+                    if let seconds = self.responseTimeout(for: request) {
                         guard DispatchTime.now() < deadline else { connection.cancel(); return }
                         timeout.cancel()
                         responseTimeout = CancelableTimeout(nanoseconds: UInt64(seconds * 1_000_000_000)) {
@@ -160,26 +359,32 @@ public final class HTTPServer: @unchecked Sendable {
                     }
                     Task {
                         let response = await self.handler(request)
-                        self.write(response, to: connection, timeout: responseTimeout)
+                        self.write(response, to: connection, timeout: responseTimeout, lease: resourceLease)
                     }
                 }
                 return
             case .rejected(let failure):
                 // Reject before the body arrives: an oversized or malformed declaration is enough.
-                self.write(.error(failure.message, status: failure.status), to: connection, timeout: timeout)
+                bodyLeaseHolder.release()
+                self.write(.error(failure.message, status: failure.status), to: connection, timeout: timeout, lease: connectionLease)
                 return
             default:
                 break
             }
             if isComplete || error != nil {
+                timeout.cancel()
+                bodyLeaseHolder.release()
+                connectionLease.release()
                 connection.cancel()
                 return
             }
-            self.receive(on: connection, buffer: buffer, deadline: deadline, timeout: timeout)
+            self.receive(on: connection, buffer: buffer, deadline: deadline, timeout: timeout,
+                         connectionLease: connectionLease, bodyLeaseHolder: bodyLeaseHolder)
         }
     }
 
-    private func write(_ response: HTTPResponse, to connection: NWConnection, timeout: CancelableTimeout) {
+    private func write(_ response: HTTPResponse, to connection: NWConnection, timeout: CancelableTimeout,
+                       lease: HTTPAdmissionLease? = nil) {
         var head = "HTTP/1.1 \(response.status) \(Self.reason(response.status))\r\n"
         head += "Content-Length: \(response.body.count)\r\n"
         head += "Connection: close\r\n"
@@ -191,6 +396,7 @@ public final class HTTPServer: @unchecked Sendable {
         data.append(response.body)
         connection.send(content: data, completion: .contentProcessed { _ in
             timeout.cancel()
+            lease?.release()
             connection.cancel()
         })
     }

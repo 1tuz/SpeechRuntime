@@ -52,6 +52,7 @@ final class TtsHostTests: XCTestCase {
                 sys.stderr.flush()
                 reply = {"id": rid, "ok": True, "result": {"ready": True}}
             elif command == "model_info":
+                time.sleep(float(os.environ.get("FAKE_INFO_DELAY", "0")))
                 model_id = req.get("modelId", "")
                 path = os.path.expanduser("~/Library/Caches/fake-tts/" + model_id)
                 exists = False
@@ -92,6 +93,125 @@ final class TtsHostTests: XCTestCase {
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o755], ofItemAtPath: url.path)
         return url.path
+    }
+
+    /// The first process exits after reading one request; later generations answer slowly.
+    private func restartSidecar() throws -> String {
+        let marker = workDir.appendingPathComponent("tts-sidecar-restarted").path
+        let url = workDir.appendingPathComponent("restart-tts-sidecar.sh")
+        let script = """
+        #!/bin/sh
+        marker='\(marker)'
+        if [ ! -e "$marker" ]; then
+          touch "$marker"
+          IFS= read -r line
+          exit 9
+        fi
+        while IFS= read -r line; do
+          sleep 0.3
+          id=$(printf '%s' "$line" | sed -E 's/.*"id":"runtime-([0-9]+)".*/\\1/')
+          printf '{"id":"runtime-%s","ok":true,"result":{}}\\n' "$id"
+        done
+        """
+        try script.write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        return url.path
+    }
+
+    func testTtsSidecarPendingRequestsHaveAFixedCap() async throws {
+        let script = try fakeSidecar(delaySeconds: 0)
+        let entry = TtsModelEntry(jsonObject: ["engine": "espeech", "modelId": "fake/model"])
+        let host = TtsHost(binaryPath: script, log: { _ in })
+        defer { Task { await host.stop() } }
+
+        // Keep the fake sidecar behind the request burst so every call is pending together.
+        setenv("FAKE_INFO_DELAY", "0.08", 1)
+        defer { unsetenv("FAKE_INFO_DELAY") }
+        let requests = (0..<17).map { _ in
+            Task { try await host.info(model: "espeech", entry: entry) }
+        }
+        var failures = 0
+        for request in requests {
+            if case .failure = await request.result { failures += 1 }
+        }
+        XCTAssertEqual(failures, 1, "the seventeenth simultaneous IPC request must be rejected")
+    }
+
+    func testTtsCapacityRejectionMapsToRetryableHTTP503() async throws {
+        let router = makeRouter(binary: try fakeSidecar(delaySeconds: 0))
+        setenv("FAKE_INFO_DELAY", "0.5", 1)
+        defer { unsetenv("FAKE_INFO_DELAY") }
+        let entry = TtsModelEntry(jsonObject: ["engine": "espeech", "modelId": "fake/model"])
+        let requests = (0..<TtsHost.maxPendingRequests).map { _ in
+            Task { try await router.tts.info(model: "espeech", entry: entry) }
+        }
+        let saturated = await waitFor({ await router.tts.pendingRequestCount == TtsHost.maxPendingRequests })
+        XCTAssertTrue(saturated, "the fake sidecar should have all request slots occupied")
+
+        let response = await router.handle(request("POST", "/v1/tts/models/load", body: ["model": "espeech"]))
+        XCTAssertEqual(response.status, 503)
+        XCTAssertEqual(response.headers["Retry-After"], "1")
+
+        for pending in requests { _ = await pending.result }
+    }
+
+    func testCancelledTtsWaiterDoesNotReleaseChildWorkOrAllowIdleUnload() async throws {
+        let router = makeRouter(binary: try fakeSidecar(delaySeconds: 0.5))
+        let entry = TtsModelEntry(jsonObject: ["engine": "espeech", "modelId": "fake/model"])
+        let host = router.tts
+        _ = try await host.load(model: "espeech", entry: entry, variant: nil)
+
+        let synthesis = Task {
+            try await host.synthesize(
+                model: "espeech", entry: entry, text: "hello", language: nil, seed: nil,
+                referenceAudioPath: "/dev/null", referenceText: "hello", requestId: "cancel-me", variant: nil)
+        }
+        let running = await waitFor({ await host.pendingRequestCount == 1 })
+        XCTAssertTrue(running, "the synthesis request must be in the sidecar")
+        let cancelled = await host.cancel(requestId: "cancel-me")
+        XCTAssertEqual(cancelled, 1)
+        let pendingAfterCancel = await host.pendingRequestCount
+        XCTAssertEqual(pendingAfterCancel, 1, "caller cancellation must retain the active child-work slot")
+        let unloadedWhileActive = await host.unloadIdleTTS()
+        XCTAssertFalse(unloadedWhileActive, "do not unload weights while the sidecar still computes")
+        _ = await synthesis.result
+
+        let finished = await waitFor({ await host.pendingRequestCount == 0 }, timeout: 3)
+        XCTAssertTrue(finished, "the late child reply releases its admission slot")
+        let unloadedAfterReply = await host.unloadIdleTTS()
+        XCTAssertTrue(unloadedAfterReply)
+    }
+
+    func testRestartedSidecarKeepsNewGenerationRequestPinned() async throws {
+        let router = makeRouter(binary: try restartSidecar())
+        let host = router.tts
+        let entry = TtsModelEntry(jsonObject: ["engine": "espeech", "modelId": "fake/model"])
+        let first = Task { try await host.info(model: "espeech", entry: entry) }
+        let exited = await waitFor({
+            let restartCount = await host.restartCount
+            let pid = await host.pid
+            return restartCount == 1 && pid == nil
+        })
+        XCTAssertTrue(exited, "the first sidecar generation should exit after its request")
+
+        // Start generation two before awaiting generation one's failed caller to model the
+        // actor continuation race. A stale completion from generation one must not clear this
+        // request's admission pin.
+        let second = Task { try await host.load(model: "espeech", entry: entry, variant: nil) }
+        let secondPending = await waitFor({
+            let restartCount = await host.restartCount
+            let pending = await host.pendingRequestCount
+            return restartCount == 2 && pending == 1
+        })
+        XCTAssertTrue(secondPending, "generation two should own one active request")
+        _ = await first.result
+        _ = try await second.value
+        let info = Task { try await host.info(model: "espeech", entry: entry) }
+        let infoPending = await waitFor({ await host.pendingRequestCount == 1 })
+        XCTAssertTrue(infoPending)
+        let unloadedWhileActive = await host.unloadIdleTTS()
+        XCTAssertFalse(unloadedWhileActive, "old generation completion must not unpin new work")
+        _ = try await info.value
     }
 
     private func makeRouter(binary: String) -> Router {
