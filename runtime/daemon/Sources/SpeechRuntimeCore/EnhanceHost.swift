@@ -41,22 +41,27 @@ public actor EnhanceHost {
     private var reader: Task<Void, Never>?
     private var stderrReader: Task<Void, Never>?
     private var nextID: UInt64 = 1
+    private var generation = 0
     private var pending: [UInt64: Pending] = [:]
     var pendingRequestCount: Int { pending.count }
+    var activeWireRequestCount: Int { activeWireRequests.count }
     private var loadedBundle: URL?
     private var loadedEngine: String?
     /// A load in flight; the actor suspends inside the `load` request, so
     /// concurrent first callers serialize on this instead of racing
     /// `unload` + `load` against different bundles.
     private var loadFlight: Task<Void, Error>?
+    private var loadFlightID = 0
     /// `flock` descriptor held LOCK_EX for the whole time the model is resident:
     /// an installer publishing or removing the bundle fails fast instead of
     /// racing an inference.
     private var lockFD: Int32 = -1
     private var streams: [String: Stream] = [:]
     private var restarts = 0
-    /// Number of requests awaiting a sidecar reply; guards unload.
-    private var inFlight = 0
+    /// Requests still executing in the child, including canceled/timed-out waiters.
+    /// The sidecar has no cancellation operation, so only a reply or process exit
+    /// releases this admission and model-use pin.
+    private var activeWireRequests: Set<UInt64> = []
     private var lastActivity = Date()
     /// True while the daemon itself is shutting the sidecar down: an intentional
     /// stop must never take the crash path that fails requests and frees the lock.
@@ -121,6 +126,8 @@ public actor EnhanceHost {
         child.standardOutput = output
         child.standardError = errors
         try child.run()
+        generation += 1
+        let startedGeneration = generation
         process = child
         stdinHandle = input.fileHandleForWriting
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
@@ -157,9 +164,9 @@ public actor EnhanceHost {
         reader = Task { [weak self] in
             for await line in lines {
                 guard let self else { return }
-                await self.handle(line: line)
+                await self.handle(line: line, generation: startedGeneration)
             }
-            await self?.processExited()
+            await self?.processExited(generation: startedGeneration)
         }
         let log = self.log
         let errorHandle = errors.fileHandleForReading
@@ -178,6 +185,7 @@ public actor EnhanceHost {
 
     public func stop() {
         intentionalStop = true
+        generation += 1
         reader?.cancel()
         stderrReader?.cancel()
         stdinHandle?.closeFile()
@@ -187,17 +195,19 @@ public actor EnhanceHost {
             _ = WorkerClient.exitStatus(of: process)
         }
         process = nil
+        activeWireRequests.removeAll()
         failPending("enhancement sidecar stopped")
         clearResident()
     }
 
     /// Crash path: every waiter learns the sidecar is gone, streams and the
     /// asset lock are released, and the next request starts a fresh process.
-    private func processExited() {
-        guard !intentionalStop, process != nil else { return }
+    private func processExited(generation: Int) {
+        guard generation == self.generation, !intentionalStop, process != nil else { return }
         let code = WorkerClient.exitStatus(of: process) ?? -1
         process = nil
         stdinHandle = nil
+        activeWireRequests.removeAll()
         failPending("enhancement sidecar exited during the request")
         clearResident()
         log("enhancement sidecar exited with status \(code)")
@@ -207,6 +217,7 @@ public actor EnhanceHost {
     private func failPending(_ message: String) {
         let waiting = pending
         pending.removeAll()
+        activeWireRequests.removeAll()
         for (_, entry) in waiting {
             entry.timer?.cancel()
             entry.continuation.resume(throwing: RuntimeError.message(message))
@@ -238,7 +249,7 @@ public actor EnhanceHost {
         guard let stdinHandle else {
             throw RuntimeError.message("speech enhancement sidecar is not running")
         }
-        guard pending.count < Self.maxPendingRequests else {
+        guard activeWireRequests.count < Self.maxPendingRequests else {
             throw ResourceLimitError("enhancement sidecar request limit reached; retry when capacity is available")
         }
         let id = nextID
@@ -247,8 +258,7 @@ public actor EnhanceHost {
         body["id"] = id
         let data = try JSONSerialization.data(withJSONObject: body)
         lastActivity = Date()
-        inFlight += 1
-        defer { inFlight -= 1 }
+        activeWireRequests.insert(id)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: Any], Error>) in
                 pending[id] = Pending(continuation: continuation, timer: nil)
@@ -259,8 +269,9 @@ public actor EnhanceHost {
                     // crash path so the caller sees the sidecar loss, not a socket error.
                     let underlying = (error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError ?? (error as NSError)
                     if process?.isRunning == false || (underlying.domain == NSPOSIXErrorDomain && underlying.code == Int(EPIPE)) {
-                        processExited()
+                        processExited(generation: generation)
                     } else {
+                        activeWireRequests.remove(id)
                         pending.removeValue(forKey: id)?.continuation.resume(throwing: error)
                     }
                     return
@@ -277,7 +288,8 @@ public actor EnhanceHost {
                 }
             }
         } onCancel: {
-            // The caller gave up: drop the waiter so a late reply is logged instead of resumed.
+            // Detach the caller; the sidecar has no wire-cancel operation, so the
+            // active-work pin stays until a reply or process exit.
             Task { await self.cancelWaiter(id) }
         }
     }
@@ -298,14 +310,19 @@ public actor EnhanceHost {
             throwing: RuntimeError.message("speech enhancement request timed out after \(Int(seconds)) s"))
     }
 
-    private func handle(line: String) {
+    private func handle(line: String, generation: Int) {
+        guard generation == self.generation else { return }
         guard let data = line.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let id = (object["id"] as? NSNumber)?.uint64Value,
-              let entry = pending.removeValue(forKey: id)
+              let id = (object["id"] as? NSNumber)?.uint64Value
         else {
             // Metadata only: a late or duplicated reply must not leak its payload to the log.
             let id = ((try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any])?["id"] as? NSNumber ?? 0
+            log("enhance reply without waiter: id=\(id) bytes=\(line.utf8.count)")
+            return
+        }
+        activeWireRequests.remove(id)
+        guard let entry = pending.removeValue(forKey: id) else {
             log("enhance reply without waiter: id=\(id) bytes=\(line.utf8.count)")
             return
         }
@@ -328,7 +345,9 @@ public actor EnhanceHost {
                 try await flight.value
                 continue
             }
-            let flight = Task { try await self.performLoad(bundle: bundle) }
+            loadFlightID += 1
+            let flightID = loadFlightID
+            let flight = Task { try await self.performLoad(bundle: bundle, flightID: flightID) }
             loadFlight = flight
             try await flight.value
         }
@@ -338,10 +357,20 @@ public actor EnhanceHost {
     /// `unload` first, then the exclusive asset lock, then `load`. The lock stays
     /// held while the model is resident; a failing `load` releases it and rethrows
     /// the sidecar's verification message.
-    private func performLoad(bundle: URL) async throws {
-        defer { loadFlight = nil }
+    private func performLoad(bundle: URL, flightID: Int) async throws {
+        try ensureStarted()
+        let startingGeneration = generation
+        defer {
+            if loadFlightID == flightID { loadFlight = nil }
+        }
         if loadedBundle != nil {
-            _ = try? await request(["op": "unload"], timeout: Self.requestTimeout)
+            guard activeWireRequests.isEmpty, streams.isEmpty else {
+                throw ResourceLimitError("speech enhancement is in use; retry when capacity is available")
+            }
+            _ = try await request(["op": "unload"], timeout: Self.requestTimeout)
+            guard startingGeneration == generation, process?.isRunning == true else {
+                throw RuntimeError.message("enhancement sidecar restarted during model unload")
+            }
             clearResident()
         }
         // The installer normally created the component directory; a configured
@@ -361,6 +390,9 @@ public actor EnhanceHost {
         do {
             let result = try await request(
                 ["op": "load", "path": bundle.path], timeout: Self.loadTimeout)
+            guard startingGeneration == generation, process?.isRunning == true else {
+                throw RuntimeError.message("enhancement sidecar restarted during model load")
+            }
             loadedBundle = bundle
             loadedEngine = (result["engine"] as? String) ?? Self.engine
         } catch {
@@ -372,14 +404,18 @@ public actor EnhanceHost {
     }
 
     public func unload() async throws -> [String: Any] {
-        guard inFlight <= 0 else {
-            throw RuntimeError.message("speech enhancement is in use")
+        guard activeWireRequests.isEmpty, streams.isEmpty else {
+            throw ResourceLimitError("speech enhancement is in use; retry when capacity is available")
         }
         guard process?.isRunning == true, loadedBundle != nil else {
             clearResident()
             return ["loaded": false]
         }
+        let startingGeneration = generation
         let result = try await request(["op": "unload"], timeout: Self.requestTimeout)
+        guard startingGeneration == generation, process?.isRunning == true else {
+            throw RuntimeError.message("enhancement sidecar restarted during unload")
+        }
         clearResident()
         return result
     }
@@ -389,7 +425,7 @@ public actor EnhanceHost {
     /// client's session even when it is silent, and it is swept by
     /// `streamIdleSeconds` on its own. Failures are logged and retried next sweep.
     public func unloadIdle() async {
-        guard process?.isRunning == true, loadedBundle != nil, streams.isEmpty, inFlight <= 0 else { return }
+        guard process?.isRunning == true, loadedBundle != nil, streams.isEmpty, activeWireRequests.isEmpty else { return }
         do {
             _ = try await request(["op": "unload"], timeout: Self.requestTimeout)
             clearResident()

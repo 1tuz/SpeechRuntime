@@ -3,6 +3,27 @@ import XCTest
 @testable import SpeechRuntimeCore
 
 final class HTTPTests: XCTestCase {
+    func testBodyLeaseHolderRejectsReservationInstalledAfterTimeoutRelease() {
+        let budget = HTTPBodyAdmissionGate(capacityBytes: 64)
+        let holder = HTTPBodyLeaseHolder()
+        let reservation = try! XCTUnwrap(budget.acquire(bytes: 32))
+
+        holder.release()
+        XCTAssertFalse(holder.install(reservation), "a timed-out upload cannot install a new body lease")
+        XCTAssertEqual(budget.reservedBytes, 0, "the losing reservation must be released")
+    }
+
+    func testTtsRoutesUseBudgetsMatchingSidecarWork() {
+        let load = HTTPRequest(method: "POST", path: "/v1/tts/models/load", query: [:], headers: [:], body: Data())
+        let synthesize = HTTPRequest(method: "POST", path: "/v1/tts/synthesize", query: [:], headers: [:], body: Data())
+
+        XCTAssertEqual(HTTPServer.Limits.asrResponseTimeout(load), TtsHost.loadTimeout + 5)
+        XCTAssertEqual(HTTPServer.Limits.asrResponseTimeout(synthesize),
+                       TtsHost.loadTimeout + TtsHost.synthesizeTimeout + 5)
+        XCTAssertTrue(HTTPServer.Limits.cancelsHandlerTask(load))
+        XCTAssertTrue(HTTPServer.Limits.cancelsHandlerTask(synthesize))
+    }
+
     private func parsed(_ raw: Data, file: StaticString = #filePath, line: UInt = #line) throws -> HTTPServer.Parsed {
         switch HTTPServer.parse(raw) {
         case .ready(let parsed): return parsed

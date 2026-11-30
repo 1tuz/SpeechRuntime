@@ -106,6 +106,7 @@ This checklist tracks the remaining scope from the cross-repository Speech Runti
 ### Sessions, queue bounds, and model ownership
 
 - [ ] Bound every daemon and worker `AsyncStream`, line buffer, Rust inference queue, session/job/group table, and retained event buffer by both count and bytes where payload sizes vary. Expose useful current counts in `/health`.
+- [ ] Separate connection-level admission from slow header/body uploads so stalled clients cannot occupy all 20 connections and temporarily starve health, catalog, and event requests; route-specific reserved slots currently apply only after a complete request is parsed.
 - [ ] Complete active-session TTL and cleanup for abandoned sessions; verify cleanup releases converter state, waiters, event buffers, and worker resources without dropping unprocessed recorded audio.
 - [ ] Test cancellation and disconnect races before and after admission, body reservation, queue acquisition, conversion, worker submission, and response completion. A rejected/retried stream chunk must not reuse shifted converter state.
 - [ ] Keep child-work admission pins until the child reply or process exit, even after the request waiter times out or is cancelled. Verify TTS explicit unload, enhancement unload, and model replacement cannot unload a model still used by another client.

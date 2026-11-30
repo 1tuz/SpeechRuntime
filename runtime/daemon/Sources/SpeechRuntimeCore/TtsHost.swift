@@ -13,6 +13,8 @@ public actor TtsHost {
     }
 
     static let maxPendingRequests = 16
+    static let loadTimeout: TimeInterval = 1_800
+    static let synthesizeTimeout: TimeInterval = 900
 
     private let binaryPath: String
     private let log: @Sendable (String) -> Void
@@ -25,6 +27,8 @@ public actor TtsHost {
     /// Requests still executing in the child, including callers that timed out or cancelled.
     /// This keeps admission and idle unload tied to child work, not waiter continuations.
     private var activeWireRequests: Set<UInt64> = []
+    /// Keeps model reuse blocked until a mutation reply and resident-state update.
+    private var modelMutationID: UInt64?
     private var lineBuffer = Data()
     private var loadedEngine: String?
     private var loadedModelId: String?
@@ -128,6 +132,7 @@ public actor TtsHost {
         loadedVariant = nil
         memory = nil
         activeWireRequests.removeAll()
+        modelMutationID = nil
         failPending("TTS sidecar stopped")
     }
 
@@ -152,6 +157,7 @@ public actor TtsHost {
         }
         activeWireRequests.remove(id)
         guard let pending = pending.removeValue(forKey: id) else {
+            if modelMutationID == id { modelMutationID = nil }
             log("[tts] late reply without waiter id=\(id)")
             return
         }
@@ -180,6 +186,7 @@ public actor TtsHost {
         let waiting = pending.values
         pending.removeAll()
         activeWireRequests.removeAll()
+        modelMutationID = nil
         for entry in waiting {
             entry.timer?.cancel()
             entry.continuation.resume(
@@ -220,6 +227,7 @@ public actor TtsHost {
         timeout: TimeInterval = 300
     ) async throws -> [String: Any] {
         try ensureStarted()
+        try Task.checkCancellation()
         guard activeWireRequests.count < Self.maxPendingRequests else {
             throw ResourceLimitError("TTS sidecar request limit reached; retry when capacity is available")
         }
@@ -230,26 +238,40 @@ public actor TtsHost {
         body["id"] = wireID
         body["command"] = command
         let payload = try JSONSerialization.data(withJSONObject: body)
-        return try await withCheckedThrowingContinuation { continuation in
-            pending[id] = Pending(continuation: continuation, requestId: requestId, timer: nil)
-            activeWireRequests.insert(id)
-            let timer = CancelableTimeout(nanoseconds: UInt64(max(timeout, 0) * 1_000_000_000)) { [weak self] in
-                guard let self else { return }
-                Task { await self.timeout(id: id) }
-            }
-            pending[id]?.timer = timer
-            do {
-                guard let stdinHandle else {
-                    throw RuntimeError.message("TTS sidecar stdin is closed")
+        if command == "init_model" || command == "unload_model" { modelMutationID = id }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                pending[id] = Pending(continuation: continuation, requestId: requestId, timer: nil)
+                activeWireRequests.insert(id)
+                let timer = CancelableTimeout(nanoseconds: UInt64(max(timeout, 0) * 1_000_000_000)) { [weak self] in
+                    guard let self else { return }
+                    Task { await self.timeout(id: id) }
                 }
-                try stdinHandle.write(contentsOf: payload + Data([0x0A]))
-            } catch {
-                let entry = self.pending.removeValue(forKey: id)
-                activeWireRequests.remove(id)
-                entry?.timer?.cancel()
-                entry?.continuation.resume(throwing: error)
+                pending[id]?.timer = timer
+                do {
+                    guard let stdinHandle else {
+                        throw RuntimeError.message("TTS sidecar stdin is closed")
+                    }
+                    try stdinHandle.write(contentsOf: payload + Data([0x0A]))
+                } catch {
+                    let entry = self.pending.removeValue(forKey: id)
+                    activeWireRequests.remove(id)
+                    if modelMutationID == id { modelMutationID = nil }
+                    entry?.timer?.cancel()
+                    entry?.continuation.resume(throwing: error)
+                }
             }
+        } onCancel: {
+            // The sidecar cannot cancel in-flight work; detach the waiter while
+            // retaining the active-wire pin until the reply or process exit.
+            Task { await self.cancelWaiter(id) }
         }
+    }
+
+    private func cancelWaiter(_ id: UInt64) {
+        guard let entry = pending.removeValue(forKey: id) else { return }
+        entry.timer?.cancel()
+        entry.continuation.resume(throwing: CancellationError())
     }
 
     private func timeout(id: UInt64) {
@@ -266,37 +288,76 @@ public actor TtsHost {
             entry.continuation.resume(throwing: RuntimeError.message(message))
         }
         activeWireRequests.removeAll()
+        modelMutationID = nil
     }
 
     // MARK: - Model lifecycle
 
     public func load(model: String, entry: TtsModelEntry, variant: String?) async throws -> [String: Any] {
         try ensureStarted()
+        try Task.checkCancellation()
+        guard modelMutationID == nil else {
+            throw ResourceLimitError("TTS model is changing; retry when capacity is available")
+        }
         let modelId = entry.modelId
         if loadedEngine == entry.engine, loadedModelId == modelId,
            variant == nil || variant == loadedVariant {
             lastTtsActivity = Date()
             return ["loaded": true, "modelId": modelId, "reused": true]
         }
+        if !activeWireRequests.isEmpty {
+            throw ResourceLimitError("TTS model is in use; retry when capacity is available")
+        }
         var fields: [String: Any] = ["engine": entry.engine, "modelId": modelId]
         if let variant { fields["variant"] = variant }
-        let result = try await request(command: "init_model", fields: fields, timeout: 1800)
-        loadedEngine = entry.engine
-        loadedModelId = modelId
-        loadedVariant = variant
-        lastTtsActivity = Date()
-        return result
+        let mutationID = nextID + 1
+        let requestGeneration = generation
+        do {
+            let result = try await request(command: "init_model", fields: fields, timeout: Self.loadTimeout)
+            guard requestGeneration == generation, process?.isRunning == true else {
+                throw RuntimeError.message("TTS sidecar restarted during model load")
+            }
+            loadedEngine = entry.engine
+            loadedModelId = modelId
+            loadedVariant = variant
+            lastTtsActivity = Date()
+            if modelMutationID == mutationID { modelMutationID = nil }
+            return result
+        } catch {
+            if modelMutationID == mutationID, !activeWireRequests.contains(mutationID) {
+                modelMutationID = nil
+            }
+            throw error
+        }
     }
 
     public func unload(model: String) async throws -> [String: Any] {
         guard process?.isRunning == true else { return ["loaded": false] }
+        guard modelMutationID == nil else {
+            throw ResourceLimitError("TTS model is changing; retry when capacity is available")
+        }
+        guard activeWireRequests.isEmpty else {
+            throw ResourceLimitError("TTS model is in use; retry when capacity is available")
+        }
         guard let engine = loadedEngine else { return ["loaded": false] }
-        let result = try await request(
-            command: "unload_model", fields: ["engine": engine])
-        loadedEngine = nil
-        loadedModelId = nil
-        loadedVariant = nil
-        return result
+        let mutationID = nextID + 1
+        let requestGeneration = generation
+        do {
+            let result = try await request(command: "unload_model", fields: ["engine": engine])
+            guard requestGeneration == generation, process?.isRunning == true else {
+                throw RuntimeError.message("TTS sidecar restarted during model unload")
+            }
+            loadedEngine = nil
+            loadedModelId = nil
+            loadedVariant = nil
+            if modelMutationID == mutationID { modelMutationID = nil }
+            return result
+        } catch {
+            if modelMutationID == mutationID, !activeWireRequests.contains(mutationID) {
+                modelMutationID = nil
+            }
+            throw error
+        }
     }
 
     public func info(model: String, entry: TtsModelEntry) async throws -> [String: Any] {
@@ -337,7 +398,10 @@ public actor TtsHost {
         requestId: String?,
         variant: String?
     ) async throws -> [String: Any] {
-        if loadedModelId != entry.modelId {
+        guard modelMutationID == nil else {
+            throw ResourceLimitError("TTS model is changing; retry when capacity is available")
+        }
+        if loadedModelId != entry.modelId || (variant != nil && variant != loadedVariant) {
             _ = try await load(model: model, entry: entry, variant: variant)
         }
         lastTtsActivity = Date()
@@ -370,7 +434,7 @@ public actor TtsHost {
         if let seed { fields["seed"] = seed }
         if let variant { fields["variant"] = variant }
         let result = try await request(
-            command: command, fields: fields, requestId: requestId, timeout: 900)
+            command: command, fields: fields, requestId: requestId, timeout: Self.synthesizeTimeout)
         guard let audioPath = result["audioPath"] as? String else {
             throw RuntimeError.message("TTS sidecar returned no audioPath")
         }

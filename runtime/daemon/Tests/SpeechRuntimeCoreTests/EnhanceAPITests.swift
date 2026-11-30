@@ -358,6 +358,43 @@ final class EnhanceAPITests: XCTestCase {
         XCTAssertEqual(failures, 1, "the seventeenth simultaneous IPC request must be rejected")
     }
 
+    func testCancelledEnhancementWaiterKeepsChildWorkPinnedUntilReply() async throws {
+        let bundle = try makeBundle()
+        let host = track(EnhanceHost(binaryPath: try fakeSidecar(delaySeconds: 0.5), lockURL: lockFile, log: { _ in }))
+        try await host.ensureLoaded(bundle: bundle)
+        let call = Task { try await host.request(["op": "enhance"], timeout: 5) }
+        let started = await waitForEnhancement({ await host.pendingRequestCount == 1 })
+        XCTAssertTrue(started)
+        call.cancel()
+        _ = await call.result
+
+        do {
+            _ = try await host.unload()
+            XCTFail("unload must not race work still executing in the sidecar")
+        } catch let error as ResourceLimitError {
+            XCTAssertEqual(error.status, 503)
+            XCTAssertTrue(error.description.contains("in use"), "got \(error)")
+        }
+
+        let activeAfterCancel = await host.activeWireRequestCount
+        XCTAssertEqual(activeAfterCancel, 1, "canceling only detaches the waiter")
+        let finished = await waitForEnhancement({ await host.activeWireRequestCount == 0 })
+        XCTAssertTrue(finished, "the late reply releases the child-work pin")
+        _ = try await host.unload()
+    }
+
+    private func waitForEnhancement(
+        timeout: TimeInterval = 4,
+        _ condition: () async -> Bool
+    ) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if await condition() { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return await condition()
+    }
+
     /// Idle unload must spare an open stream: a silent client still owns its session.
     func testIdleUnloadSparesAnOpenStream() async throws {
         let host = track(EnhanceHost(binaryPath: try fakeSidecar(), lockURL: lockFile, log: { _ in }))
@@ -374,6 +411,20 @@ final class EnhanceAPITests: XCTestCase {
         await host.unloadIdle()
         stats = await host.stats()
         XCTAssertEqual(stats["loaded"] as? Bool, false, "with no stream left the idle unload proceeds")
+    }
+
+    func testExplicitUnloadRefusesAnOpenEnhancementStream() async throws {
+        let host = track(EnhanceHost(binaryPath: try fakeSidecar(), lockURL: lockFile, log: { _ in }))
+        let stream = try await host.streamOpen(bundle: workDir)
+        do {
+            _ = try await host.unload()
+            XCTFail("an open stream still owns the resident model")
+        } catch let error as ResourceLimitError {
+            XCTAssertEqual(error.status, 503)
+        }
+
+        await host.streamCancel(id: stream)
+        _ = try await host.unload()
     }
 
     func testEnhanceHostReportsSidecarExitAndRestartsOnTheNextCall() async throws {
@@ -415,7 +466,15 @@ final class EnhanceAPITests: XCTestCase {
     func testUnloadRouteHandlesOptionalResidentNames() async throws {
         let bundle = try makeBundle()
         let router = makeRouter(binary: try fakeSidecar(), bundle: bundle)
-        _ = try json(await router.handle(request("POST", "/v1/enhance/streams", body: [:])))
+        let opened = try json(await router.handle(request("POST", "/v1/enhance/streams", body: [:])))
+        let stream = try XCTUnwrap(opened["stream"] as? String)
+        let blocked = await router.handle(
+            request("POST", "/v1/models/unload", body: ["model": "local-vqe"]))
+        XCTAssertEqual(blocked.status, 503, "an open stream pins its model")
+        let activeStats = await router.enhance.stats()
+        XCTAssertEqual(activeStats["loaded"] as? Bool, true)
+
+        _ = await router.handle(request("DELETE", "/v1/enhance/streams", query: ["stream": stream]))
         let unloaded = try json(await router.handle(
             request("POST", "/v1/models/unload", body: ["model": "local-vqe"])))
         XCTAssertEqual(unloaded["model"] as? String, "local-vqe")

@@ -92,51 +92,28 @@ public enum Audio {
         try decodedMono(decodeWAVBuffer(data))
     }
 
-    /// Resamples decoded mono audio with Apple's system converter. This is used
-    /// for multipart uploads from clients that send WAV at the device rate.
+    /// Compatibility wrapper for callers with already-decoded mono samples. All
+    /// conversion now goes through the shared AudioNormalizer implementation.
     public static func resample(_ samples: [Float], from sourceRate: Double, to targetRate: Double) throws -> [Float] {
         guard sourceRate.isFinite, targetRate.isFinite, sourceRate > 0, targetRate > 0 else {
             throw RuntimeError.message("invalid audio sample rate")
         }
         guard !samples.isEmpty else { return [] }
         guard abs(sourceRate - targetRate) > 1 else { return samples }
-        guard let inputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sourceRate,
+        _ = try AudioNormalizer.preflight(frameCount: samples.count, sampleRate: sourceRate, channels: 1)
+        guard samples.count <= Int(UInt32.max),
+              let inputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sourceRate,
                                               channels: 1, interleaved: false),
-              let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: targetRate,
-                                               channels: 1, interleaved: false),
-              let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
-            throw RuntimeError.message("could not create audio sample-rate converter")
-        }
-        guard samples.count <= Int(UInt32.max) else { throw RuntimeError.message("audio is too long to resample") }
-        let inputCapacity = AVAudioFrameCount(samples.count)
-        guard let input = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: inputCapacity),
-              let inputChannel = input.floatChannelData?.pointee else {
+              let input = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: AVAudioFrameCount(samples.count)),
+              let channel = input.floatChannelData?.pointee else {
             throw RuntimeError.message("could not allocate audio conversion buffer")
         }
-        input.frameLength = inputCapacity
+        input.frameLength = AVAudioFrameCount(samples.count)
         samples.withUnsafeBufferPointer { source in
-            inputChannel.update(from: source.baseAddress!, count: samples.count)
+            channel.update(from: source.baseAddress!, count: samples.count)
         }
-        let estimated = ceil(Double(samples.count) * targetRate / sourceRate) + 4096
-        guard estimated <= Double(UInt32.max),
-              let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: AVAudioFrameCount(estimated)) else {
-            throw RuntimeError.message("audio is too long to resample")
-        }
-        var suppliedInput = false
-        var conversionError: NSError?
-        let status = converter.convert(to: output, error: &conversionError) { _, inputStatus in
-            guard !suppliedInput else {
-                inputStatus.pointee = .endOfStream
-                return nil
-            }
-            suppliedInput = true
-            inputStatus.pointee = .haveData
-            return input
-        }
-        guard status != .error, conversionError == nil, let outputChannel = output.floatChannelData?.pointee else {
-            throw RuntimeError.message("audio sample-rate conversion failed: \(conversionError?.localizedDescription ?? "unknown error")")
-        }
-        return Array(UnsafeBufferPointer(start: outputChannel, count: Int(output.frameLength)))
+        let normalizer = try AudioNormalizer(inputFormat: input.format, outputSampleRate: targetRate)
+        return try normalizer.append(input) + normalizer.finish()
     }
 
     /// Canonical 44-byte RIFF/WAVE header around 16-bit little-endian mono PCM.

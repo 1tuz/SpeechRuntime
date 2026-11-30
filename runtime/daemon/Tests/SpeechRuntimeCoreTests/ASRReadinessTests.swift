@@ -225,6 +225,8 @@ final class ASRReadinessTests: XCTestCase {
         XCTAssertEqual(retry.status, 400)
         XCTAssertTrue((try json(retry)["error"] as? String)?.contains("not active") == true)
         XCTAssertEqual(calls().filter { $0 == "session_audio" }.count, 1)
+    }
+
     func testTranscriptionAcceptsOpenAIStyleMultipartUpload() async throws {
         let router = try await startWorker()
         try Data().write(to: directory.appendingPathComponent("release-load"))
@@ -237,7 +239,8 @@ final class ASRReadinessTests: XCTestCase {
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
         let request = HTTPRequest(
             method: "POST", path: "/v1/audio/transcriptions", query: [:],
-            headers: ["authorization": "Bearer test", "content-type": "multipart/form-data; boundary=\(boundary)"],
+            headers: ["authorization": "Bearer test", "content-type": "multipart/form-data; boundary=\(boundary)",
+                      "x-sample-rate": "invalid", "x-channel-count": "invalid"],
             body: body
         )
 

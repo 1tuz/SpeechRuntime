@@ -48,6 +48,7 @@ final class TtsHostTests: XCTestCase {
             if command == "ping":
                 reply = {"id": rid, "ok": True, "result": {"pong": True, "version": "0.0.0-fake"}}
             elif command == "init_model":
+                time.sleep(float(os.environ.get("FAKE_INIT_DELAY", "0")))
                 sys.stderr.write("[sidecar] mem post-load-fake active=10M cache=2M peak=40M rss=180M footprint=210M\\n")
                 sys.stderr.flush()
                 reply = {"id": rid, "ok": True, "result": {"ready": True}}
@@ -68,6 +69,7 @@ final class TtsHostTests: XCTestCase {
                 reply = {"id": rid, "ok": True,
                          "result": {"exists": exists, "bytes": bytes_, "modelId": model_id}}
             elif command == "unload_model":
+                time.sleep(float(os.environ.get("FAKE_UNLOAD_DELAY", "0")))
                 reply = {"id": rid, "ok": True, "result": {"unloaded": True}}
             elif command.startswith("synthesize"):
                 time.sleep(delay)
@@ -180,6 +182,126 @@ final class TtsHostTests: XCTestCase {
         XCTAssertTrue(finished, "the late child reply releases its admission slot")
         let unloadedAfterReply = await host.unloadIdleTTS()
         XCTAssertTrue(unloadedAfterReply)
+    }
+
+    func testExplicitUnloadAndReplacementWaitForActiveTtsChildWork() async throws {
+        let router = makeRouter(binary: try fakeSidecar(delaySeconds: 0.5))
+        let host = router.tts
+        let entry = try XCTUnwrap(router.config().ttsModels["espeech"])
+        _ = try await host.load(model: "espeech", entry: entry, variant: "v1")
+
+        let synthesis = Task {
+            try await host.synthesize(
+                model: "espeech", entry: entry, text: "hello", language: nil, seed: nil,
+                referenceAudioPath: "/dev/null", referenceText: "hello", requestId: nil, variant: "v1")
+        }
+        let running = await waitFor({ await host.pendingRequestCount == 1 })
+        XCTAssertTrue(running)
+
+        do {
+            _ = try await host.unload(model: "espeech")
+            XCTFail("explicit unload must not race active synthesis")
+        } catch let error as ResourceLimitError {
+            XCTAssertEqual(error.status, 503)
+        }
+        do {
+            _ = try await host.load(model: "espeech", entry: entry, variant: "v2")
+            XCTFail("model replacement must not race active synthesis")
+        } catch let error as ResourceLimitError {
+            XCTAssertEqual(error.status, 503)
+        }
+
+        _ = try await synthesis.value
+        let stats = try await host.stats()
+        XCTAssertEqual(stats["loadedVariant"] as? String, "v1")
+        _ = try await host.unload(model: "espeech")
+    }
+
+    func testInitialTtsLoadPinsCapacityAndBlocksConcurrentLoadAndUnload() async throws {
+        let router = makeRouter(binary: try fakeSidecar(delaySeconds: 0))
+        let host = router.tts
+        let entry = try XCTUnwrap(router.config().ttsModels["espeech"])
+        setenv("FAKE_INIT_DELAY", "0.5", 1)
+        defer { unsetenv("FAKE_INIT_DELAY") }
+
+        let first = Task { try await host.load(model: "espeech", entry: entry, variant: "v1") }
+        let running = await waitFor({ await host.pendingRequestCount == 1 })
+        XCTAssertTrue(running, "the initial model load should own a child-work pin")
+
+        do {
+            _ = try await host.load(model: "espeech", entry: entry, variant: "v2")
+            XCTFail("a concurrent first load must not replace the model being initialized")
+        } catch let error as ResourceLimitError {
+            XCTAssertEqual(error.status, 503)
+        }
+        do {
+            _ = try await host.unload(model: "espeech")
+            XCTFail("unload must account for a model initialization in progress")
+        } catch let error as ResourceLimitError {
+            XCTAssertEqual(error.status, 503)
+        }
+
+        _ = try await first.value
+        let stats = try await host.stats()
+        XCTAssertEqual(stats["loadedVariant"] as? String, "v1")
+    }
+
+    func testCancelledInitialTtsLoadRetainsChildPinUntilReply() async throws {
+        let router = makeRouter(binary: try fakeSidecar(delaySeconds: 0))
+        let host = router.tts
+        let entry = try XCTUnwrap(router.config().ttsModels["espeech"])
+        setenv("FAKE_INIT_DELAY", "0.5", 1)
+        defer { unsetenv("FAKE_INIT_DELAY") }
+
+        let first = Task { try await host.load(model: "espeech", entry: entry, variant: "v1") }
+        let running = await waitFor({ await host.pendingRequestCount == 1 })
+        XCTAssertTrue(running)
+        first.cancel()
+        _ = await first.result
+
+        do {
+            _ = try await host.load(model: "espeech", entry: entry, variant: "v2")
+            XCTFail("a canceled waiter cannot release the still-running init request")
+        } catch let error as ResourceLimitError {
+            XCTAssertEqual(error.status, 503)
+        }
+
+        let finished = await waitFor({ await host.pendingRequestCount == 0 })
+        XCTAssertTrue(finished, "the reply eventually releases child capacity")
+    }
+
+    func testModelMutationBlocksReuseUntilResidentStateIsUpdated() async throws {
+        let router = makeRouter(binary: try fakeSidecar(delaySeconds: 0))
+        let host = router.tts
+        let entry = try XCTUnwrap(router.config().ttsModels["espeech"])
+        setenv("FAKE_UNLOAD_DELAY", "0.5", 1)
+        defer { unsetenv("FAKE_UNLOAD_DELAY") }
+        _ = try await host.load(model: "espeech", entry: entry, variant: "v1")
+
+        let unloading = Task { try await host.unload(model: "espeech") }
+        let running = await waitFor({ await host.pendingRequestCount == 1 })
+        XCTAssertTrue(running)
+        do {
+            _ = try await host.load(model: "espeech", entry: entry, variant: "v1")
+            XCTFail("a model cannot be reused while its unload is pending")
+        } catch let error as ResourceLimitError {
+            XCTAssertEqual(error.status, 503)
+        }
+        _ = try await unloading.value
+        let loaded = await host.loaded
+        XCTAssertNil(loaded.modelId)
+    }
+
+    func testSynthesizeLoadsAnExplicitlyRequestedVariant() async throws {
+        let router = makeRouter(binary: try fakeSidecar(delaySeconds: 0))
+        let host = router.tts
+        let entry = try XCTUnwrap(router.config().ttsModels["espeech"])
+        _ = try await host.load(model: "espeech", entry: entry, variant: "v1")
+        _ = try await host.synthesize(
+            model: "espeech", entry: entry, text: "hello", language: nil, seed: nil,
+            referenceAudioPath: "/dev/null", referenceText: "hello", requestId: nil, variant: "v2")
+        let stats = try await host.stats()
+        XCTAssertEqual(stats["loadedVariant"] as? String, "v2")
     }
 
     func testRestartedSidecarKeepsNewGenerationRequestPinned() async throws {
@@ -413,6 +535,7 @@ final class TtsHostTests: XCTestCase {
         // The synth request is pending on the slow fake sidecar; cancelling
         // its requestId must fail it with the cancelled message.
         let router = makeRouter(binary: try fakeSidecar(delaySeconds: 1.0))
+        _ = await router.handle(request("POST", "/v1/tts/models/load", body: ["model": "espeech"]))
         let body: [String: Any] = [
             "model": "espeech",
             "text": "hi",

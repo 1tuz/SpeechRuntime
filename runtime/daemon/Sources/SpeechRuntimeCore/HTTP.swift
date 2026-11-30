@@ -132,21 +132,39 @@ final class HTTPBodyAdmissionGate: @unchecked Sendable {
 final class HTTPBodyLeaseHolder: @unchecked Sendable {
     private let lock = NSLock()
     private var lease: HTTPAdmissionLease?
+    private var terminal = false
 
     var hasLease: Bool { lock.lock(); defer { lock.unlock() }; return lease != nil }
 
-    func install(_ lease: HTTPAdmissionLease) {
-        lock.lock(); self.lease = lease; lock.unlock()
+    @discardableResult
+    func install(_ lease: HTTPAdmissionLease) -> Bool {
+        lock.lock()
+        guard !terminal else {
+            lock.unlock()
+            lease.release()
+            return false
+        }
+        self.lease = lease
+        lock.unlock()
+        return true
     }
 
     func take() -> HTTPAdmissionLease? {
         lock.lock(); defer { lock.unlock() }
+        terminal = true
         let lease = self.lease
         self.lease = nil
         return lease
     }
 
-    func release() { take()?.release() }
+    func release() {
+        lock.lock()
+        terminal = true
+        let lease = self.lease
+        self.lease = nil
+        lock.unlock()
+        lease?.release()
+    }
 }
 
 /// Minimal HTTP/1.1 server on loopback: one request per connection, `Content-Length` bodies.
@@ -212,6 +230,11 @@ public final class HTTPServer: @unchecked Sendable {
 
         static func asrResponseTimeout(_ request: HTTPRequest) -> TimeInterval? {
             switch (request.method, request.path) {
+            case ("POST", "/v1/tts/models/load"):
+                return TtsHost.loadTimeout + 5
+            case ("POST", "/v1/tts/synthesize"):
+                // A cold synthesis may initialize the model before the inference request.
+                return TtsHost.loadTimeout + TtsHost.synthesizeTimeout + 5
             case ("POST", "/v1/models/load"):
                 return WorkerClient.unloadTimeout + WorkerClient.loadTimeout + 5
             case ("POST", "/v1/streams"):
@@ -237,7 +260,8 @@ public final class HTTPServer: @unchecked Sendable {
         /// keeps the existing behavior.
         static func cancelsHandlerTask(_ request: HTTPRequest) -> Bool {
             switch (request.method, request.path) {
-            case ("POST", "/v1/audio/diarization"), ("POST", "/v1/audio/enhance"):
+            case ("POST", "/v1/audio/diarization"), ("POST", "/v1/audio/enhance"),
+                 ("POST", "/v1/tts/models/load"), ("POST", "/v1/tts/synthesize"):
                 return true
             default:
                 return false
@@ -295,7 +319,11 @@ public final class HTTPServer: @unchecked Sendable {
                         self.write(Self.overloadedResponse, to: connection, timeout: timeout)
                         return
                     }
-                    bodyLeaseHolder.install(reservation)
+                    guard bodyLeaseHolder.install(reservation) else {
+                        connectionLease.release()
+                        connection.cancel()
+                        return
+                    }
                 }
                 guard parsed.request.body.count >= parsed.contentLength else {
                     self.receive(on: connection, buffer: buffer, deadline: deadline, timeout: timeout,
