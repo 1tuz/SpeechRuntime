@@ -94,9 +94,13 @@ $(printf '  %q\n' "${CONFIGURE_ARGS[@]}")
 This executable dynamically links the shared FFmpeg libraries under Contents/Frameworks.
 EOF
 
-"$CONTENTS/MacOS/sr-media-decode" -version | grep -F "ffmpeg version ${VERSION}" >/dev/null
-"$CONTENTS/MacOS/sr-media-decode" -L | grep -F 'LGPL version 2.1 or later' >/dev/null
-if "$CONTENTS/MacOS/sr-media-decode" -buildconf | grep -E -- '--enable-(gpl|nonfree|version3)' >/dev/null; then
+HELPER="$CONTENTS/MacOS/sr-media-decode"
+"$HELPER" -version | grep -F "ffmpeg version ${VERSION}" >/dev/null \
+  || { echo "Bundled Finder decoder does not report FFmpeg ${VERSION}." >&2; exit 1; }
+# `ffmpeg -L` prints "version 2.1 of the License" only for LGPL 2.1-or-later; GPL, LGPLv3 and nonfree builds name another version or text.
+"$HELPER" -L | grep -F 'version 2.1 of the License, or (at your option) any later version.' >/dev/null \
+  || { echo 'Bundled Finder decoder is not under LGPL 2.1 or later.' >&2; exit 1; }
+if "$HELPER" -buildconf | grep -E -- '--enable-(gpl|nonfree|version3)' >/dev/null; then
   echo 'Finder decoder unexpectedly enables a restricted FFmpeg license flag.' >&2
   exit 1
 fi
