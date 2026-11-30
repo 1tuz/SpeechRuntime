@@ -9,11 +9,15 @@ let package = Package(
         .executable(name: "sr", targets: ["SRCLI"]),
         .library(name: "SpeechRuntimeCore", targets: ["SpeechRuntimeCore"]),
     ],
+    dependencies: [.package(path: "../text-tools")],
     targets: [
-        .target(name: "SpeechRuntimeCore"),
+        .target(name: "SpeechRuntimeCore", dependencies: [
+            .product(name: "SpeechTextTools", package: "text-tools"),
+        ]),
         .executableTarget(name: "SpeechRuntimeDaemon", dependencies: ["SpeechRuntimeCore"]),
         .executableTarget(name: "SRCLI", dependencies: ["SpeechRuntimeCore"]),
-        .testTarget(name: "SpeechRuntimeCoreTests", dependencies: ["SpeechRuntimeCore"]),
+        .testTarget(name: "SpeechRuntimeCoreTests", dependencies: ["SpeechRuntimeCore",
+            .product(name: "SpeechTextTools", package: "text-tools")]),
     ],
     swiftLanguageModes: [.v5]
 )

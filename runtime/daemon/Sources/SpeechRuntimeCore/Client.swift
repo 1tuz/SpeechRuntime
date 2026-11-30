@@ -78,6 +78,23 @@ public struct RuntimeClient: Sendable {
         try await send("GET", "/v1/models")
     }
 
+    /// Explicit shared-dictionary processing. ASR and the legacy stateless postprocessor
+    /// keep their existing contracts; the caller owns whether to display/apply proposals.
+    public func normalizeText(
+        _ text: String,
+        profiles: [String],
+        cleanup: Bool = true,
+        suggestSimilar: Bool = false,
+        suggestRepairs: Bool = false
+    ) async throws -> [String: Any] {
+        let body: [String: Any] = [
+            "text": text, "profiles": profiles, "cleanup": cleanup,
+            "suggest_similar": suggestSimilar, "suggest_repairs": suggestRepairs,
+        ]
+        return try await send("POST", "/v1/text/normalize",
+                              body: JSONSerialization.data(withJSONObject: body))
+    }
+
     /// Availability of the optional audio features, from `GET /v1/audio/features`.
     public func features() async throws -> [String: Any] {
         try await send("GET", "/v1/audio/features")

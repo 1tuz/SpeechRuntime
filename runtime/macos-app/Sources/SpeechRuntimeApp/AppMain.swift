@@ -68,7 +68,9 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         popover.behavior = .transient
         popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         popover.delegate = self
-        let hosting = NSHostingController(rootView: RuntimePanel(model: model))
+        let hosting = NSHostingController(rootView: RuntimePanel(model: model, openDictionary: { [weak self] in
+            self?.openDictionary()
+        }))
         hosting.sizingOptions = [.intrinsicContentSize, .preferredContentSize]
         popover.contentViewController = hosting
         observation = model.$phase.sink { [weak self] _ in
@@ -111,6 +113,9 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         let open = NSMenuItem(title: L("menu.openPanel"), action: #selector(togglePanel), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
+        let dictionary = NSMenuItem(title: L("dictionary.title"), action: #selector(openDictionary), keyEquivalent: "")
+        dictionary.target = self
+        menu.addItem(dictionary)
         menu.addItem(.separator())
         let onOff = NSMenuItem(
             title: model.running ? L("power.off") : L("power.on"),
@@ -136,6 +141,10 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         return menu
     }
     @objc private func powerToggled() { model.togglePower() }
+    @objc private func openDictionary() {
+        popover.performClose(nil)
+        DictionaryWindowController.shared.show()
+    }
     @objc private func openLog() { model.showLog() }
     @objc private func checkForUpdates() { model.checkForUpdates(manual: true) }
 
@@ -164,6 +173,9 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !popover.isShown { togglePanel() }
         return true
+    }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        DictionaryWindowController.shared.canTerminate() ? .terminateNow : .terminateCancel
     }
     // No termination handler stops the LaunchAgent. UI lifetime is intentionally independent.
 }

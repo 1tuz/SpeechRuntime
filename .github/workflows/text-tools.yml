@@ -1,0 +1,43 @@
+name: text-tools
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/text-tools.yml"
+      - "runtime/text-tools/**"
+      - "runtime/daemon/Package.swift"
+      - "runtime/daemon/Sources/SpeechRuntimeCore/**"
+      - "runtime/daemon/Tests/**/TextNormalizationAPITests.swift"
+      - "runtime/macos-app/Package.swift"
+      - "runtime/macos-app/Sources/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: text-tools-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift:
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      SWIFTPM_MODULECACHE_OVERRIDE: ${{ runner.temp }}/sr-swift-module-cache
+      CLANG_MODULE_CACHE_PATH: ${{ runner.temp }}/sr-clang-module-cache
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Test text tools
+        run: swift test --package-path runtime/text-tools --scratch-path "$RUNNER_TEMP/sr-text-tests"
+
+      - name: Test dictionary API integration
+        run: swift test --package-path runtime/daemon --scratch-path "$RUNNER_TEMP/sr-dictionary-api" --filter TextNormalizationAPITests
+
+      - name: Build dictionary UI integration
+        run: swift build --package-path runtime/macos-app --scratch-path "$RUNNER_TEMP/sr-dictionary-ui"
+
+      - name: Remove temporary Swift build products
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/sr-text-tests" "$RUNNER_TEMP/sr-dictionary-api" "$RUNNER_TEMP/sr-dictionary-ui" "$RUNNER_TEMP/sr-swift-module-cache" "$RUNNER_TEMP/sr-clang-module-cache"

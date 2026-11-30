@@ -1,6 +1,7 @@
 import CoreFoundation
 import AVFoundation
 import Foundation
+import SpeechTextTools
 
 /// HTTP surface. Kept deliberately small: models, one-shot transcription, streaming sessions and
 /// health. Every response is JSON; audio goes in as a body, never in a URL.
@@ -17,6 +18,7 @@ public struct Router: Sendable {
     public let log: @Sendable (String) -> Void
     private let sessions = SessionTable()
     private let selection: ModelSelection
+    let dictionaryStore: DictionaryStore
 
     public init(
         token: AuthToken,
@@ -27,6 +29,7 @@ public struct Router: Sendable {
         voices: VoiceStore = VoiceStore(),
         enhance: EnhanceHost = EnhanceHost(binaryPath: "", log: { _ in }),
         configURL: URL? = nil,
+        dictionaryStore: DictionaryStore = DictionaryStore(),
         log: @escaping @Sendable (String) -> Void
     ) {
         self.token = token
@@ -37,6 +40,7 @@ public struct Router: Sendable {
         self.voices = voices
         self.enhance = enhance
         self.selection = ModelSelection(model: config().defaultModel, configURL: configURL)
+        self.dictionaryStore = dictionaryStore
         self.log = log
     }
 
@@ -76,6 +80,7 @@ public struct Router: Sendable {
             case ("POST", "/v1/tts/synthesize"): return try await ttsSynthesize(request)
             case ("POST", "/v1/tts/cancel"): return try await ttsCancel(request)
             case ("POST", "/v1/text/postprocess"): return try await textPostProcess(request)
+            case ("POST", "/v1/text/normalize"): return await normalizeText(request)
             default: return .error("no route for \(request.method) \(request.path)", status: 404)
             }
         } catch let error as ResourceLimitError {
@@ -179,6 +184,8 @@ public struct Router: Sendable {
     /// before the body even arrives.
     static func bodyLimit(for method: String, path: String) -> Int {
         switch (method, path) {
+        case ("POST", "/v1/text/normalize"):
+            return 1_048_576
         case ("POST", "/v1/audio/diarization"):
             return diarizationBodyBytes
         case ("POST", "/v1/audio/enhance"), ("POST", "/v1/enhance/streams/audio"):

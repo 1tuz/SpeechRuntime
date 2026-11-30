@@ -4,6 +4,7 @@ import RuntimeUIModel
 
 struct RuntimePanel: View {
     @ObservedObject var model: AppModel
+    var openDictionary: () -> Void
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var languageSelection: AppLanguage = .storedValue()
@@ -34,6 +35,19 @@ struct RuntimePanel: View {
                 }
             }
             ASRModelsSection(model: model)
+            Button(action: openDictionary) {
+                HStack {
+                    Label(L("dictionary.title"), systemImage: "character.book.closed")
+                    Spacer()
+                    Image(systemName: "arrow.up.forward.square").foregroundStyle(.secondary)
+                }
+                .font(.system(size: 12, weight: .medium))
+                .padding(10)
+                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+                .contentShape(RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("dictionary.title"))
             HStack(spacing: 10) {
                 metric(title: "CPU", value: model.cpuPercent.map { String(format: "%.1f %%", $0) } ?? "\u{2014}", icon: "cpu")
                 metric(title: "RAM", value: bytes(model.rssBytes), icon: "memorychip")
