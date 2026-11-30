@@ -105,7 +105,7 @@ This checklist tracks the remaining scope from the cross-repository Speech Runti
 
 ### Sessions, queue bounds, and model ownership
 
-- [ ] Bound every daemon and worker `AsyncStream`, line buffer, Rust inference queue, session/job/group table, and retained event buffer by both count and bytes where payload sizes vary. Expose useful current counts in `/health`.
+- [ ] Bound every daemon and worker `AsyncStream`, stdout line/queue bytes, Rust inference queue, session/job/group table, and retained event buffer by both count and bytes where payload sizes vary; expose useful current counts in `/health`. Current WorkerClient stdout handoff is unbounded and worker job/session/group/event tables still need reviewed limits; per-request HTTP/audio caps are not a total RSS bound.
 - [ ] Separate connection-level admission from slow header/body uploads so stalled clients cannot occupy all 20 connections and temporarily starve health, catalog, and event requests; route-specific reserved slots currently apply only after a complete request is parsed.
 - [ ] Complete active-session TTL and cleanup for abandoned sessions; verify cleanup releases converter state, waiters, event buffers, and worker resources without dropping unprocessed recorded audio.
 - [ ] Test cancellation and disconnect races before and after admission, body reservation, queue acquisition, conversion, worker submission, and response completion. A rejected/retried stream chunk must not reuse shifted converter state.

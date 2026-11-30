@@ -29,6 +29,9 @@ public actor TtsHost {
     private var activeWireRequests: Set<UInt64> = []
     /// Keeps model reuse blocked until a mutation reply and resident-state update.
     private var modelMutationID: UInt64?
+    /// Covers the gap between a synthesis' cold load and its synth IPC reply.
+    /// Actual child work remains pinned separately by `activeWireRequests`.
+    private var synthesisUseLeases: Set<UUID> = []
     private var lineBuffer = Data()
     private var loadedEngine: String?
     private var loadedModelId: String?
@@ -39,6 +42,7 @@ public actor TtsHost {
     /// Updated on load and synthesize; the daemon's idle monitor uses it to
     /// unload the resident TTS model after `idleUnloadSeconds` of silence.
     private var lastTtsActivity = Date()
+    private var beforeSynthesisDispatchForTesting: (@Sendable () async -> Void)?
 
     public init(binaryPath: String, log: @escaping @Sendable (String) -> Void) {
         self.binaryPath = (binaryPath as NSString).expandingTildeInPath
@@ -52,6 +56,10 @@ public actor TtsHost {
     public var memoryReport: [String: Any]? { memory }
     var pendingRequestCount: Int { activeWireRequests.count }
 
+    func setBeforeSynthesisDispatchForTesting(_ hook: (@Sendable () async -> Void)?) {
+        beforeSynthesisDispatchForTesting = hook
+    }
+
     /// Unloads the resident model when no request is in flight. Returns true
     /// if an unload was issued (or nothing was resident); false when a
     /// synthesis is still running and the caller should retry later.
@@ -59,7 +67,7 @@ public actor TtsHost {
     public func unloadIdleTTS() async -> Bool {
         guard process?.isRunning == true else { return true }
         guard loadedEngine != nil else { return true }
-        guard activeWireRequests.isEmpty else { return false }
+        guard activeWireRequests.isEmpty, synthesisUseLeases.isEmpty else { return false }
         _ = try? await unload(model: "")
         return true
     }
@@ -294,6 +302,12 @@ public actor TtsHost {
     // MARK: - Model lifecycle
 
     public func load(model: String, entry: TtsModelEntry, variant: String?) async throws -> [String: Any] {
+        try await load(model: model, entry: entry, variant: variant, synthesisLease: nil)
+    }
+
+    private func load(
+        model: String, entry: TtsModelEntry, variant: String?, synthesisLease: UUID?
+    ) async throws -> [String: Any] {
         try ensureStarted()
         try Task.checkCancellation()
         guard modelMutationID == nil else {
@@ -304,6 +318,11 @@ public actor TtsHost {
            variant == nil || variant == loadedVariant {
             lastTtsActivity = Date()
             return ["loaded": true, "modelId": modelId, "reused": true]
+        }
+        var otherLeases = synthesisUseLeases
+        if let synthesisLease { otherLeases.remove(synthesisLease) }
+        guard otherLeases.isEmpty else {
+            throw ResourceLimitError("TTS model is in use; retry when capacity is available")
         }
         if !activeWireRequests.isEmpty {
             throw ResourceLimitError("TTS model is in use; retry when capacity is available")
@@ -336,7 +355,7 @@ public actor TtsHost {
         guard modelMutationID == nil else {
             throw ResourceLimitError("TTS model is changing; retry when capacity is available")
         }
-        guard activeWireRequests.isEmpty else {
+        guard activeWireRequests.isEmpty, synthesisUseLeases.isEmpty else {
             throw ResourceLimitError("TTS model is in use; retry when capacity is available")
         }
         guard let engine = loadedEngine else { return ["loaded": false] }
@@ -401,9 +420,13 @@ public actor TtsHost {
         guard modelMutationID == nil else {
             throw ResourceLimitError("TTS model is changing; retry when capacity is available")
         }
+        let synthesisLease = UUID()
+        synthesisUseLeases.insert(synthesisLease)
+        defer { synthesisUseLeases.remove(synthesisLease) }
         if loadedModelId != entry.modelId || (variant != nil && variant != loadedVariant) {
-            _ = try await load(model: model, entry: entry, variant: variant)
+            _ = try await load(model: model, entry: entry, variant: variant, synthesisLease: synthesisLease)
         }
+        await beforeSynthesisDispatchForTesting?()
         lastTtsActivity = Date()
         guard let referenceAudioPath, !referenceAudioPath.isEmpty else {
             throw RuntimeError.message("TTS needs a voice profile or reference audio")

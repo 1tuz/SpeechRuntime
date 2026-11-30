@@ -246,6 +246,41 @@ final class TtsHostTests: XCTestCase {
         XCTAssertEqual(stats["loadedVariant"] as? String, "v1")
     }
 
+    func testColdSynthesisHoldsModelUseLeaseAcrossLoadToSynthesisGap() async throws {
+        let router = makeRouter(binary: try fakeSidecar(delaySeconds: 0))
+        let host = router.tts
+        let entry = try XCTUnwrap(router.config().ttsModels["espeech"])
+        let gate = AsyncTestGate()
+        await host.setBeforeSynthesisDispatchForTesting { await gate.pause() }
+
+        let synthesis = Task {
+            try await host.synthesize(
+                model: "espeech", entry: entry, text: "hello", language: nil, seed: nil,
+                referenceAudioPath: "/dev/null", referenceText: "hello", requestId: nil, variant: "v1")
+        }
+        let paused = await gate.waitUntilEntered()
+        XCTAssertTrue(paused, "cold load should reach the deterministic pre-dispatch barrier")
+
+        do {
+            _ = try await host.unload(model: "espeech")
+            XCTFail("unload must not pass a synthesis waiting to dispatch after its cold load")
+        } catch let error as ResourceLimitError {
+            XCTAssertEqual(error.status, 503)
+        }
+        do {
+            _ = try await host.load(model: "espeech", entry: entry, variant: "v2")
+            XCTFail("variant replacement must not pass a synthesis waiting to dispatch")
+        } catch let error as ResourceLimitError {
+            XCTAssertEqual(error.status, 503)
+        }
+
+        await gate.release()
+        _ = try await synthesis.value
+        let stats = try await host.stats()
+        XCTAssertEqual(stats["loadedVariant"] as? String, "v1")
+        _ = try await host.unload(model: "espeech")
+    }
+
     func testCancelledInitialTtsLoadRetainsChildPinUntilReply() async throws {
         let router = makeRouter(binary: try fakeSidecar(delaySeconds: 0))
         let host = router.tts
@@ -668,5 +703,32 @@ final class TtsHostTests: XCTestCase {
         XCTAssertEqual(response.status, 400)
         let error = try XCTUnwrap((try json(response))["error"] as? String)
         XCTAssertTrue(error.contains("unknown TTS model"), "got \(error)")
+    }
+}
+
+private actor AsyncTestGate {
+    private var entered = false
+    private var open = false
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func pause() async {
+        entered = true
+        if open { return }
+        await withCheckedContinuation { continuation = $0 }
+    }
+
+    func waitUntilEntered(timeout: TimeInterval = 3) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if entered { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return entered
+    }
+
+    func release() {
+        open = true
+        continuation?.resume()
+        continuation = nil
     }
 }
