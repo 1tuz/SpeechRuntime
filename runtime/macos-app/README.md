@@ -142,6 +142,45 @@ Clients must preserve audio they could not submit and must not substitute anothe
 The existing Swift `RuntimeClient` can be used; the included `examples/two_clients.py` is a bounded
 transport smoke with two half-second silent streams, not a transcription benchmark.
 
+## Finder Services transcription
+
+The installed app registers **Transcribe with Speech Runtime** in Finder's Services menu.
+Select up to 16 audio or video files in one request; the app processes one file at a time using
+the ASR model currently selected in the menu app. Each job has progress and a cancel control.
+Finder sends files to the app directly; no Automator workflow or separate script installation is
+needed.
+
+Audio is decoded with AVFoundation first (`AVAssetReader`, then `AVAudioFile`). Inputs that the
+native readers cannot open use the app's bundled FFmpeg 8.1.3 decoder. Its LGPL-only build has
+network, GPL, nonfree, FFplay, FFprobe, and unrelated codec support disabled. The exact source
+archive, SHA-256, LGPL text, and configure arguments are shipped under
+`Contents/Resources/ThirdParty/FFmpeg/`. The decoder streams float PCM through bounded buffers;
+the shared `AudioNormalizer` performs resampling and mono conversion. ASR requests use batch
+priority and 30-second windows with a 2-second overlap so they do not claim interactive priority.
+Each ASR HTTP request has a 600-second ceiling, above the worker's 565-second load/transcription budget.
+HTTP 429/503 responses are retried at most twice using `Retry-After` capped at 5 seconds; retrying reuses
+the same in-memory PCM, model, and request body. Cancellation interrupts either the wait or active request;
+other HTTP errors fail the current job without decoding or replaying that window.
+
+The tested fixture matrix is WAV/PCM, MP3, raw AAC, M4A/AAC, M4A/ALAC, FLAC, OGG/Vorbis, Opus,
+CAF, MP4, MOV, MKV, AVI, and WebM. The video fixtures carry MPEG-4 video with AAC audio in
+MP4/MOV/MKV, MPEG-4 video with MP3 audio in AVI, and VP8 video with Opus audio in WebM. These
+results establish only those generated fixtures on macOS 27.2; they do not guarantee every codec
+variant, profile, or malformed file in those containers. DRM, files with no audio track, and
+unsupported audio codecs fail explicitly. The service transcribes only the first audio track in
+each file; it does not mix or separately process additional tracks.
+
+Each result is saved beside its source as UTF-8 `<source stem> Transcribed.txt`, with owner-only
+permissions. The original is never changed. An existing result, including a symlink at that path,
+is an error and is never replaced. File access scopes are released when a queued job ends or is
+cancelled. If macOS denies access, the queue opens with an **Open Files & Folders Settings** action;
+grant access, return to Finder, and invoke the service again. The app also reports completion or
+failure through macOS notifications when notification permission is available.
+
+The native Finder menu, actual TCC denial/regrant, notification prompt, and long-duration memory
+behavior still require checks on the installed app. The fixture matrix and bounded-buffer unit
+checks exercise decoder contracts but do not replace those operating-system interactions.
+
 The GUI does not capture the microphone or screen audio and therefore does not request recording
 permissions. Audio capture remains in client applications. Reading a shared token file assumes
 same-user, non-sandboxed clients; sandboxed client credential handoff is not newly solved here.
@@ -164,16 +203,28 @@ Unknown values are dashes, not zero. No root, `task_for_pid`, `powermetrics` or 
 
 No rerun of existing audio benchmarks is a prerequisite for this UI patch.
 
-## Validation performed while creating this patch
+## Validation performed 2026-11-30
 
-- Swift 6.2.1/Linux: 7 pure model/contract/CPU/launch-plist tests passed.
-- macOS-target Swift **syntax parse**, shell syntax, Python syntax, plist parsing and localization keys checked.
-- Additive patch application checked on a clean staging tree; remote base layout read through GitHub.
-- **Not performed:** AppKit/SwiftUI type-checking with a macOS SDK, native rendering, actual ANE preparation,
-  launchctl/login registration, codesigning or a macOS `.app` build. Those require the target Mac.
-  Linux tests do not establish native UI or service-manager correctness.
+- On Apple Silicon macOS 27.2 with Swift 6.4, `swift build --package-path runtime/macos-app -c release` passed.
+- After integration with current `main`, `swift test --package-path runtime/macos-app` executed 45 tests
+  (16 app tests and 29 model tests), with zero failures and three skips. The three
+  fixture-dependent decoder tests skip in this command because their fixtures/helper are supplied separately.
+- `scripts/test-finder-decoder.sh <path-to-sr-media-decode>` passed all 5 Finder decoder tests. Its 14 generated
+  fixtures each passed both direct bundled-decoder decoding and the native-reader-then-fallback path. The
+  cancellation test killed and reaped a child that ignored SIGTERM within 2.4 seconds.
+- `scripts/build-finder-decoder.sh` built FFmpeg 8.1.3 from the hash-pinned upstream archive as LGPL 2.1+
+  (GPL/nonfree/version 3 disabled). `vtool` confirmed the helper and every bundled library target arm64
+  macOS 15.0; the helper launched from a temporary `.app` with its bundled `@rpath` dylibs, and `otool -L`
+  showed only bundled libraries and macOS system libraries. Execution was on macOS 27.2, not macOS 15.
+- `Info.plist`, the en/ru `ServicesMenu.strings`, and all three build/test shell scripts passed plist/shell syntax checks.
+- **Not performed:** the full `scripts/build-app.sh` DMG packaging/signing flow, Finder's real Services menu
+  invocation, installation/relaunch, macOS TCC denial/regrant, notification prompt/delivery, external-volume
+  output behavior, minimum macOS 15 behavior, actual ANE preparation, or long-duration memory measurement.
+  The helper and Swift package builds do not establish those installed-app interactions.
 
-The implementation is supplied as source, not as a claimed tested macOS binary.
+Reproduce the decoder matrix after building the app helper with `scripts/build-finder-decoder.sh` (the build
+script expects an app-shaped destination with `Contents/MacOS` and `Contents/Resources`). The matrix script uses
+the host's FFmpeg only to generate disposable fixtures; it never bundles or invokes that host binary.
 See `SOURCES.md` for the ready-made APIs/components evaluated. No Keepresso source is copied.
 
 ## Optional components

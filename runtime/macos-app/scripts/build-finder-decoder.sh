@@ -1,0 +1,104 @@
+#!/bin/bash
+set -euo pipefail
+
+APP="${1:?usage: build-finder-decoder.sh /path/to/Speech Runtime.app}"
+VERSION=8.1.3
+SHA256=7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3
+SOURCE_URL="https://ffmpeg.org/releases/ffmpeg-${VERSION}.tar.xz"
+INSTALL_PREFIX=/usr/local
+CONTENTS="$APP/Contents"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/speech-runtime-ffmpeg.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+command -v curl >/dev/null || { echo 'curl is required to fetch pinned FFmpeg source.' >&2; exit 2; }
+command -v xcrun >/dev/null || { echo 'Xcode command line tools are required to build the Finder decoder.' >&2; exit 2; }
+command -v make >/dev/null || { echo 'make is required to build the Finder decoder.' >&2; exit 2; }
+[[ "$(uname -m)" == arm64 ]] || { echo 'The current app bundle targets Apple Silicon; build the Finder decoder on arm64.' >&2; exit 2; }
+
+ARCHIVE="$WORK/ffmpeg-${VERSION}.tar.xz"
+curl --fail --location --silent --show-error "$SOURCE_URL" -o "$ARCHIVE"
+ACTUAL="$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')"
+[[ "$ACTUAL" == "$SHA256" ]] || { echo "FFmpeg source SHA-256 mismatch: $ACTUAL" >&2; exit 1; }
+
+mkdir "$WORK/source" "$WORK/stage"
+mkdir -p "$CONTENTS/Frameworks" "$CONTENTS/Resources/ThirdParty/FFmpeg"
+tar -xf "$ARCHIVE" -C "$WORK/source" --strip-components=1
+CONFIGURE_ARGS=(
+  --prefix="$INSTALL_PREFIX"
+  --install-name-dir=@rpath
+  --extra-cflags=-mmacosx-version-min=15.0
+  --extra-ldflags=-mmacosx-version-min=15.0
+  --disable-gpl --disable-nonfree --disable-version3
+  --disable-autodetect --disable-network --disable-doc --disable-debug
+  --disable-everything --enable-small --enable-shared --disable-static
+  --enable-avcodec --enable-avformat --enable-avfilter --enable-avutil --enable-swresample
+  --disable-avdevice --disable-swscale --disable-ffplay --disable-ffprobe
+  --enable-filter=aresample,aformat,anull,atrim,crop,format,hflip,null,rotate,transpose,trim,vflip
+  --enable-parser=aac,flac,mpegaudio,opus,vorbis
+  --enable-demuxer=wav,aac,mp3,flac,ogg,opus,matroska,mov,avi,caf
+  --enable-decoder=aac,alac,flac,mp3,opus,vorbis,pcm_f32le,pcm_s16le,pcm_s24le,pcm_s32le,pcm_u8
+  --enable-protocol=file,pipe --enable-muxer=wav --enable-encoder=pcm_f32le
+)
+(
+  cd "$WORK/source"
+  ./configure "${CONFIGURE_ARGS[@]}"
+  make -j"$(sysctl -n hw.ncpu)"
+  make install DESTDIR="$WORK/stage"
+)
+INSTALL="$WORK/stage$INSTALL_PREFIX"
+
+cp "$INSTALL/bin/ffmpeg" "$CONTENTS/MacOS/sr-media-decode"
+cp -P "$INSTALL/lib"/lib*.dylib "$CONTENTS/Frameworks/"
+install_name_tool -add_rpath '@executable_path/../Frameworks' "$CONTENTS/MacOS/sr-media-decode"
+for library in "$CONTENTS/Frameworks"/lib*.dylib; do
+  name="$(basename "$library")"
+  if [[ ! -L "$library" ]]; then
+    install_name_tool -id "@rpath/$name" "$library"
+    install_name_tool -add_rpath '@loader_path' "$library"
+  fi
+done
+
+for binary in "$CONTENTS/MacOS/sr-media-decode" "$CONTENTS/Frameworks"/lib*.dylib; do
+  [[ ! -L "$binary" ]] || continue
+  while IFS= read -r dependency; do
+    [[ "$dependency" == "$WORK/install/lib/"* ]] || continue
+    install_name_tool -change "$dependency" "@rpath/$(basename "$dependency")" "$binary"
+  done < <(otool -L "$binary" | awk 'NR > 1 { print $1 }')
+done
+
+for binary in "$CONTENTS/MacOS/sr-media-decode" "$CONTENTS/Frameworks"/lib*.dylib; do
+  [[ ! -L "$binary" ]] || continue
+  MIN_OS="$(vtool -show-build "$binary" | awk '$1 == "minos" { print $2 }')"
+  [[ "$MIN_OS" == 15.0 ]] || { echo "Unexpected Finder decoder deployment target in $binary: $MIN_OS" >&2; exit 1; }
+done
+
+# Fail packaging if any non-system dynamic dependency escaped the app bundle.
+otool -L "$CONTENTS/MacOS/sr-media-decode" "$CONTENTS/Frameworks"/lib*.dylib > "$WORK/dependencies.txt"
+if grep -E '^[[:space:]]+(/opt/|/usr/local/|/Users/|/tmp/)' "$WORK/dependencies.txt"; then
+  echo 'Finder decoder has an external non-system dependency.' >&2
+  exit 1
+fi
+
+cp "$ARCHIVE" "$CONTENTS/Resources/ThirdParty/FFmpeg/ffmpeg-${VERSION}.tar.xz"
+cp "$WORK/source/COPYING.LGPLv2.1" "$CONTENTS/Resources/ThirdParty/FFmpeg/"
+cat > "$CONTENTS/Resources/ThirdParty/FFmpeg/BUILD.txt" <<EOF
+FFmpeg ${VERSION}; upstream: ${SOURCE_URL}
+Source archive SHA-256: ${SHA256}
+License: LGPL 2.1 or later (GPL and nonfree code disabled; version 3 disabled).
+Mach-O minimum OS: macOS 15.0 (arm64).
+The exact unmodified source archive is packaged beside this file.
+
+Configure arguments:
+$(printf '  %q\n' "${CONFIGURE_ARGS[@]}")
+
+This executable dynamically links the shared FFmpeg libraries under Contents/Frameworks.
+EOF
+
+"$CONTENTS/MacOS/sr-media-decode" -version | grep -F "ffmpeg version ${VERSION}" >/dev/null
+"$CONTENTS/MacOS/sr-media-decode" -L | grep -F 'LGPL version 2.1 or later' >/dev/null
+if "$CONTENTS/MacOS/sr-media-decode" -buildconf | grep -E -- '--enable-(gpl|nonfree|version3)' >/dev/null; then
+  echo 'Finder decoder unexpectedly enables a restricted FFmpeg license flag.' >&2
+  exit 1
+fi
+
+echo "Built pinned LGPL FFmpeg ${VERSION} Finder decoder in $APP"

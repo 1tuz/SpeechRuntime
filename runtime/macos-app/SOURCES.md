@@ -88,3 +88,14 @@ installed only on an explicit user action; none is bundled with the application.
   built on FluidAudio 0.18.4 (Apache-2.0); see `runtime/enhance/THIRD_PARTY_NOTICES.md`.
   The canonical pin is `experiments/localvqe/MODEL_LOCK.json`; a test cross-checks the
   application's copy against it.
+
+## Finder Services decoder
+
+The Finder Services decoder bundles unmodified FFmpeg 8.1.3 from the official
+`https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz` source archive (SHA-256
+`7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3`). It is
+built as an LGPL 2.1-or-later dynamically linked executable with GPL, nonfree,
+version-3, network, FFplay, and FFprobe support disabled. It targets arm64 macOS 15.0,
+matching the app deployment floor. The exact source archive,
+LGPL text, and configure arguments ship under
+`Contents/Resources/ThirdParty/FFmpeg/`. See `scripts/build-finder-decoder.sh`.

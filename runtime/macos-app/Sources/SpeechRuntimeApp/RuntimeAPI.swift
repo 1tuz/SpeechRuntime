@@ -6,14 +6,25 @@ import RuntimeUIModel
 
 actor RuntimeAPI {
     static let endpoint = URL(string: "http://127.0.0.1:8477")!
-    private let session: URLSession
-    init() {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 8
-        config.timeoutIntervalForResource = 180
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.urlCache = nil
-        session = URLSession(configuration: config)
+    typealias RequestSender = (URLRequest) async throws -> (Data, URLResponse)
+    private let endpoint: URL
+    private let tokenURL: URL
+    private let sendRequest: RequestSender
+
+    init(endpoint: URL = URL(string: "http://127.0.0.1:8477")!, tokenURL: URL = AppPaths.token, sender: RequestSender? = nil) {
+        self.endpoint = endpoint
+        self.tokenURL = tokenURL
+        if let sender {
+            sendRequest = sender
+        } else {
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 8
+            config.timeoutIntervalForResource = 600
+            config.requestCachePolicy = .reloadIgnoringLocalCacheData
+            config.urlCache = nil
+            let session = URLSession(configuration: config, delegate: RejectAllRedirects(), delegateQueue: nil)
+            sendRequest = { request in try await session.data(for: request) }
+        }
     }
     func health() async throws -> RuntimeSnapshot {
         try JSONDecoder().decode(RuntimeSnapshot.self, from: await send("/health", authenticated: false))
@@ -24,12 +35,49 @@ actor RuntimeAPI {
     func unloadModel(_ model: String) async throws {
         _ = try await send("/v1/models/unload", body: ["model": model])
     }
+    func transcribeBatch(samples: [Float], model: String) async throws -> String {
+        var components = URLComponents(url: endpoint.appendingPathComponent("v1/audio/transcriptions"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "model", value: model), URLQueryItem(name: "priority", value: "batch")]
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "POST"
+        // WorkerClient allows up to 565 seconds for on-demand model load + ASR.
+        request.timeoutInterval = 600
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("f32le", forHTTPHeaderField: "X-Sample-Format")
+        request.setValue("16000", forHTTPHeaderField: "X-Sample-Rate")
+        request.setValue("1", forHTTPHeaderField: "X-Channel-Count")
+        let token = try String(contentsOf: tokenURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { throw AppFailure(L("error.token")) }
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        var data = Data(capacity: samples.count * MemoryLayout<Float>.size)
+        for sample in samples {
+            var bits = (sample.isFinite ? sample : 0).bitPattern.littleEndian
+            withUnsafeBytes(of: &bits) { data.append(contentsOf: $0) }
+        }
+        request.httpBody = data
+        for attempt in 0...FinderBatchRetryPolicy.maximumRetries {
+            let (responseData, response) = try await sendRequest(request)
+            guard let http = response as? HTTPURLResponse else { throw AppFailure(L("error.response")) }
+            if (200..<300).contains(http.statusCode) {
+                let object = try JSONSerialization.jsonObject(with: responseData) as? [String: Any]
+                return object?["text"] as? String ?? ""
+            }
+            guard let delay = FinderBatchRetryPolicy.delay(statusCode: http.statusCode,
+                                                            retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
+                                                            retriesUsed: attempt) else {
+                let object = (try? JSONSerialization.jsonObject(with: responseData)) as? [String: Any]
+                throw AppFailure(object?["error"] as? String ?? "HTTP \(http.statusCode)")
+            }
+            try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        }
+        throw AppFailure(L("error.response"))
+    }
     private func send(_ path: String, body: [String: String]? = nil,
                       authenticated: Bool = true, timeout: TimeInterval = 8) async throws -> Data {
-        var request = URLRequest(url: Self.endpoint.appendingPathComponent(String(path.dropFirst())))
+        var request = URLRequest(url: endpoint.appendingPathComponent(String(path.dropFirst())))
         request.timeoutInterval = timeout
         if authenticated {
-            let token = try String(contentsOf: AppPaths.token, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            let token = try String(contentsOf: tokenURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !token.isEmpty else { throw AppFailure(L("error.token")) }
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         }
@@ -38,13 +86,42 @@ actor RuntimeAPI {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await sendRequest(request)
         guard let http = response as? HTTPURLResponse else { throw AppFailure(L("error.response")) }
         guard (200..<300).contains(http.statusCode) else {
             let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             throw AppFailure(object?["error"] as? String ?? "HTTP \(http.statusCode)")
         }
         return data
+    }
+}
+
+enum FinderBatchRetryPolicy {
+    static let maximumRetries = 2
+    static let maximumDelay: TimeInterval = 5
+
+    static func delay(statusCode: Int, retryAfter: String?, retriesUsed: Int) -> TimeInterval? {
+        guard (statusCode == 429 || statusCode == 503), retriesUsed < maximumRetries else { return nil }
+        let value = retryAfter.flatMap(parseRetryAfter) ?? 1
+        return min(max(value, 0), maximumDelay)
+    }
+
+    private static func parseRetryAfter(_ value: String) -> TimeInterval? {
+        if let seconds = TimeInterval(value) { return seconds }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss z"
+        return formatter.date(from: value)?.timeIntervalSinceNow
+    }
+}
+
+final class RejectAllRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
 

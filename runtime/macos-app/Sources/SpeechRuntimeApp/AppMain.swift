@@ -41,6 +41,8 @@ struct SpeechRuntimeApplication {
 @MainActor
 final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let model = AppModel()
+    private let finderQueue = FinderTranscriptionQueue()
+    private var finderService: FinderServiceProvider?
     private var item: NSStatusItem!
     private var wizardController: SetupWizardController?
     private let popover = NSPopover()
@@ -55,6 +57,10 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
             NSApp.terminate(nil); return
         }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let provider = FinderServiceProvider(queue: finderQueue) { [weak model] in model?.selectedASRModelID }
+        finderService = provider
+        NSRegisterServicesProvider(provider, "SpeechRuntimeFinderService")
+        NSUpdateDynamicServices()
         item.button?.target = self
         item.button?.action = #selector(statusItemAction(_:))
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])

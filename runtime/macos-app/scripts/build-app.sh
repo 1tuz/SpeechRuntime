@@ -36,11 +36,16 @@ cp "$UI/Resources/Info.plist" "$APP/Contents/Info.plist"
 RESOURCE="$UIBIN/SpeechRuntimeMenu_SpeechRuntimeApp.bundle"
 [[ -d "$RESOURCE" ]] || { echo "Missing SwiftPM resource bundle: $RESOURCE" >&2; exit 1; }
 ditto "$RESOURCE" "$APP/Contents/Resources/SpeechRuntimeMenu_SpeechRuntimeApp.bundle"
+for LOCALE in en ru; do
+  mkdir -p "$APP/Contents/Resources/$LOCALE.lproj"
+  cp "$UI/Resources/$LOCALE.lproj/ServicesMenu.strings" "$APP/Contents/Resources/$LOCALE.lproj/"
+done
 cp "$UI/SOURCES.md" "$APP/Contents/Resources/"
 if [[ -f "$ROOT/runtime/enhance/THIRD_PARTY_NOTICES.md" ]]; then
   cp "$ROOT/runtime/enhance/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/"
 fi
 if [[ -f "$ROOT/LICENSE" ]]; then cp "$ROOT/LICENSE" "$APP/Contents/Resources/PROJECT_LICENSE"; fi
+bash "$HERE/build-finder-decoder.sh" "$APP"
 xcrun swift "$HERE/make-icon.swift" "$APP/Contents/Resources/AppIcon.icns"
 plutil -lint "$APP/Contents/Info.plist"
 
@@ -51,6 +56,11 @@ sign_one() {
 for NAME in sr-worker sr-model-prepare sr-model-inspect sr-enhance speech-runtime sr SpeechRuntimeApp; do
   sign_one "$APP/Contents/MacOS/$NAME"
 done
+for LIBRARY in "$APP/Contents/Frameworks"/lib*.dylib; do
+  [[ ! -L "$LIBRARY" ]] || continue
+  sign_one "$LIBRARY"
+done
+sign_one "$APP/Contents/MacOS/sr-media-decode"
 sign_one "$APP"
 codesign --verify --deep --strict "$APP"
 

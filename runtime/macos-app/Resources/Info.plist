@@ -15,4 +15,10 @@
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>NSServices</key><array><dict>
+    <key>NSMenuItem</key><dict><key>default</key><string>Transcribe with Speech Runtime</string></dict>
+    <key>NSMessage</key><string>transcribeFiles</string>
+    <key>NSPortName</key><string>SpeechRuntimeFinderService</string>
+    <key>NSSendTypes</key><array><string>public.file-url</string></array>
+  </dict></array>
 </dict></plist>
