@@ -13,7 +13,7 @@ final class FinderQueueWindowController {
             let host = NSHostingController(rootView: content)
             window = NSWindow(contentViewController: host)
             window?.title = L("finder.window.title")
-            window?.setContentSize(NSSize(width: 500, height: 450))
+            window?.setContentSize(NSSize(width: 500, height: 410))
             window?.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window?.isReleasedWhenClosed = false
         } else {
@@ -50,10 +50,6 @@ private struct FinderQueueView: View {
             }
             Toggle(L("finder.normalize.title"), isOn: $queue.normalizeWithDictionary)
                 .disabled(queue.isRunning)
-            TextField(L("finder.profiles.label"), text: $queue.profileText)
-                .textFieldStyle(.roundedBorder)
-                .disabled(!queue.normalizeWithDictionary || queue.isRunning)
-            Text(L("finder.profiles.help")).font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button(L("finder.start")) { queue.startQueued() }

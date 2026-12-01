@@ -20,23 +20,24 @@ final class TextNormalizationAPITests: XCTestCase {
     }
 
     @MainActor
-    func testOptInProfileAndLegacyCompatibility() async throws {
+    func testGlobalNormalizationAndLegacyPostprocessCompatibility() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = DictionaryStore(url: directory.appendingPathComponent("dictionary.json"))
         _ = try await store.save(.init(entries: [
-            .init(id: "helm", canonical: "Helm", aliases: ["хельм"], profile: "devops"),
+            .init(id: "helm", canonical: "Helm", aliases: ["хельм"]),
         ]), expected: nil)
         let sut = router(store)
-        let response = await sut.handle(try request(["text": "Не удаляй Хельм", "profiles": ["devops"]]))
+        let response = await sut.handle(try request(["text": "Не удаляй Хельм"]))
         XCTAssertEqual(response.status, 200)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: response.body) as? [String: Any])
         XCTAssertEqual(object["raw_text"] as? String, "Не удаляй Хельм")
         XCTAssertEqual(object["text"] as? String, "Не удаляй Helm")
         XCTAssertEqual((object["dictionary_etag"] as? String)?.count, 64)
-        let disabled = await sut.handle(try request(["text": "Хельм", "profiles": []]))
-        let disabledJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: disabled.body) as? [String: Any])
-        XCTAssertEqual(disabledJSON["text"] as? String, "Хельм")
+        let obsolete = await sut.handle(try request(["text": "Хельм", "profiles": []]))
+        XCTAssertEqual(obsolete.status, 400)
+        let obsoleteJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: obsolete.body) as? [String: Any])
+        XCTAssertTrue((obsoleteJSON["error"] as? String)?.contains("profiles are no longer supported") == true)
         let legacy = await sut.handle(try request(["text": "Хельм"], path: "/v1/text/postprocess"))
         let legacyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: legacy.body) as? [String: Any])
         XCTAssertEqual(Set(legacyJSON.keys), ["text"])
@@ -48,13 +49,13 @@ final class TextNormalizationAPITests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let sut = router(DictionaryStore(url: directory.appendingPathComponent("dictionary.json")))
-        let unauthorized = await sut.handle(try request(["text": "Хельм", "profiles": []], authorized: false))
+        let unauthorized = await sut.handle(try request(["text": "Хельм"], authorized: false))
         XCTAssertEqual(unauthorized.status, 401)
-        let wrongType = await sut.handle(try request(["text": "Хельм", "profiles": [], "cleanup": "yes"]))
+        let wrongType = await sut.handle(try request(["text": "Хельм", "cleanup": "yes"]))
         XCTAssertEqual(wrongType.status, 400)
-        let implicitProfile = await sut.handle(try request(["text": "Хельм"]))
-        XCTAssertEqual(implicitProfile.status, 400)
+        let noDictionary = await sut.handle(try request(["text": "Хельм"]))
+        XCTAssertEqual(noDictionary.status, 200)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("dictionary.json").path))
         XCTAssertEqual(Router.bodyLimit(for: "POST", path: "/v1/text/normalize"), 1_048_576)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 }

@@ -37,12 +37,11 @@ final class DictionaryWindowModel: ObservableObject {
     var isDirty: Bool { loaded && draft != baseline }
     var canEdit: Bool { loaded && !isBusy }
     var selectedEntry: DictionaryEntry? { draft.entries.first { $0.id == selectedID } }
-    var previewProfile: String { selectedEntry?.profile.trimmingCharacters(in: .whitespacesAndNewlines) ?? "default" }
     var visibleEntries: [DictionaryEntry] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return draft.entries }
         return draft.entries.filter {
-            ([$0.canonical, $0.profile] + $0.aliases).contains {
+            ([$0.canonical] + $0.aliases).contains {
                 $0.localizedCaseInsensitiveContains(needle)
             }
         }
@@ -94,7 +93,7 @@ final class DictionaryWindowModel: ObservableObject {
 
     func addEntry() {
         guard canEdit else { return }
-        let entry = DictionaryEntry(id: UUID().uuidString, canonical: "", aliases: [], profile: selectedEntry?.profile ?? "default")
+        let entry = DictionaryEntry(id: UUID().uuidString, canonical: "", aliases: [])
         draft.entries.append(entry)
         query = ""
         selectedID = entry.id
@@ -234,7 +233,6 @@ final class DictionaryWindowModel: ObservableObject {
         var value = draft
         for index in value.entries.indices {
             value.entries[index].canonical = value.entries[index].canonical.trimmingCharacters(in: .whitespacesAndNewlines)
-            value.entries[index].profile = value.entries[index].profile.trimmingCharacters(in: .whitespacesAndNewlines)
             value.entries[index].aliases = value.entries[index].aliases
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         }
@@ -263,10 +261,9 @@ final class DictionaryWindowModel: ObservableObject {
         }
         let text = previewInput
         let document = sanitizedDraft
-        let profile = previewProfile
         let repairs = previewRepairs
         // A newly added blank row is an unfinished form, not a file error.
-        guard !document.entries.contains(where: { $0.canonical.isEmpty || $0.profile.isEmpty }) else {
+        guard !document.entries.contains(where: { $0.canonical.isEmpty }) else {
             previewBusy = false
             previewOutput = ""
             previewError = nil
@@ -278,7 +275,7 @@ final class DictionaryWindowModel: ObservableObject {
             do {
                 try await Task.sleep(nanoseconds: 200_000_000)
                 guard let self, self.active else { return }
-                let result = try await self.previewProcessor.normalize(text, document: document, profile: profile, repairs: repairs)
+                let result = try await self.previewProcessor.normalize(text, document: document, repairs: repairs)
                 guard !Task.isCancelled, self.active, generation == self.previewGeneration else { return }
                 self.previewOutput = result.text
                 self.previewSuggestionCount = result.suggestions.count
@@ -349,9 +346,9 @@ struct DictionaryPreviewSuggestion: Identifiable {
 /// Preview computation is serialized off the UI actor. Superseded tasks exit
 /// before normalization and cannot overwrite a newer draft's result.
 private actor DictionaryPreviewProcessor {
-    func normalize(_ text: String, document: DictionaryDocument, profile: String, repairs: Bool) throws -> NormalizationResult {
+    func normalize(_ text: String, document: DictionaryDocument, repairs: Bool) throws -> NormalizationResult {
         try Task.checkCancellation()
-        return try TranscriptNormalizer.normalize(text, document: document, profiles: [profile], cleanup: true,
+        return try TranscriptNormalizer.normalize(text, document: document, cleanup: true,
                                                   suggestSimilar: true, suggestRepairs: repairs)
     }
 }

@@ -9,22 +9,27 @@ extension Router {
         guard request.body.count <= Self.bodyLimit(for: request.method, path: request.path) else {
             return .error("normalization request exceeds 1 MiB", status: 413)
         }
+        guard let rawObject = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any] else {
+            return .error("request must be a JSON object", status: 400)
+        }
+        guard !rawObject.keys.contains("profiles") else {
+            return .error("profiles are no longer supported; dictionary is global", status: 400)
+        }
         let input: TextNormalizationRequest
         do {
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
             input = try decoder.decode(TextNormalizationRequest.self, from: request.body)
         } catch {
-            return .error("text and profiles are required; options must be booleans", status: 400)
+            return .error("text is required; options must be booleans", status: 400)
         }
-        guard input.text.count <= 100_000, input.profiles.count <= 32,
-              input.profiles.allSatisfy({ !$0.isEmpty && $0.count <= 64 }) else {
-            return .error("limit: 100000 text characters; 32 profiles of 1–64 characters", status: 400)
+        guard input.text.count <= 100_000 else {
+            return .error("text exceeds the limit of 100000 characters", status: 400)
         }
         do {
             let snapshot = try await dictionaryStore.load()
             let result = try TranscriptNormalizer.normalize(
-                input.text, document: snapshot.document, profiles: input.profiles,
+                input.text, document: snapshot.document,
                 cleanup: input.cleanup ?? true,
                 suggestSimilar: input.suggestSimilar ?? false,
                 suggestRepairs: input.suggestRepairs ?? false
@@ -36,10 +41,6 @@ extension Router {
             if let warning = snapshot.warning { warnings.append(warning) }
             if snapshot.sourceData == nil {
                 warnings.append("No saved dictionary. Open the Dictionary window to create one.")
-            }
-            let available = Set(snapshot.document.entries.map(\.profile))
-            if input.profiles.contains(where: { !available.contains($0) }) {
-                warnings.append("Some selected profiles do not exist in this dictionary.")
             }
             payload["warnings"] = warnings
             // Manual edits need not update revision. This content digest identifies the actual
@@ -63,7 +64,6 @@ extension Router {
 
 private struct TextNormalizationRequest: Decodable {
     let text: String
-    let profiles: [String]
     let cleanup: Bool?
     let suggestSimilar: Bool?
     let suggestRepairs: Bool?

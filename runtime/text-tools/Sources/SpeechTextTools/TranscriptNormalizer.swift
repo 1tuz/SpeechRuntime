@@ -43,10 +43,10 @@ public enum TranscriptNormalizer {
     private struct FuzzyTarget { let canonical: String; let entryID: String }
     private struct RepairCandidate { let range: Range<Int>; let replacement: String; let reason: String }
 
-    public static func normalize(_ text: String, document: DictionaryDocument, profiles: [String], cleanup: Bool = true, suggestSimilar: Bool = false, suggestRepairs: Bool = false) throws -> NormalizationResult {
+    public static func normalize(_ text: String, document: DictionaryDocument, cleanup: Bool = true, suggestSimilar: Bool = false, suggestRepairs: Bool = false) throws -> NormalizationResult {
         try document.validate()
         guard text.count <= 100_000 else { throw DictionaryError.invalid("transcript exceeds 100,000 characters") }
-        let selected = document.entries.filter { $0.enabled && profiles.contains($0.profile) }
+        let selected = document.entries.filter(\.enabled)
         // Keep common technical spellings (C++, C#, .NET, CI/CD) in one token.
         // Otherwise an alias such as "C" could be replaced inside "C++".
         let tokenPattern = try NSRegularExpression(pattern: #"(?:\.[\p{L}\p{M}\p{N}_]+|[\p{L}\p{M}\p{N}_]+)(?:(?:[-./'’][\p{L}\p{M}\p{N}_]+)|[+#]+)*"#)
@@ -63,7 +63,7 @@ public enum TranscriptNormalizer {
             for source in [entry.canonical] + entry.aliases {
                 let key = DictionaryDocument.key(source)
                 if let existing = rules[key], existing.entryID != entry.id {
-                    throw DictionaryError.invalid("conflicting terms in selected profiles")
+                    throw DictionaryError.invalid("conflicting terms across dictionary entries")
                 }
                 rules[key] = Rule(canonical: entry.canonical, entryID: entry.id)
                 if entry.suggestSimilar && !key.contains(" ") { fuzzy[key] = FuzzyTarget(canonical: entry.canonical, entryID: entry.id) }

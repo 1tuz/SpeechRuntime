@@ -187,10 +187,7 @@
 "finder.notification.done" = "Распознавание завершено";
 "finder.notification.failed" = "Нужно проверить распознавание";
 "finder.normalize.title" = "Нормализовать общим словарём";
-"finder.profiles.label" = "Профили словаря (через запятую)";
-"finder.profiles.help" = "Укажите точные названия одного или нескольких профилей общего словаря.";
 "finder.start" = "Запустить задачи в очереди";
-"finder.error.profiles" = "Укажите от 1 до 32 непустых профилей длиной до 64 символов.";
 "finder.state.normalizing" = "Нормализация словарём";
 "finder.state.warning" = "Завершено с предупреждением";
 "finder.notification.warning" = "Текст сохранён с предупреждением";
@@ -213,13 +210,12 @@
 "dictionary.canonical.help" = "Написание, которое будет использоваться в тексте.";
 "dictionary.aliases" = "Варианты распознавания";
 "dictionary.aliases.help" = "Каждый вариант — с новой строки. Регистр букв не учитывается.";
-"dictionary.profile" = "Профиль";
 "dictionary.enabled" = "Включён";
 "dictionary.disabled" = "Выключен";
 "dictionary.advanced" = "Дополнительно";
 "dictionary.similar" = "Предлагать похожие написания";
 "dictionary.similar.help" = "Поиск близких вариантов для длинных терминов. Предложения не применяются автоматически.";
-"dictionary.clientNote" = "Сохранённые правила действуют, когда приложение включает этот профиль. Проверка фразы использует текущий черновик.";
+"dictionary.clientNote" = "Общий словарь действует, когда приложение явно включает нормализацию. Проверка фразы использует текущий черновик.";
 "dictionary.save" = "Сохранить";
 "dictionary.saved" = "Сохранено";
 "dictionary.unsaved" = "Есть изменения";
@@ -248,10 +244,8 @@
 "dictionary.error.tooLarge" = "Словарь превышает 1 МиБ. Уменьшите размер файла и перечитайте его.";
 "dictionary.error.open" = "Не удалось открыть файл словаря. Проверьте, что файл существует и доступен текстовый редактор.";
 "dictionary.validation.canonical" = "Введите правильное написание термина.";
-"dictionary.validation.profile" = "Введите название профиля.";
 "dictionary.validation.termLimit" = "Не более 200 символов и 7 слов.";
 "dictionary.preview.title" = "Проверить фразу";
-"dictionary.preview.profile" = "Профиль: %@";
 "dictionary.preview.input" = "Фраза для проверки";
 "dictionary.preview.empty" = "Здесь появится исправленная фраза.";
 "dictionary.preview.limit" = "Введите фразу длиной до 4 000 символов.";

@@ -11,8 +11,7 @@ final class TextToolsTests: XCTestCase {
 
         let result = try TranscriptNormalizer.normalize(
             "Установи ХЕльм и кубернетис для кластера.",
-            document: document,
-            profiles: ["default"]
+            document: document
         )
 
         XCTAssertEqual(result.text, "Установи Helm и Kubernetes для кластера.")
@@ -22,7 +21,6 @@ final class TextToolsTests: XCTestCase {
         let withoutCleanup = try TranscriptNormalizer.normalize(
             "хельм  kubernetes",
             document: document,
-            profiles: ["default"],
             cleanup: false
         )
         XCTAssertEqual(withoutCleanup.text, "Helm  Kubernetes")
@@ -32,7 +30,7 @@ final class TextToolsTests: XCTestCase {
             .init(id: "c", canonical: "C language", aliases: ["си"]),
         ])
         let unicodeInput = "🙂 e\u{301}lan C++ C# .NET си"
-        let unicodeResult = try TranscriptNormalizer.normalize(unicodeInput, document: unicodeDocument, profiles: ["default"])
+        let unicodeResult = try TranscriptNormalizer.normalize(unicodeInput, document: unicodeDocument)
         XCTAssertEqual(unicodeResult.text, "🙂 Élan C++ C# .NET C language")
         XCTAssertEqual(unicodeResult.edits.first?.start, 3) // UTF-16 offset after the emoji and space.
         XCTAssertEqual(unicodeResult.edits.first?.length, 5) // Decomposed alias occupies five UTF-16 code units.
@@ -45,14 +43,13 @@ final class TextToolsTests: XCTestCase {
         ])
         let input = "Не ставь хельм. В слове хельмовая нет замены; хельм\nхельм"
 
-        let result = try TranscriptNormalizer.normalize(input, document: document, profiles: ["default"])
+        let result = try TranscriptNormalizer.normalize(input, document: document)
 
         XCTAssertEqual(result.text, "Не ставь Helm. В слове хельмовая нет замены; Helm\nHelm")
 
         let phraseResult = try TranscriptNormalizer.normalize(
             "хельм\ncluster; хельм cluster; Helm cluster",
-            document: document,
-            profiles: ["default"]
+            document: document
         )
         XCTAssertEqual(phraseResult.text, "Helm\ncluster; Helm cluster; Kubernetes cluster")
         XCTAssertEqual(phraseResult.edits.count, 3)
@@ -64,8 +61,7 @@ final class TextToolsTests: XCTestCase {
                 .init(id: "cplusplus", canonical: "C Plus Plus", aliases: ["C++"]),
                 .init(id: "csharp", canonical: "C Sharp", aliases: ["C#"]),
                 .init(id: "dotnet", canonical: "DotNet", aliases: [".NET"]),
-            ]),
-            profiles: ["default"]
+            ])
         )
         XCTAssertEqual(punctuationResult.text, "C language C Plus Plus C Sharp DotNet DotNet. CI/CD")
 
@@ -73,7 +69,6 @@ final class TextToolsTests: XCTestCase {
         let repair = try TranscriptNormalizer.normalize(
             "дай мне три, ой четыре",
             document: repairDocument,
-            profiles: ["default"],
             cleanup: false,
             suggestRepairs: true
         )
@@ -95,7 +90,7 @@ final class TextToolsTests: XCTestCase {
         ]
         for item in repairCases {
             let proposal = try TranscriptNormalizer.normalize(
-                item.input, document: repairDocument, profiles: ["default"], cleanup: false, suggestRepairs: true
+                item.input, document: repairDocument, cleanup: false, suggestRepairs: true
             )
             XCTAssertEqual(proposal.text, item.input)
             XCTAssertTrue(proposal.edits.isEmpty)
@@ -104,7 +99,7 @@ final class TextToolsTests: XCTestCase {
             XCTAssertEqual(proposal.suggestions.first?.replacement, item.replacement)
         }
         let unicodeRepair = try TranscriptNormalizer.normalize(
-            "🙂 три, ой четыре", document: repairDocument, profiles: ["default"], suggestRepairs: true
+            "🙂 три, ой четыре", document: repairDocument, suggestRepairs: true
         )
         XCTAssertEqual(unicodeRepair.suggestions.first?.start, 3) // UTF-16 offset after emoji and space.
 
@@ -122,13 +117,13 @@ final class TextToolsTests: XCTestCase {
         ]
         for input in rejectedRepairs {
             let proposal = try TranscriptNormalizer.normalize(
-                input, document: repairDocument, profiles: ["default"], suggestRepairs: true
+                input, document: repairDocument, suggestRepairs: true
             )
             XCTAssertEqual(proposal.text, input)
             XCTAssertTrue(proposal.suggestions.isEmpty, input)
         }
         let protectedNegation = try TranscriptNormalizer.normalize(
-            "`не три, ой четыре`", document: repairDocument, profiles: ["default"], suggestRepairs: true
+            "`не три, ой четыре`", document: repairDocument, suggestRepairs: true
         )
         XCTAssertTrue(protectedNegation.suggestions.isEmpty)
 
@@ -137,13 +132,13 @@ final class TextToolsTests: XCTestCase {
         ])
         let manyFuzzyMatches = Array(repeating: "kubernetez", count: 64).joined(separator: " ") + " три, ой четыре"
         let capped = try TranscriptNormalizer.normalize(
-            manyFuzzyMatches, document: fuzzyDocument, profiles: ["default"],
+            manyFuzzyMatches, document: fuzzyDocument,
             suggestSimilar: true, suggestRepairs: true
         )
         XCTAssertEqual(capped.suggestions.count, 64)
         let oversizedRepairAnalysis = try TranscriptNormalizer.normalize(
             Array(repeating: "слово", count: 1_001).joined(separator: " ") + " три, ой четыре",
-            document: repairDocument, profiles: ["default"], suggestRepairs: true
+            document: repairDocument, suggestRepairs: true
         )
         XCTAssertTrue(oversizedRepairAnalysis.suggestions.isEmpty)
         XCTAssertTrue(oversizedRepairAnalysis.warnings.contains { $0.contains("Repair suggestions skipped") })
@@ -151,7 +146,6 @@ final class TextToolsTests: XCTestCase {
         let negatedRepair = try TranscriptNormalizer.normalize(
             "не три, ой четыре",
             document: repairDocument,
-            profiles: ["default"],
             suggestRepairs: true
         )
         XCTAssertTrue(negatedRepair.suggestions.isEmpty)
@@ -159,7 +153,6 @@ final class TextToolsTests: XCTestCase {
         let versionNumbers = try TranscriptNormalizer.normalize(
             "версия 1.3 ой 1.4",
             document: repairDocument,
-            profiles: ["default"],
             suggestRepairs: true
         )
         XCTAssertTrue(versionNumbers.suggestions.isEmpty)
@@ -184,7 +177,6 @@ final class TextToolsTests: XCTestCase {
         let result = try TranscriptNormalizer.normalize(
             "кубернетис kubernetez хельмн PostgreSQLdatabase",
             document: document,
-            profiles: ["default"],
             suggestSimilar: true
         )
 
@@ -213,6 +205,25 @@ final class TextToolsTests: XCTestCase {
     func testSaveRejectsExternalByteChangeEvenWithSameRevision() async throws {
         let (directory, url) = try temporaryURL()
         defer { try? FileManager.default.removeItem(at: directory) }
+
+        let legacyURL = directory.appendingPathComponent("legacy.json")
+        let legacyStore = DictionaryStore(url: legacyURL)
+        let legacyBytes = Data(#"{"version":1,"revision":0,"entries":[{"id":"helm","canonical":"Helm","aliases":["хельм"],"profile":"devops","enabled":true,"suggestSimilar":false}]}"#.utf8)
+        try legacyBytes.write(to: legacyURL)
+        let legacy = try await legacyStore.load()
+        XCTAssertNil(legacy.warning)
+        XCTAssertEqual(legacy.document.entries, [.init(id: "helm", canonical: "Helm", aliases: ["хельм"])])
+        let migrated = try await legacyStore.save(legacy.document, expected: legacy.sourceData)
+        let migratedJSON = String(decoding: try XCTUnwrap(migrated.sourceData), as: UTF8.self)
+        XCTAssertFalse(migratedJSON.contains("\"profile\""))
+
+        let collisionURL = directory.appendingPathComponent("legacy-collision.json")
+        let collisionStore = DictionaryStore(url: collisionURL)
+        let legacyCollision = Data(#"{"version":1,"revision":0,"entries":[{"id":"one","canonical":"One","aliases":["shared"],"profile":"devops","enabled":true,"suggestSimilar":false},{"id":"two","canonical":"Two","aliases":["SHARED"],"profile":"infra","enabled":true,"suggestSimilar":false}]}"#.utf8)
+        try legacyCollision.write(to: collisionURL)
+        let collision = try await collisionStore.load()
+        XCTAssertNotNil(collision.warning) // Former profile boundaries no longer permit conflicts.
+
         let store = DictionaryStore(url: url)
         let initial = try await store.save(DictionaryDocument(revision: 2), expected: nil)
         var externallyEdited = initial.document

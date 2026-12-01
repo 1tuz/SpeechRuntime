@@ -26,6 +26,7 @@ struct CLI {
             case "end": try await endStream(arguments)
             case "cancel": try await cancelStream(arguments)
             case "status": try await status()
+            case "dictionary": print(try await DictionaryCLI.run(arguments))
             case "help", "--help", "-h": usage()
             default:
                 FileHandle.standardError.write(Data("unknown command \(command)\n".utf8))
@@ -33,7 +34,8 @@ struct CLI {
                 exit(2)
             }
         } catch {
-            FileHandle.standardError.write(Data("sr: \(error)\n".utf8))
+            let message = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+            FileHandle.standardError.write(Data("sr: \(message)\n".utf8))
             exit(1)
         }
     }
@@ -55,6 +57,7 @@ struct CLI {
           stream <file.wav> --model <name> [--realtime N] [--language ru] [--config k=v]... [--json]
                                          feed a file as a live stream; prints finals with latencies
           status                         one-line machine-readable state for scripts
+          dictionary [--file path]       inspect and edit the local shared spelling dictionary
           sessions                       active stream ids
           end <stream>                   flush trailing audio and wait for the final
           cancel <stream>                drop the stream and its queued work

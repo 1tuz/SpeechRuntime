@@ -84,7 +84,7 @@ Speech Runtime.app/Contents/MacOS/
   sr-worker            # existing worker
   sr-model-prepare     # one-shot setup helper, same wavo/Cargo.lock
   sr-enhance           # enhancement sidecar (LocalVQE backend)
-  sr                   # existing CLI
+  sr                   # CLI; dictionary subcommands are not in the currently released build
 
 ~/Library/Application Support/SpeechRuntime/
   app-config.json      # own config, existing config.json is not overwritten
@@ -152,12 +152,11 @@ captured when files are queued; normalization settings are captured when queued 
 Finder sends files to the app directly; no Automator workflow or separate script installation is
 needed.
 
-Normalization with the shared dictionary is an explicit Finder option. When enabled, enter one
-or more exact dictionary profile names, separated by commas. The app trims and de-duplicates the
-names, checks that there are 1–32 names of 1–64 characters each, and sends the completed batch
-transcript to the authenticated local `POST /v1/text/normalize` endpoint. Finder does not request
-similar-spelling or speech-repair proposals. Non-empty endpoint warnings are shown with a warning
-completion state.
+Normalization with the shared dictionary is an explicit Finder option, off by default. When
+enabled, each completed batch transcript is sent to the authenticated local
+`POST /v1/text/normalize` endpoint and the endpoint uses the global dictionary. Finder does not
+request similar-spelling or speech-repair proposals. Non-empty endpoint warnings are shown with a
+warning completion state.
 
 Audio is decoded with AVFoundation first (`AVAssetReader`, then `AVAudioFile`). Inputs that the
 native readers cannot open use the app's bundled FFmpeg 8.1.3 decoder. Its LGPL-only build has

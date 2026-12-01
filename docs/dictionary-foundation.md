@@ -11,7 +11,7 @@ This is an implementation scaffold, not a measured ASR quality improvement.
   approval of a proposed spelling. It can edit the dictionary with the daemon off.
 - daemon: explicitly requested `POST /v1/text/normalize`. Reloads bounded file
   contents at request boundaries; it does not watch files or load an extra model.
-- client: selects profiles and decides where to display the processed text. It
+- client: explicitly decides whether and where to display the processed text. It
   retains `raw_text` and owns microphone/system separation and meeting records.
 
 The legacy `/v1/text/postprocess` request/response remains unchanged. Existing
@@ -21,7 +21,7 @@ No transcript is silently rewritten on an ASR or streaming route.
 ## Dictionary window
 
 Open **Dictionary / Словарь** from the main panel or the status icon's context menu.
-Search the term list; edit its canonical spelling, recognition variants and profile.
+Search the global term list; edit each term's canonical spelling and recognition variants.
 The whole document is a draft until **Save**. Selection changes retain edits.
 The preview uses this draft, so a rule can be checked before saving.
 
@@ -42,6 +42,72 @@ validated before use. File saving does not write recordings, models, or caches.
 Deletion of the dictionary disables its rules until a file is created again.
 The last-valid copy is in memory only; it is not a hidden permanent backup.
 
+## Offline command-line access
+
+The `sr dictionary` commands use the same `DictionaryStore` and default JSON file
+as the macOS window. They work directly with the file and do not require a running
+daemon or an API token. Unlike the window, each successful add, update, alias
+change or removal is saved immediately; there is no separate CLI draft.
+
+`--file <path>` goes before the subcommand and selects an isolated dictionary file.
+It does not redirect to the default file if the selected file is missing or invalid.
+`--json` is available for `list` and `normalize` output. `path` prints the selected
+file path (the shared default unless `--file` is given); `list` shows every entry;
+`validate` checks the selected file without modifying it. There are no profile flags.
+The older `--profile` option is rejected.
+
+```text
+sr dictionary [--file <path>] path
+sr dictionary [--file <path>] list [--json]
+sr dictionary [--file <path>] add <canonical> [--id <id>] [--alias <value>]...
+sr dictionary [--file <path>] update <id> [--canonical <value>] [--enabled true|false] [--suggest-similar true|false]
+sr dictionary [--file <path>] alias add <id> <value>
+sr dictionary [--file <path>] alias remove <id> <value>
+sr dictionary [--file <path>] remove <id>
+sr dictionary [--file <path>] normalize --text <text> [--suggest-similar] [--suggest-repairs] [--no-cleanup] [--json]
+sr dictionary [--file <path>] validate
+```
+
+```sh
+# Add terms with stable IDs and recognition variants.
+sr dictionary add Helm --id helm --alias хельм --alias хелм
+sr dictionary add Kubernetes --id kubernetes \
+  --alias губернетис --alias Gubernetis --alias кубернетис
+
+# Inspect terms as a person or as JSON.
+sr dictionary list
+sr dictionary list --json
+
+# Preview the same deterministic normalization without changing the dictionary.
+sr dictionary normalize --text "Не удаляй хельм из губернетис"
+sr dictionary normalize --text "Не удаляй хельм из губернетис" --json
+
+# Perform controlled edits and validate the resulting file.
+sr dictionary update kubernetes --canonical Kubernetes
+sr dictionary alias add kubernetes кубернетис
+sr dictionary alias remove kubernetes кубернетис
+sr dictionary remove helm
+sr dictionary validate
+```
+
+`normalize` always uses the global dictionary. Similar-spelling and repair suggestions
+are off unless explicitly requested; `--no-cleanup` disables horizontal-whitespace
+cleanup. This command only previews text and never writes dictionary aliases from
+suggestions.
+
+The first successful mutation creates a missing selected file; listing, path lookup
+and validation do not create it. Mutations validate the full document and use the
+store's exact-byte compare before saving. Invalid JSON and a file changed since it
+was read cause an error; they are never replaced silently. Use `--file` to explore
+or script changes against a throwaway path without touching the shared dictionary.
+
+If the window has unsaved edits, a CLI mutation does not replace that draft. The
+window detects the external write and keeps the draft for review. Saving that stale
+draft then fails the same exact-byte comparison, so reload and reapply the intended
+edits instead of overwriting the CLI result. The `sr` executable is bundled with the
+macOS app, but dictionary subcommands are only in the source of PR 1 and are not in
+the currently released build. CI status applies only to the SHA shown in PR 1.
+
 ### File example
 
 ```json
@@ -53,7 +119,6 @@ The last-valid copy is in memory only; it is not a hidden permanent backup.
       "id": "helm",
       "canonical": "Helm",
       "aliases": ["хельм", "хелм"],
-      "profile": "devops",
       "enabled": true,
       "suggestSimilar": false
     },
@@ -61,7 +126,6 @@ The last-valid copy is in memory only; it is not a hidden permanent backup.
       "id": "kubernetes",
       "canonical": "Kubernetes",
       "aliases": ["кубернетис", "кубернетес", "губернетис"],
-      "profile": "devops",
       "enabled": true,
       "suggestSimilar": true
     }
@@ -73,6 +137,12 @@ Keep IDs stable. `version` is the schema version; `revision` is advanced by the
 window. Manual edits are detected by file content even if the revision is unchanged.
 JSON uses Foundation's existing encoder/decoder; no YAML library or database is added.
 
+Older dictionary files may contain an entry `profile` field. The current model ignores
+that legacy field while reading and omits it on the next save. Enabled terms are checked
+for conflicts across the whole dictionary. Terms that used to coexist only because they
+had different profiles now conflict; validation and mutation report an explicit error
+instead of choosing one silently. Resolve duplicate terms before continuing.
+
 ## Normalization API
 
 The route uses the existing bearer authentication and accepts at most 1 MiB:
@@ -80,16 +150,16 @@ The route uses the existing bearer authentication and accepts at most 1 MiB:
 ```json
 {
   "text": "Не удаляй Хельм из Губернетис",
-  "profiles": ["devops"],
   "cleanup": true,
   "suggest_similar": false,
   "suggest_repairs": false
 }
 ```
 
-`text` and `profiles` are required. An empty profile list applies no dictionary
-rules. `cleanup` defaults to true and only normalizes horizontal whitespace;
-both proposal options default to false. Unknown profiles produce a warning.
+Only `text` is required. All enabled entries are considered globally. `cleanup`
+defaults to true and only normalizes horizontal whitespace; both proposal options
+default to false. Requests that still send the removed `profiles` field are rejected
+with an explicit 400 error. The legacy `/v1/text/postprocess` request is unchanged.
 
 The response contains `raw_text`, `text`, `dictionary_revision`, `dictionary_etag`,
 `edits`, `suggestions` and `warnings`. In the example, `text` becomes
@@ -106,7 +176,8 @@ Only whole aliases/canonical spellings are replaced, without cascading. Longest
 matching phrases win; punctuation and line breaks cannot join two phrase parts.
 URLs, email addresses and recognized code spans are protected. These are bounded
 text heuristics, not a parser for every programming language or shell command.
-Conflicting active rules are rejected instead of choosing one arbitrarily.
+Conflicting enabled rules anywhere in the global dictionary are rejected instead
+of choosing one arbitrarily.
 
 Similarity proposals require both the entry flag and the request flag. Only long
 single-word spellings with a unique target are considered; no proposal rewrites
@@ -153,10 +224,9 @@ proposal offsets refer to the original input.
 
 The macOS app's Finder transcription queue is the first in-repository opt-in path.
 It can send each completed per-file batch transcript to `POST /v1/text/normalize`
-with profile names entered by the user. Names are trimmed, de-duplicated and
-validated (1–32 names, 1–64 characters each) before being sent as a profile array.
-The route's cleanup default is enabled; Finder does not request similar-spelling
-or speech-repair proposals.
+using the one shared dictionary. The normalization toggle is off by default. When
+enabled, Finder uses cleanup and does not request similar-spelling or speech-repair
+proposals. There is no profile selector.
 
 When Finder normalization is enabled, it first atomically saves the unmodified ASR
 result beside the source as `<stem> Raw.txt`. It then verifies that the response's
@@ -178,23 +248,24 @@ unverified.
 ## Validation and continuation
 
 `.github/workflows/text-tools.yml` runs on a GitHub-hosted macOS runner. It executes
-the small text-tools suite, the filtered `TextNormalizationAPITests`, and one app
-build. It does not build Rust/FFmpeg/DMGs, fetch model weights, sign or release an
-app, or run the unrelated daemon/ASR suites. Build products use `$RUNNER_TEMP` and
-are removed. The existing release workflow is unchanged and will still run when
-its own triggers match.
+the text-tools suite, filtered `TextNormalizationAPITests`, `FinderNormalizationTests`
+and `DictionaryCLITests`, then builds the app once. It does not build Rust/FFmpeg/DMGs,
+fetch model weights, sign or release an app, or run unrelated daemon/ASR suites.
+Build products use `$RUNNER_TEMP` and are removed. The existing release workflow is
+unchanged and will still run when its own triggers match.
 
 The focused workflow uses `macos-26-intel` after the arm64 hosted pool failed to
-acquire a runner due to capacity constraints. The seven core and two API tests
-execute on Intel; the single application build uses `--arch arm64`. This checks
-Apple Silicon compilation, not execution on Apple Silicon hardware. It does not
-validate Metal, ANE or any model engine.
+acquire a runner due to capacity constraints. The seven core, two API, three Finder
+and three CLI tests execute on Intel; the single application build uses `--arch
+arm64`. This checks Apple Silicon compilation, not execution on Apple Silicon
+hardware. It does not validate Metal, ANE or any model engine.
 
 Local checks are limited to patch applicability, whitespace and source review;
 all compilation and test execution happens in `text-tools.yml`. The draft PR
-records the tested head SHA, Actions run URL and actual outcomes. The intended
-budget is seven core tests, two API tests and one application build. Read the
-workflow for the exact commands and temporary-directory cleanup.
+records the tested head SHA, Actions run URL and actual outcomes. The current
+workflow covers seven core tests, two API tests, three Finder tests, three CLI tests
+and one application build. Read the workflow for the exact commands and
+temporary-directory cleanup.
 
 The focused checks establish deterministic text and API behavior and compiler
 acceptance. They do not measure ASR accuracy or prove native UI behavior.

@@ -206,8 +206,10 @@ private struct DictionaryWindowView: View {
                                 Text(entry.canonical.isEmpty ? L("dictionary.newTerm") : entry.canonical)
                                     .font(.system(size: 13, weight: .medium)).lineLimit(1)
                                     .help(entry.canonical)
-                                Text(entry.profile.isEmpty ? L("dictionary.profile") : entry.profile)
-                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                if !entry.aliases.isEmpty {
+                                    Text(entry.aliases.joined(separator: " · "))
+                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
                             }
                             Spacer(minLength: 0)
                         }
@@ -327,18 +329,8 @@ private struct DictionaryEntryEditor: View {
                         .accessibilityLabel(L("dictionary.aliases"))
                         Text(L("dictionary.aliases.help")).font(.caption).foregroundStyle(.secondary)
                     }
-                    HStack(alignment: .bottom, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(L("dictionary.profile")).font(.callout.weight(.medium))
-                            TextField("default", text: binding(\.profile)).textFieldStyle(.roundedBorder)
-                                .accessibilityLabel(L("dictionary.profile"))
-                            if model.attemptedSave && entry.profile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                Text(L("dictionary.validation.profile")).font(.caption).foregroundStyle(.red)
-                            }
-                        }
-                        Toggle(L("dictionary.enabled"), isOn: binding(\.enabled))
-                            .toggleStyle(.switch).controlSize(.small).padding(.bottom, 3)
-                    }
+                    Toggle(L("dictionary.enabled"), isOn: binding(\.enabled))
+                        .toggleStyle(.switch).controlSize(.small)
                     DisclosureGroup(L("dictionary.advanced"), isExpanded: $advanced) {
                         VStack(alignment: .leading, spacing: 6) {
                             Toggle(L("dictionary.similar"), isOn: binding(\.suggestSimilar))
@@ -383,8 +375,6 @@ private struct DictionaryPhrasePreview: View {
                 Spacer()
                 if model.previewBusy { ProgressView().controlSize(.mini) }
             }
-            Text(String(format: L("dictionary.preview.profile"), model.previewProfile))
-                .font(.caption).foregroundStyle(.secondary)
             TextField(L("dictionary.preview.input"), text: $model.previewInput, axis: .vertical)
                 .textFieldStyle(.roundedBorder).lineLimit(2...4)
                 .accessibilityLabel(L("dictionary.preview.input"))

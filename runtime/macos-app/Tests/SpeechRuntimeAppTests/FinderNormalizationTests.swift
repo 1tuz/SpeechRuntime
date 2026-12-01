@@ -4,14 +4,9 @@ import XCTest
 @testable import SpeechRuntimeApp
 
 final class FinderNormalizationTests: XCTestCase {
-    func testNormalizationOptionsAreOptInValidatedAndSnapshottedForQueuedJob() throws {
-        XCTAssertEqual(try FinderNormalizationOptions.parse(enabled: false, profileText: ""), .disabled)
-        XCTAssertThrowsError(try FinderNormalizationOptions.parse(enabled: true, profileText: " , devops"))
-        XCTAssertThrowsError(try FinderNormalizationOptions.parse(enabled: true, profileText: (0..<33).map { "p\($0)" }.joined(separator: ",")))
-        XCTAssertThrowsError(try FinderNormalizationOptions.parse(enabled: true, profileText: String(repeating: "p", count: 65)))
-
-        let selected = try FinderNormalizationOptions.parse(enabled: true, profileText: " devops, infra,devops ")
-        XCTAssertEqual(selected.profiles, ["devops", "infra"])
+    func testNormalizationOptionsAreOptInAndSnapshottedForQueuedJob() throws {
+        XCTAssertEqual(FinderNormalizationOptions(enabled: false), .disabled)
+        let selected = FinderNormalizationOptions(enabled: true)
         var job = FinderJob(id: UUID(), source: URL(fileURLWithPath: "/tmp/input.wav"), model: "test-model")
         XCTAssertNil(job.normalizationOptions)
         XCTAssertTrue(job.snapshotNormalizationOptions(selected))
@@ -24,14 +19,14 @@ final class FinderNormalizationTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FinderNormalizationTests-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let options = FinderNormalizationOptions(enabled: true, profiles: ["devops"])
+        let options = FinderNormalizationOptions(enabled: true)
 
         let failedSource = directory.appendingPathComponent("failed.wav")
         try Data([1]).write(to: failedSource)
         let rawText = "raw Kubernetes transcript\n"
         var apiFailure: FinderRawPreservedFailure?
         do {
-            _ = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: failedSource, options: options) { _, _ in
+            _ = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: failedSource, options: options) { _ in
                 throw AppFailure("offline")
             }
         } catch let failure as FinderRawPreservedFailure {
@@ -50,7 +45,7 @@ final class FinderNormalizationTests: XCTestCase {
         try Data("keep".utf8).write(to: existingOutput)
         var collisionFailure: FinderRawPreservedFailure?
         do {
-            _ = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: collisionSource, options: options) { _, _ in
+            _ = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: collisionSource, options: options) { _ in
                 FinderNormalizationResponse(text: "normalized", warnings: [])
             }
         } catch let failure as FinderRawPreservedFailure {
@@ -64,18 +59,18 @@ final class FinderNormalizationTests: XCTestCase {
 
         let successSource = directory.appendingPathComponent("success.wav")
         try Data([3]).write(to: successSource)
-        let successful = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: successSource, options: options) { _, _ in
-            return FinderNormalizationResponse(text: "normalized text\n", warnings: ["Some selected profiles do not exist."])
+        let successful = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: successSource, options: options) { _ in
+            return FinderNormalizationResponse(text: "normalized text\n", warnings: ["Dictionary warning."])
         }
         XCTAssertEqual(successful.rawURL?.lastPathComponent, "success Raw.txt")
         XCTAssertEqual(successful.outputURL.lastPathComponent, "success Transcribed.txt")
         XCTAssertEqual(try String(contentsOf: try XCTUnwrap(successful.rawURL), encoding: .utf8), rawText)
         XCTAssertEqual(try String(contentsOf: successful.outputURL, encoding: .utf8), "normalized text\n")
-        XCTAssertEqual(successful.warnings, ["Some selected profiles do not exist."])
+        XCTAssertEqual(successful.warnings, ["Dictionary warning."])
 
         let plainSource = directory.appendingPathComponent("plain.wav")
         try Data([4]).write(to: plainSource)
-        let unprocessed = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: plainSource, options: .disabled) { _, _ in
+        let unprocessed = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: plainSource, options: .disabled) { _ in
             throw AppFailure("normalizer must not run when opted out")
         }
         XCTAssertNil(unprocessed.rawURL)
@@ -103,7 +98,7 @@ final class FinderNormalizationTests: XCTestCase {
         }
 
         var rejected = false
-        do { _ = try await mismatchedAPI.normalizeText("raw", profiles: ["devops", "infra"]) }
+        do { _ = try await mismatchedAPI.normalizeText("raw") }
         catch { rejected = true }
         XCTAssertTrue(rejected)
         let request = try XCTUnwrap(capture.load())
@@ -112,7 +107,7 @@ final class FinderNormalizationTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
         let body = try XCTUnwrap(request.httpBody)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
-        XCTAssertEqual(object["profiles"] as? [String], ["devops", "infra"])
+        XCTAssertNil(object["profiles"])
         XCTAssertEqual(object["cleanup"] as? Bool, true)
         XCTAssertEqual(object["suggest_similar"] as? Bool, false)
         XCTAssertEqual(object["suggest_repairs"] as? Bool, false)
@@ -122,7 +117,7 @@ final class FinderNormalizationTests: XCTestCase {
             let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
             return (validData, response)
         }
-        let result = try await validAPI.normalizeText("raw", profiles: ["devops"])
+        let result = try await validAPI.normalizeText("raw")
         XCTAssertEqual(result.text, "normalized")
         XCTAssertTrue(result.warnings.isEmpty)
     }

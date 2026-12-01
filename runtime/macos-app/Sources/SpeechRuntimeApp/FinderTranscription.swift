@@ -29,21 +29,8 @@ struct FinderJob: Identifiable {
 
 struct FinderNormalizationOptions: Equatable, Sendable {
     let enabled: Bool
-    let profiles: [String]
 
-    static let disabled = Self(enabled: false, profiles: [])
-
-    static func parse(enabled: Bool, profileText: String) throws -> Self {
-        guard enabled else { return .disabled }
-        let names = profileText.split(separator: ",", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard (1...32).contains(names.count), names.allSatisfy({ !$0.isEmpty && $0.count <= 64 }) else {
-            throw AppFailure(L("finder.error.profiles"))
-        }
-        var seen = Set<String>()
-        let uniqueNames = names.filter { seen.insert($0).inserted }
-        return Self(enabled: true, profiles: uniqueNames)
-    }
+    static let disabled = Self(enabled: false)
 }
 
 struct FinderNormalizationResponse: Sendable {
@@ -140,7 +127,6 @@ final class FinderTranscriptionQueue: ObservableObject {
     @Published private(set) var submissionError: String?
     @Published private(set) var submissionNeedsAccessHelp = false
     @Published var normalizeWithDictionary = false
-    @Published var profileText = "devops"
     private let api: RuntimeAPI
     private var activeID: UUID?
     private var runningTask: Task<Void, Never>?
@@ -184,9 +170,7 @@ final class FinderTranscriptionQueue: ObservableObject {
     func startQueued() {
         submissionError = nil
         submissionNeedsAccessHelp = false
-        let options: FinderNormalizationOptions
-        do { options = try FinderNormalizationOptions.parse(enabled: normalizeWithDictionary, profileText: profileText) }
-        catch { reportSubmissionError(error); return }
+        let options = FinderNormalizationOptions(enabled: normalizeWithDictionary)
         guard queuedCount > 0 else { return }
         for index in jobs.indices where jobs[index].state == .queued && jobs[index].normalizationOptions == nil {
             jobs[index].snapshotNormalizationOptions(options)
@@ -231,10 +215,10 @@ final class FinderTranscriptionQueue: ObservableObject {
                     await self.update(id: job.id, progress: amount, phase: phase)
                 }
                 try Task.checkCancellation()
-                guard let options = job.normalizationOptions else { throw AppFailure(L("finder.error.profiles")) }
-                let files = try await Self.persistTranscript(rawText: rawText, for: job.source, options: options) { text, profiles in
+                guard let options = job.normalizationOptions else { throw AppFailure(L("error.response")) }
+                let files = try await Self.persistTranscript(rawText: rawText, for: job.source, options: options) { text in
                     await self.update(id: job.id, progress: 0.99, phase: .normalizing)
-                    return try await api.normalizeText(text, profiles: profiles)
+                    return try await api.normalizeText(text)
                 }
                 let warningDetail = files.warnings.isEmpty ? "" : files.warnings.joined(separator: "\n") + "\n"
                 let state: FinderJob.State = files.warnings.isEmpty ? .complete : .completeWithWarning
@@ -280,7 +264,7 @@ final class FinderTranscriptionQueue: ObservableObject {
         rawText: String,
         for source: URL,
         options: FinderNormalizationOptions,
-        normalize: @escaping @Sendable (String, [String]) async throws -> FinderNormalizationResponse
+        normalize: @escaping @Sendable (String) async throws -> FinderNormalizationResponse
     ) async throws -> FinderTranscriptFiles {
         guard options.enabled else {
             return FinderTranscriptFiles(rawURL: nil, outputURL: try writeTranscript(rawText, for: source), warnings: [])
@@ -288,7 +272,7 @@ final class FinderTranscriptionQueue: ObservableObject {
         let rawURL = try writeTranscript(rawText, for: source, suffix: "Raw")
         do {
             try Task.checkCancellation()
-            let response = try await normalize(rawText, options.profiles)
+            let response = try await normalize(rawText)
             try Task.checkCancellation()
             let outputURL = try writeTranscript(response.text, for: source)
             return FinderTranscriptFiles(rawURL: rawURL, outputURL: outputURL, warnings: response.warnings)

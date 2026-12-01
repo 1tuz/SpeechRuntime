@@ -187,10 +187,7 @@
 "finder.notification.done" = "Transcription complete";
 "finder.notification.failed" = "Transcription needs attention";
 "finder.normalize.title" = "Normalize with shared dictionary";
-"finder.profiles.label" = "Dictionary profiles (comma-separated)";
-"finder.profiles.help" = "Enter one or more exact profile names from the shared dictionary.";
 "finder.start" = "Start queued jobs";
-"finder.error.profiles" = "Enter 1–32 non-empty profile names, up to 64 characters each.";
 "finder.state.normalizing" = "Applying dictionary normalization";
 "finder.state.warning" = "Completed with warning";
 "finder.notification.warning" = "Transcript saved with a warning";
@@ -213,13 +210,12 @@
 "dictionary.canonical.help" = "The exact spelling to use in the transcript.";
 "dictionary.aliases" = "Recognized variants";
 "dictionary.aliases.help" = "One variant per line. Matching ignores letter case.";
-"dictionary.profile" = "Profile";
 "dictionary.enabled" = "Enabled";
 "dictionary.disabled" = "Disabled";
 "dictionary.advanced" = "Additional options";
 "dictionary.similar" = "Suggest similar spellings";
 "dictionary.similar.help" = "Suggest close matches for long terms. Suggestions are never applied automatically.";
-"dictionary.clientNote" = "Saved rules apply when an application enables this profile. Preview uses the current draft.";
+"dictionary.clientNote" = "The shared dictionary applies when an application opts in. Preview uses the current draft.";
 "dictionary.save" = "Save";
 "dictionary.saved" = "Saved";
 "dictionary.unsaved" = "Unsaved changes";
@@ -248,10 +244,8 @@
 "dictionary.error.tooLarge" = "The dictionary exceeds 1 MiB. Reduce the file size and reload.";
 "dictionary.error.open" = "The dictionary file could not be opened. Check that the file exists and an editor is available.";
 "dictionary.validation.canonical" = "Enter the term's correct spelling.";
-"dictionary.validation.profile" = "Enter a profile name.";
 "dictionary.validation.termLimit" = "Use at most 200 characters and 7 words.";
 "dictionary.preview.title" = "Try a phrase";
-"dictionary.preview.profile" = "Profile: %@";
 "dictionary.preview.input" = "Phrase to check";
 "dictionary.preview.empty" = "The corrected phrase will appear here.";
 "dictionary.preview.limit" = "Use a phrase of at most 4,000 characters.";

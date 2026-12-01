@@ -82,13 +82,12 @@ public struct RuntimeClient: Sendable {
     /// keep their existing contracts; the caller owns whether to display/apply proposals.
     public func normalizeText(
         _ text: String,
-        profiles: [String],
         cleanup: Bool = true,
         suggestSimilar: Bool = false,
         suggestRepairs: Bool = false
     ) async throws -> [String: Any] {
         let body: [String: Any] = [
-            "text": text, "profiles": profiles, "cleanup": cleanup,
+            "text": text, "cleanup": cleanup,
             "suggest_similar": suggestSimilar, "suggest_repairs": suggestRepairs,
         ]
         return try await send("POST", "/v1/text/normalize",

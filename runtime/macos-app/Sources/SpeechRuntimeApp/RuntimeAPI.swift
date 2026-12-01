@@ -72,10 +72,9 @@ actor RuntimeAPI {
         }
         throw AppFailure(L("error.response"))
     }
-    func normalizeText(_ rawText: String, profiles: [String]) async throws -> FinderNormalizationResponse {
+    func normalizeText(_ rawText: String) async throws -> FinderNormalizationResponse {
         let data = try await send("/v1/text/normalize", body: [
             "text": rawText,
-            "profiles": profiles,
             "cleanup": true,
             "suggest_similar": false,
             "suggest_repairs": false,

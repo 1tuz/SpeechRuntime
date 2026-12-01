@@ -4,13 +4,12 @@ public struct DictionaryEntry: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var canonical: String
     public var aliases: [String]
-    public var profile: String
     public var enabled: Bool
     public var suggestSimilar: Bool
 
-    public init(id: String, canonical: String, aliases: [String], profile: String = "default", enabled: Bool = true, suggestSimilar: Bool = false) {
+    public init(id: String, canonical: String, aliases: [String], enabled: Bool = true, suggestSimilar: Bool = false) {
         self.id = id; self.canonical = canonical; self.aliases = aliases
-        self.profile = profile; self.enabled = enabled; self.suggestSimilar = suggestSimilar
+        self.enabled = enabled; self.suggestSimilar = suggestSimilar
     }
 }
 
@@ -25,9 +24,9 @@ public struct DictionaryDocument: Codable, Equatable, Sendable {
 
     public static var starter: Self {
         Self(entries: [
-            .init(id: "helm", canonical: "Helm", aliases: ["хельм", "хелм"], profile: "devops"),
-            .init(id: "kubernetes", canonical: "Kubernetes", aliases: ["губернетис", "кубернетис", "кубернетес"], profile: "devops"),
-            .init(id: "kubectl", canonical: "kubectl", aliases: ["кубектл", "куб контрол"], profile: "devops"),
+            .init(id: "helm", canonical: "Helm", aliases: ["хельм", "хелм"]),
+            .init(id: "kubernetes", canonical: "Kubernetes", aliases: ["губернетис", "кубернетис", "кубернетес"]),
+            .init(id: "kubectl", canonical: "kubectl", aliases: ["кубектл", "куб контрол"]),
         ])
     }
 
@@ -36,11 +35,10 @@ public struct DictionaryDocument: Codable, Equatable, Sendable {
         guard revision >= 0 else { throw DictionaryError.invalid("revision must be non-negative") }
         guard entries.count <= 1000 else { throw DictionaryError.invalid("at most 1000 entries are allowed") }
         var ids = Set<String>()
-        var profileTerms: [String: [String: String]] = [:]
+        var terms: [String: String] = [:]
         var termCount = 0
         for entry in entries {
             guard !entry.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, entry.id.count <= 64, ids.insert(entry.id).inserted else { throw DictionaryError.invalid("entry IDs must be unique, non-blank, and at most 64 characters") }
-            guard !entry.profile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, entry.profile.count <= 64 else { throw DictionaryError.invalid("profile must be non-blank and at most 64 characters") }
             guard Self.validTerm(entry.canonical) else { throw DictionaryError.invalid("canonical terms must contain 1–200 characters, at most 7 words, and no control characters") }
             for alias in entry.aliases {
                 guard Self.validTerm(alias) else { throw DictionaryError.invalid("aliases must contain 1–200 characters, at most 7 words, and no control characters") }
@@ -52,12 +50,10 @@ public struct DictionaryDocument: Codable, Equatable, Sendable {
                     let key = Self.key(term)
                     guard !key.isEmpty else { throw DictionaryError.invalid("terms must contain a letter or digit") }
                     guard term.unicodeScalars.contains(where: { $0.properties.isAlphabetic || $0.properties.numericType != nil }) else { throw DictionaryError.invalid("terms must contain a letter or digit") }
-                    var owners = profileTerms[entry.profile, default: [:]]
-                    if let owner = owners[key], owner != entry.id {
-                        throw DictionaryError.invalid("conflicting terms in profile \(entry.profile)")
+                    if let owner = terms[key], owner != entry.id {
+                        throw DictionaryError.invalid("conflicting terms across dictionary entries")
                     }
-                    owners[key] = entry.id
-                    profileTerms[entry.profile] = owners
+                    terms[key] = entry.id
                 }
             }
         }
