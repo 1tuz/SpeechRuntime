@@ -94,6 +94,35 @@ final class AudioNormalizerTests: XCTestCase {
         }
     }
 
+    func testLongStreamFlushesTheCompleteResampledTail() throws {
+        let sampleRate = 48_000
+        let seconds = 95
+        let inputFrames = sampleRate * seconds
+        let format = try XCTUnwrap(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: Double(sampleRate),
+            channels: 1,
+            interleaved: true
+        ))
+        let normalizer = try AudioNormalizer(inputFormat: format)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8_192))
+        let channel = try XCTUnwrap(buffer.mutableAudioBufferList.pointee.mBuffers.mData)
+            .assumingMemoryBound(to: Float.self)
+        var producedFrames = 0
+        var consumedFrames = 0
+        while consumedFrames < inputFrames {
+            let count = min(8_192, inputFrames - consumedFrames)
+            buffer.frameLength = AVAudioFrameCount(count)
+            for index in 0..<count { channel[index] = 0.2 }
+            producedFrames += try normalizer.append(buffer).count
+            consumedFrames += count
+        }
+        producedFrames += try normalizer.finish().count
+
+        XCTAssertEqual(producedFrames, seconds * 16_000,
+                       "finish must drain the converter so the canonical stream reaches the source duration")
+    }
+
     func testRejectsFormatChangeAndInputAfterFinish() throws {
         let inputFormat = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false))
         let changedFormat = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44_100, channels: 1, interleaved: false))

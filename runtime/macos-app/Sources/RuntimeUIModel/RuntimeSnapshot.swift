@@ -22,8 +22,8 @@ public struct RuntimeSnapshot: Decodable, Sendable {
         uptime = try values.decodeIfPresent(Double.self, forKey: .uptime)
         memory = try values.decodeIfPresent(Memory.self, forKey: .memory)
         worker = try values.decodeIfPresent(Worker.self, forKey: .worker)
-        // Legacy daemons have no selection field. Explicit null in the new
-        // contract means no default, so it must not select Parakeet silently.
+        // Legacy daemons have no selection field. Preserve their historical
+        // Parakeet default; explicit null in the new contract stays unselected.
         if values.contains(.defaultModel) {
             defaultModel = try values.decodeIfPresent(String.self, forKey: .defaultModel)
         } else {
@@ -84,12 +84,14 @@ public enum ModelSpec {
 
 /// The published Q8 artifact is pinned by URL, size and SHA-256.
 public enum GigaamModelSpec {
-    public static let id = "gigaam-v4-rnnt"
-    public static let filename = "gigaam-v4-rnnt-e2e.gguf"
-    public static let architecture = "gigaam_v4"
-    public static let expectedBytes: Int64 = 277_161_120
-    public static let sha256 = "84a20c7b77124813ebaf301488730bc43e72c4c981d2ac6f6dcb6dfffc292abb"
-    public static let downloadURL = URL(string: "https://github.com/1tuz/SpeechRuntime/releases/download/model-gigaam-v4-q8/gigaam-v4-rnnt-e2e-q8.gguf")!
+    public static let id = "gigaam"
+    public static let filename = "gigaam-v3-e2e-rnnt-Q8_0.gguf"
+    public static let architecture = "gigaam"
+    public static let repository = "handy-computer/gigaam-v3-e2e-rnnt-gguf"
+    public static let revision = "3efd5b39882ceadca5570a8fb9fa1a2c801d6d6d"
+    public static let expectedBytes: Int64 = 273_724_832
+    public static let sha256 = "78d63b47723b7f8d78c6113a6ef983b5a86e2a86f6c273e1f5cb6967b1c4467a"
+    public static let downloadURL = URL(string: "https://huggingface.co/\(repository)/resolve/\(revision)/\(filename)")!
     public static func matchesPublishedAsset(size: Int64, sha256: String) -> Bool {
         size == expectedBytes && sha256 == self.sha256
     }
@@ -123,8 +125,8 @@ public enum RuntimeFiles {
     }
     public static func modelConfig(path: String, idleSeconds: Int = 900) -> [String: Any] {
         ["port": 8477, "idleUnloadSeconds": idleSeconds, "batchChunkMs": 10_000,
-         "defaultModel": ModelSpec.id,
-         "models": [ModelSpec.id: ["path": path, "backend": "ane", "languages": ["ru", "en"]]]]
+         "defaultModel": GigaamModelSpec.id,
+         "models": [GigaamModelSpec.id: ["path": path, "backend": "ane", "languages": ["ru"]]]]
     }
 
     /// Update managed paths only when adding an entry. Preserve per-model
@@ -141,7 +143,8 @@ public enum RuntimeFiles {
         }
         result["models"] = models
         if result["defaultModel"] == nil {
-            if models[ModelSpec.id] != nil { result["defaultModel"] = ModelSpec.id }
+            if models[GigaamModelSpec.id] != nil { result["defaultModel"] = GigaamModelSpec.id }
+            else if models[ModelSpec.id] != nil { result["defaultModel"] = ModelSpec.id }
             else { result["defaultModel"] = NSNull() }
         }
         return result

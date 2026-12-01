@@ -4,10 +4,12 @@ import XCTest
 
 final class RuntimeUIModelTests: XCTestCase {
     func testGigaamDownloadIntegrityRequiresExactSizeAndDigest() {
-        XCTAssertTrue(GigaamModelSpec.matchesPublishedAsset(size: 277_161_120, sha256: "84a20c7b77124813ebaf301488730bc43e72c4c981d2ac6f6dcb6dfffc292abb"))
-        XCTAssertFalse(GigaamModelSpec.matchesPublishedAsset(size: 277_161_119, sha256: "84a20c7b77124813ebaf301488730bc43e72c4c981d2ac6f6dcb6dfffc292abb"))
+        XCTAssertEqual(GigaamModelSpec.id, "gigaam")
+        XCTAssertEqual(GigaamModelSpec.architecture, "gigaam")
+        XCTAssertTrue(GigaamModelSpec.matchesPublishedAsset(size: 273_724_832, sha256: "78d63b47723b7f8d78c6113a6ef983b5a86e2a86f6c273e1f5cb6967b1c4467a"))
+        XCTAssertFalse(GigaamModelSpec.matchesPublishedAsset(size: 273_724_831, sha256: GigaamModelSpec.sha256))
         XCTAssertFalse(GigaamModelSpec.matchesPublishedAsset(size: 277_161_120, sha256: String(repeating: "0", count: 64)))
-        XCTAssertTrue(GigaamModelSpec.downloadURL.absoluteString.contains("/model-gigaam-v4-q8/"))
+        XCTAssertTrue(GigaamModelSpec.downloadURL.absoluteString.contains("/3efd5b39882ceadca5570a8fb9fa1a2c801d6d6d/"))
     }
 
     func testCPUFirstSampleAndRestartAreUnknown() {
@@ -53,12 +55,14 @@ final class RuntimeUIModelTests: XCTestCase {
         XCTAssertNil(roundtrip["UserName"])
         XCTAssertEqual((roundtrip["KeepAlive"] as? [String: Bool])?["SuccessfulExit"], false)
     }
-    func testDefaultContainsOnlyParakeetAndNoLanguageHint() {
+    func testFreshModelConfigDefaultsToGigaamV3() {
         let config = RuntimeFiles.modelConfig(path: "/test/model.gguf")
         let models = config["models"] as? [String: [String: Any]]
         XCTAssertEqual(models?.count, 1)
-        XCTAssertEqual(models?[ModelSpec.id]?["backend"] as? String, "ane")
-        XCTAssertNil(models?[ModelSpec.id]?["language"])
+        XCTAssertEqual(config["defaultModel"] as? String, GigaamModelSpec.id)
+        XCTAssertEqual(models?[GigaamModelSpec.id]?["path"] as? String, "/test/model.gguf")
+        XCTAssertEqual(models?[GigaamModelSpec.id]?["backend"] as? String, "ane")
+        XCTAssertEqual(models?[GigaamModelSpec.id]?["languages"] as? [String], ["ru"])
     }
     func testModelRevisionIsPinned() {
         XCTAssertEqual(ModelSpec.revision.count, 40)
@@ -69,7 +73,7 @@ final class RuntimeUIModelTests: XCTestCase {
         let existing: [String: Any] = [
             "defaultModel": GigaamModelSpec.id,
             "models": [ModelSpec.id: ["path": "/custom/parakeet.gguf", "backend": "cpu"],
-                       GigaamModelSpec.id: ["path": "/local/v4.gguf", "backend": "gpu"]],
+                       GigaamModelSpec.id: ["path": "/local/v3.gguf", "backend": "ane"]],
             "tts": ["binary": "/tts"], "diarization": ["backend": "cpu"], "batchChunkMs": 8000,
         ]
         let merged = RuntimeFiles.mergingModelConfig(existing, parakeetPath: "/managed/parakeet.gguf", idleSeconds: 300)
@@ -82,13 +86,23 @@ final class RuntimeUIModelTests: XCTestCase {
         XCTAssertEqual((merged["tts"] as? [String: String])?["binary"], "/tts")
         XCTAssertEqual((merged["diarization"] as? [String: String])?["backend"], "cpu")
     }
+    func testConfigMergePreservesExplicitNoDefault() {
+        let merged = RuntimeFiles.mergingModelConfig(["defaultModel": NSNull()], parakeetPath: nil, idleSeconds: 300)
+        XCTAssertTrue(merged["defaultModel"] is NSNull)
+    }
     func testHealthUsesSelectedModelAndRespectsExplicitNoDefault() throws {
-        let data = Data(#"{"ok":true,"default_model":"gigaam-v4-rnnt","worker":{"models":[{"model":"parakeet-ultra","loaded":true},{"model":"gigaam-v4-rnnt","loaded":false}]}}"#.utf8)
+        let data = Data(#"{"ok":true,"default_model":"gigaam","worker":{"models":[{"model":"parakeet-ultra","loaded":true},{"model":"gigaam","loaded":false}]}}"#.utf8)
         let snapshot = try JSONDecoder().decode(RuntimeSnapshot.self, from: data)
         XCTAssertEqual(snapshot.selectedModel?.model, GigaamModelSpec.id)
         XCTAssertFalse(snapshot.modelLoaded)
         let none = try JSONDecoder().decode(RuntimeSnapshot.self, from: Data(#"{"ok":true,"default_model":null,"worker":{"models":[{"model":"parakeet-ultra","loaded":true}]}}"#.utf8))
         XCTAssertNil(none.selectedModel)
+    }
+
+    func testLegacyHealthWithoutDefaultKeepsLegacyParakeetDefault() throws {
+        let snapshot = try JSONDecoder().decode(RuntimeSnapshot.self, from: Data(#"{"ok":true,"worker":{"models":[{"model":"gigaam","loaded":true}]}}"#.utf8))
+        XCTAssertEqual(snapshot.defaultModel, ModelSpec.id)
+        XCTAssertNil(snapshot.selectedModel)
     }
 }
 

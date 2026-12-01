@@ -112,19 +112,41 @@ public final class AudioNormalizer {
 
         var providedInput = false
         var conversionError: NSError?
-        let status = converter.convert(to: output, error: &conversionError) { _, inputStatus in
-            if !providedInput, let input {
-                providedInput = true
-                inputStatus.pointee = .haveData
-                return input
+        var result: [Float] = []
+        var status: AVAudioConverterOutputStatus
+        var madeProgress = false
+        repeat {
+            let inputWasProvided = providedInput
+            output.frameLength = 0
+            conversionError = nil
+            status = converter.convert(to: output, error: &conversionError) { _, inputStatus in
+                if !providedInput, let input {
+                    providedInput = true
+                    inputStatus.pointee = .haveData
+                    return input
+                }
+                inputStatus.pointee = endOfStream ? .endOfStream : .noDataNow
+                return nil
             }
-            inputStatus.pointee = endOfStream ? .endOfStream : .noDataNow
-            return nil
-        }
-        if status == .error {
-            throw conversionError ?? RuntimeError.message("audio conversion failed")
-        }
-        return try Self.samples(from: output)
+            if status == .error {
+                throw conversionError ?? RuntimeError.message("audio conversion failed")
+            }
+            let produced = Int(output.frameLength)
+            if produced > 0 {
+                result += try Self.samples(from: output)
+                madeProgress = true
+            }
+            if !inputWasProvided, providedInput {
+                madeProgress = true
+            }
+            if !endOfStream, status == .inputRanDry, providedInput { break }
+            if endOfStream, status == .endOfStream { break }
+            guard madeProgress else {
+                throw RuntimeError.message("audio converter stopped before draining input")
+            }
+            madeProgress = false
+        } while true
+        return result
     }
 
     private static func samples(from buffer: AVAudioPCMBuffer) throws -> [Float] {

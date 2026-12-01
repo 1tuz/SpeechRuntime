@@ -102,39 +102,16 @@ struct FinderFileAccessFailure: LocalizedError {
     var errorDescription: String? { String(format: L("finder.error.access"), filename) }
 }
 
-/// Keeps only the overlap comparison window in memory; full transcript chunks are
-/// joined once at the end instead of reparsing the whole transcript per media window.
 struct FinderTranscriptAccumulator {
     private var chunks: [String] = []
-    private var suffix: [(text: String, normalized: String)] = []
-    private let suffixLimit = 24
 
     mutating func append(_ next: String) {
-        let words = next.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !words.isEmpty else { return }
-        let limit = min(suffix.count, words.count, suffixLimit)
-        var overlap = 0
-        if limit > 0 {
-            for count in stride(from: limit, through: 1, by: -1) {
-                if suffix.suffix(count).map(\.normalized) == words.prefix(count).map(Self.normalized) {
-                    overlap = count
-                    break
-                }
-            }
-        }
-        let tail = Array(words.dropFirst(overlap))
-        if !tail.isEmpty { chunks.append(tail.joined(separator: " ")) }
-        for word in words {
-            suffix.append((word, Self.normalized(word)))
-            if suffix.count > suffixLimit { suffix.removeFirst(suffix.count - suffixLimit) }
-        }
+        let chunk = next.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !chunk.isEmpty else { return }
+        chunks.append(chunk)
     }
 
     var text: String { chunks.joined(separator: " ") }
-
-    private static func normalized(_ word: String) -> String {
-        word.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
-    }
 }
 
 struct FinderWindowBuffer {
@@ -162,7 +139,9 @@ final class FinderTranscriptionQueue: ObservableObject {
     static let maximumQueuedFiles = 16
     static let maximumHistory = 100
     static let windowFrames = 30 * 16_000
-    static let overlapFrames = 2 * 16_000
+    // Text-only replies cannot distinguish repeated speech from duplicated overlap.
+    // Keep Finder windows contiguous so repeated lyrics are never removed as duplicates.
+    static let overlapFrames = 0
 
     @Published private(set) var jobs: [FinderJob] = []
     @Published private(set) var submissionError: String?
@@ -463,9 +442,9 @@ final class FinderTranscriptionQueue: ObservableObject {
         }
     }
 
-    private static func process(job: FinderJob, api: RuntimeAPI,
-                                modelResident: (@Sendable () async -> Bool?)? = nil,
-                                progress: @escaping @Sendable (Double, FinderJob.State) async -> Void) async throws -> String {
+    static func process(job: FinderJob, api: RuntimeAPI,
+                        modelResident: (@Sendable () async -> Bool?)? = nil,
+                        progress: @escaping @Sendable (Double, FinderJob.State) async -> Void) async throws -> String {
         var windows = FinderWindowBuffer(windowFrames: windowFrames, overlapFrames: overlapFrames)
         var transcript = FinderTranscriptAccumulator()
         var normalizer: AudioNormalizer?

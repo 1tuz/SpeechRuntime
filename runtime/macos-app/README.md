@@ -15,7 +15,7 @@ The existing Swift daemon, Rust worker, endpoints and inference implementation r
 - Two-second resource updates while visible; ten-second state checks while hidden. No continuous animation.
 - User-session `launchd` service independent from UI lifetime; no root or privileged helper.
 - Explicit login opt-in through `SMAppService.mainApp`, reflecting the OS's real approval status.
-- Parakeet Ultra Q8_0 as the only model in the application's generated configuration.
+- GigaAM v3 e2e RNNT Q8_0 as the primary model; Parakeet Ultra Q8_0 remains available.
 - Pinned model download, streaming progress, publisher LFS SHA-256 verification, cached receipt,
   reuse of an existing matching Hugging Face cache, and a bundled wavo preparation helper.
 - Bundled **sr-enhance** sidecar: the LocalVQE enhancement backend (noise, reverb
@@ -90,6 +90,7 @@ Speech Runtime.app/Contents/MacOS/
   app-config.json      # own config, existing config.json is not overwritten
   token                # existing local API credential, never shown/copied by UI
   Models/parakeet-ultra-Q8_0.gguf
+  Models/gigaam-v3-e2e-rnnt-Q8_0.gguf
   parakeet-receipt.json
   OptionalModels/forced-alignment-gigaam-multilingual-large-ctc-Q8_0.gguf
   OptionalModels/local-vqe/localvqe-v1.3-4.8M-16ms.mlmodelc/
@@ -160,8 +161,8 @@ the SpeechCast style) centered horizontally in the upper third of the screen, al
 collapsed pill is one line — *Transcribing · files: N · P%* — with a thin progress strip; clicking
 it expands a card with the current file featured large (name, own progress, phase) and the
 remaining files in a compact list (status, cancel per file; "and N more" beyond six). A file goes
-through queued, checking the service, loading the model (only when the model is not in memory yet:
-the first request pays its cold load, about 30 s on the Neural Engine for GigaAM), reading audio,
+through queued, checking the service, loading the model (only when the model is not in memory yet;
+first-time Neural Engine compilation can add a separate delay), reading audio,
 transcribing, applying the dictionary, then complete, failed or cancelled. The close button in the
 expanded card only hides the pill while jobs keep running; **Cancel all jobs** stops the queue. A
 clean queue auto-dismisses the pill after 8 seconds, a failed one keeps it open. One summary macOS
@@ -189,7 +190,14 @@ network, GPL, nonfree, FFplay, FFprobe, and unrelated codec support disabled. Th
 archive, SHA-256, LGPL text, and configure arguments are shipped under
 `Contents/Resources/ThirdParty/FFmpeg/`. The decoder streams float PCM through bounded buffers;
 the shared `AudioNormalizer` performs resampling and mono conversion. ASR requests use batch
-priority and 30-second windows with a 2-second overlap so they do not claim interactive priority.
+priority and consecutive 30-second windows so they do not claim interactive priority.
+The final partial window is submitted too. Responses are appended without guessing which repeated
+words are duplicates. Earlier builds overlapped Finder windows by two seconds, then removed matching
+text prefixes of up to 24 words; a repeated chorus could lose every occurrence after the first.
+Finder no longer overlaps its requests or removes repeated phrases. The worker still splits each
+batch request internally with a short overlap; duplicate words at those boundaries and word accuracy
+at Finder window boundaries need further evaluation. Internal response line breaks are preserved;
+the app does not infer semantic paragraphs. The original song is still needed for a direct retest.
 Each ASR HTTP request has a 600-second ceiling, above the worker's 565-second load/transcription budget.
 HTTP 429/503 responses are retried at most twice using `Retry-After` capped at 5 seconds; retrying reuses
 the same in-memory PCM, model, and request body. Cancellation interrupts either the wait or active request;
@@ -230,22 +238,78 @@ power for as long as the service is on; the setting text says so. Changing the s
 never restarts the service or unloads a model — the shorter timeout returns at the next service
 start, matching how the idle-time picker already behaves.
 
-### GigaAM-v4 RNN-T
+### GigaAM v3 e2e RNNT Q8
 
-Only the published Q8 asset is a verified install: `gigaam-v4-rnnt-e2e-q8.gguf`, 277,161,120
-bytes, SHA-256 `84a20c7b77124813ebaf301488730bc43e72c4c981d2ac6f6dcb6dfffc292abb`, from the
-`model-gigaam-v4-q8` pre-release (228 F32 and 129 Q8_0 tensors; the published asset keeps F32 for
-part of the weights by design). The app stores it as `Models/gigaam-v4-rnnt-e2e.gguf`.
+The app restores the original model ID `gigaam`, architecture `gigaam`, rather than treating
+GigaAM v4 as an upgrade. Its pinned artifact is `gigaam-v3-e2e-rnnt-Q8_0.gguf` from
+`handy-computer/gigaam-v3-e2e-rnnt-gguf`; revision, size and digest are defined in
+[`GigaamModelSpec`](Sources/RuntimeUIModel/RuntimeSnapshot.swift). Model provenance is recorded in
+[`SOURCES.md`](SOURCES.md).
 
-An install is verified by its receipt (source `published-q8-native-validated`, pinned size and
-SHA-256, file size and modification time matching the receipt) **and** by the GGUF header of the
-file on disk: it must have Q8_0 tensors and the pinned size. Earlier builds accepted a receipt
-with source `local-native-validated` at any size, which let a manually imported F16 export pass as
-verified. Such an install is now reported as *F16 · size* with the note *Q8 available · smaller and
-faster*, an **Update to Q8** button appears next to the model, and turning the service on with that
-model selected asks for the update first. **Update to Q8** downloads and verifies the published
-asset beside the old file, validates it with the native engine, and only then swaps the files; the
-previous file is moved back if anything fails, and the service must be stopped.
+The old v4 F16 file and its receipt are separate artifacts and do not verify a v3 installation.
+Installing v3 does not overwrite that file. The native inspector validates the architecture and
+reports the corresponding model ID. Download verification still checks the pinned size and
+SHA-256 before publishing the file. The runtime must be stopped before changing installed models.
+
+### Restoration checks: 0.4.17, 2026-12-01
+
+The repeated-lyrics regression failed on the previous stitcher: four identical responses became
+one. It now preserves all four responses and their internal line breaks. The resampled 95-second
+fixture also exposed a truncated converter tail: the final request sometimes contained 79,355
+frames instead of 80,000. `AudioNormalizer` now drains buffered conversion output before returning;
+three fresh Finder test processes and a separate acceptance run each emitted exactly
+`480000 + 480000 + 480000 + 80000` canonical frames. No padding or relaxed duration assertion was used.
+
+Focused checks (the full suite runs in GitHub Actions):
+
+```bash
+rtk swift test --package-path runtime/daemon --filter AudioNormalizerTests
+rtk swift test --package-path runtime/macos-app --filter 'RuntimeUIModelTests|GigaamReceiptTests|GGUFHeaderTests'
+rtk swift test --package-path runtime/macos-app --filter FinderTranscriptionTests
+```
+
+Native v3 validation used the pinned original GGUF, the release worker, the installed daemon
+binary and an isolated configuration on port 18777. A synthesized Russian recording of 108.595
+seconds retained its spoken final marker in batch and interactive requests. ANE preparation took
+9.3 seconds; the first request with the model not resident took 8.823 seconds; subsequent batch
+and interactive requests took 0.492 and 0.460 seconds. These are measurements of one synthetic
+recording, not quality scores or a guarantee for songs. Batch output can still repeat words at
+the worker's internal overlap boundaries.
+
+The opt-in Finder integration test accepts `SR_FINDER_AUDIO_PATH`, `SR_FINDER_MODEL` and
+`SR_FINDER_EXPECTED_TAIL`. For the measured recording, the spoken final sentence was
+«Фиолетовый корабль завершает длинную проверку». The live v4 Finder pipeline also retained that
+marker (1.91 seconds in the debug test build).
+
+The installed **0.4.17, build 22** app was then checked through the real Finder context menu
+on the same 108.595-second recording. With GigaAM v3 selected and resident on the Neural Engine,
+the service produced both `Raw.txt` and `Transcribed.txt` beside the source. Both contained the
+final spoken marker and all twelve occurrences of the repeated phrase «скорость обработки звука»;
+both had mode `0600`, and the source file's SHA-256 stayed unchanged. The panel showed GigaAM v3
+as the default, with no row trash button or v4 upgrade promotional text. Bundle signature verification
+and the packaged-resource self-check passed. The original song and human-scored song accuracy were
+not part of this check.
+
+To regenerate that fixture on the test Mac with its already installed Milena voice and FFmpeg:
+
+```bash
+rtk python3 - <<'PY'
+from pathlib import Path
+p = Path('/tmp/sr-asr-restore')
+p.mkdir(exist_ok=True)
+text = 'Начало проверки. Сегодня мы проверяем локальное распознавание русской речи. '
+text += ('Сервис должен обработать всю запись и сохранить слова после каждой паузы. '
+         'Мы проверяем работу приложения и скорость обработки звука. ') * 12
+text += 'Последняя фраза. Фиолетовый корабль завершает длинную проверку.'
+(p / 'speech.txt').write_text(text)
+PY
+rtk say -v 'Milena (Русский (Россия))' -r 180 -f /tmp/sr-asr-restore/speech.txt -o /tmp/sr-asr-restore/speech.aiff
+rtk ffmpeg -nostdin -hide_banner -loglevel error -i /tmp/sr-asr-restore/speech.aiff -ar 16000 -ac 1 -c:a pcm_f32le /tmp/sr-asr-restore/speech.wav -y
+SR_FINDER_AUDIO_PATH=/tmp/sr-asr-restore/speech.wav SR_FINDER_MODEL=gigaam \
+  rtk swift test --package-path runtime/macos-app --filter FinderTranscriptionTests.testLiveLongAudioFinderPipelineWhenOptedIn
+```
+
+The following checks describe the earlier **0.4.16/v4** build, not the restored v3 model.
 
 Validation on the installed app (2026-12-01, macOS 27.2, Apple Silicon):
 

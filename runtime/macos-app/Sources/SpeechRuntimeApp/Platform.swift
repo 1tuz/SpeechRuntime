@@ -76,7 +76,7 @@ enum AppPaths {
     static let agent = support.appendingPathComponent("com.speechruntime.agent.plist")
     static let log = support.appendingPathComponent("daemon.log")
     static let receipt = support.appendingPathComponent("parakeet-receipt.json")
-    static let gigaamReceipt = support.appendingPathComponent("gigaam-v4-receipt.json")
+    static let gigaamReceipt = support.appendingPathComponent("gigaam-receipt.json")
     static let label = "com.speechruntime.agent"
     static var binaryDirectory: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS") }
     static func executable(_ name: String) -> URL { binaryDirectory.appendingPathComponent(name) }
@@ -104,11 +104,11 @@ enum AppPaths {
     static var selectedModelID: String? {
         guard let object = try? readConfiguration() else { return nil }
         if object.keys.contains("defaultModel") { return object["defaultModel"] as? String }
-        return ModelSpec.id // Existing installations and first start retain Parakeet.
+        return GigaamModelSpec.id
     }
     static func modelBackend(_ model: String) -> String {
         let models = (try? readConfiguration())?["models"] as? [String: [String: Any]]
-        let backend = models?[model]?["backend"] as? String ?? (model == ModelSpec.id ? "ane" : "gpu")
+        let backend = models?[model]?["backend"] as? String ?? ([ModelSpec.id, GigaamModelSpec.id].contains(model) ? "ane" : "gpu")
         return backend == "metal" ? "gpu" : backend
     }
     static func writeConfigObject(_ object: [String: Any]) throws {
@@ -122,18 +122,31 @@ enum AppPaths {
         try writeConfigObject(object)
     }
     static func registerGigaam(idleSeconds: Int) throws {
-        var object = RuntimeFiles.mergingModelConfig(try readConfiguration(), parakeetPath: nil, idleSeconds: idleSeconds)
+        let existing = try readConfiguration()
+        var object = RuntimeFiles.mergingModelConfig(existing, parakeetPath: nil, idleSeconds: idleSeconds)
         var models = object["models"] as? [String: Any] ?? [:]
         var entry = models[GigaamModelSpec.id] as? [String: Any] ?? [:]
         entry["path"] = gigaamModel.path
-        if entry["backend"] == nil { entry["backend"] = "gpu" }
-        if entry["languages"] == nil { entry["languages"] = ["ru", "en"] }
+        if entry["backend"] == nil { entry["backend"] = "ane" }
+        if entry["languages"] == nil { entry["languages"] = ["ru"] }
         if entry["notes"] == nil {
-            entry["notes"] = "Local e2e export validated by sr-model-inspect; see receipt for SHA-256"
+            entry["notes"] = "GigaAM v3 E2E RNN-T Q8_0; MIT"
         }
         models[GigaamModelSpec.id] = entry
         object["models"] = models
+        if !existing.keys.contains("defaultModel"),
+           let preferred = defaultModelAfterGigaamInstall(nil) {
+            object["defaultModel"] = preferred
+        } else if let current = existing["defaultModel"] as? String,
+                  let preferred = defaultModelAfterGigaamInstall(current) {
+            object["defaultModel"] = preferred
+        }
         try writeConfigObject(object)
+    }
+    static func defaultModelAfterGigaamInstall(_ current: String?) -> String? {
+        guard let current else { return GigaamModelSpec.id }
+        if current == ModelSpec.id || current == "gigaam-v4-rnnt" { return GigaamModelSpec.id }
+        return current
     }
     static func selectModel(_ model: String) throws {
         var object = try readConfiguration()

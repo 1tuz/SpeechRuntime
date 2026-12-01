@@ -331,10 +331,17 @@ pub fn parse_backend(value: Option<&str>) -> Result<Backend, String> {
 
 /// Protect the stable v4 model ID from a renamed v3 GGUF or another family.
 fn check_model_identity(model_name: &str, architecture: &str) -> Result<(), String> {
+    if model_name == "gigaam" && architecture != "gigaam" {
+        return Err(format!("gigaam requires gigaam weights, got {architecture}"));
+    }
     if model_name == "gigaam-v4-rnnt" && architecture != "gigaam_v4" {
         return Err(format!("gigaam-v4-rnnt requires gigaam_v4 weights, got {architecture}"));
     }
     Ok(())
+}
+
+fn exceeds_model_window(max_audio_ms: Option<u32>, pcm_samples: usize) -> bool {
+    max_audio_ms.is_some_and(|limit| pcm_samples > limit as usize * 16)
 }
 
 /// Whether a failed load can be fixed by preparing the same file in place: an
@@ -426,15 +433,14 @@ fn run(
             let started = Instant::now();
             let mut options = Options::default();
             options.language = language.clone().filter(|_| m.takes_language());
-            let exceeds_v4_window = m.architecture() == "gigaam_v4"
-                && m.max_audio_ms().is_some_and(|limit| pcm.len() > limit as usize * 16);
+            let exceeds_model_window = exceeds_model_window(m.max_audio_ms(), pcm.len());
             let outcome = match window_ms {
                 Some(window) => {
                     options.window_ms = Some(*window);
                     m.transcribe_long(pcm, &options, |_| std::ops::ControlFlow::Continue(()))
                         .map_err(|e| e.to_string())
                 }
-                None if exceeds_v4_window => m
+                None if exceeds_model_window => m
                     .transcribe_long(pcm, &options, |_| std::ops::ControlFlow::Continue(()))
                     .map_err(|e| e.to_string()),
                 None => m.transcribe_with(pcm, &options).map_err(|e| e.to_string()),
@@ -509,11 +515,21 @@ mod tests {
     }
 
     #[test]
-    fn v4_never_accepts_a_renamed_v3_model() {
+    fn gigaam_model_ids_require_their_matching_architectures() {
         assert!(check_model_identity("gigaam-v4-rnnt", "gigaam_v4").is_ok());
         assert!(check_model_identity("gigaam-v4-rnnt", "gigaam").is_err());
         assert!(check_model_identity("gigaam-v4-rnnt", "parakeet").is_err());
         assert!(check_model_identity("parakeet-ultra", "parakeet").is_ok());
+        assert!(check_model_identity("gigaam", "gigaam").is_ok());
+        assert!(check_model_identity("gigaam", "gigaam_v4").is_err());
+    }
+
+    #[test]
+    fn audio_over_a_models_window_uses_long_transcription() {
+        let above_v3_window = 25_001usize * 16;
+        assert!(exceeds_model_window(Some(25_000), above_v3_window));
+        assert!(!exceeds_model_window(Some(25_000), 25_000usize * 16));
+        assert!(!exceeds_model_window(None, 60_000usize * 16));
     }
 
     fn text() -> Response {

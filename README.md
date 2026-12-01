@@ -21,10 +21,11 @@ loading, worker supervision, and separate streaming sessions.
 
 ## Current support
 
-The packaged app installs NVIDIA Parakeet Ultra Q8_0. GigaAM-v4 RNN-T can be
-imported as a local GGUF model; the app does not download it. The daemon can also
-be configured with additional models supported by its worker. Model support
-depends on the model artifact and selected compute backend.
+The app's primary model is GigaAM v3 e2e RNNT Q8_0 (`gigaam`), restored from
+the original model catalog. NVIDIA Parakeet Ultra Q8_0 remains available.
+Downloads are pinned by revision, size and SHA-256. The daemon can also be
+configured with additional models supported by its worker. Model support depends
+on the model artifact and selected compute backend.
 
 Streaming sessions accept audio incrementally and return finalized utterances.
 Interim hypotheses are not currently available. Some models return token start
@@ -54,7 +55,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/1tuz/Speech-Runtime/main/ins
 open "$HOME/Applications/Speech Runtime.app"
 ```
 
-On first setup, turn on the service to install and prepare the default Parakeet
+On first setup, turn on the service to install and prepare the default GigaAM
 model. Model preparation and the first Neural Engine compilation can take time.
 The app reports progress and errors. See the [macOS app guide](runtime/macos-app/README.md)
 for updates, optional models, and build requirements.
@@ -67,7 +68,7 @@ The `sr` client is inside the app bundle. Add it to `PATH` if desired:
 export PATH="$HOME/Applications/Speech Runtime.app/Contents/MacOS:$PATH"
 sr health
 sr models
-sr transcribe recording.wav --model parakeet-ultra --priority batch
+sr transcribe recording.wav --model gigaam --priority batch
 sr features
 sr align recording.wav --text "the transcript you already have"
 sr enhance recording.wav --out recording.enhanced.wav

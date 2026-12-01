@@ -59,7 +59,6 @@ final class AppModel: ObservableObject {
     private var prewarmTask: Task<Void, Never>?
     /// Set when the Q8 upgrade finished for a user who had asked for the
     /// service; the task's teardown starts the service right after `busy` clears.
-    private var startAfterUpgrade = false
     private var panelVisible = false
     private var rates: [Int32: CPURate] = [:]
     private var desiredEnabled: Bool {
@@ -265,11 +264,6 @@ final class AppModel: ObservableObject {
         choice == .parakeetUltra ? parakeetArtifactExists : gigaamArtifactExists
     }
 
-    /// A GigaAM file is on disk but it is not the pinned published Q8 asset.
-    var gigaamNeedsQ8Upgrade: Bool {
-        gigaam.installedKind != .none && gigaam.installedKind != .publishedQ8
-    }
-
     private func requireStoppedASRService() async throws {
         // Also refuse a manually started daemon on the standard endpoint.
         guard await agent.processID() == nil, (try? await api.health()) == nil else {
@@ -321,49 +315,13 @@ final class AppModel: ObservableObject {
         panel.message = L("asr.gigaam.importHelp")
         guard panel.runModal() == .OK, let source = panel.url else { return }
         busy = true; phase = .preparing; failure = nil
-        operation = Task {
+        operation = Task { [self] in
             defer { refreshASRModelState(); busy = false; operation = nil }
             do {
                 try await requireStoppedASRService()
                 try await gigaam.importModel(from: source)
                 try AppPaths.registerGigaam(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
                 phase = .off
-            } catch {
-                if Task.isCancelled || error is CancellationError { phase = .off }
-                else { phase = .error; failure = error.localizedDescription }
-            }
-        }
-    }
-
-    /// Replaces a legacy non-Q8 GigaAM install with the published Q8 asset.
-    func upgradeGigaamToQ8() {
-        guard !busy, !running else { return }
-        busy = true; phase = .downloading; failure = nil; downloadProgress = nil
-        startAfterUpgrade = false
-        operation = Task { [self] in
-            defer {
-                refreshASRModelState(); busy = false; operation = nil
-                // enable() only runs once `busy` is cleared above.
-                if startAfterUpgrade { startAfterUpgrade = false; enable() }
-            }
-            do {
-                try await requireStoppedASRService()
-                let progress: @Sendable (Double?) -> Void = { [weak self] progress in
-                    Task { @MainActor in
-                        guard let self, self.busy, self.phase == .downloading else { return }
-                        self.downloadProgress = progress
-                    }
-                }
-                try await gigaam.upgradeToPublishedQ8(progress: progress)
-                try Task.checkCancellation()
-                try AppPaths.registerGigaam(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
-                phase = .off
-                // The user asked for the service before the update prompt; now
-                // that the published Q8 is in place, start what was requested.
-                // Deferred past this task's own teardown: `busy` is still set
-                // here and enable() refuses to run while it is.
-                if UserDefaults.standard.bool(forKey: "serviceEnabled"),
-                   AppPaths.selectedModelID == GigaamModelSpec.id { startAfterUpgrade = true }
             } catch {
                 if Task.isCancelled || error is CancellationError { phase = .off }
                 else { phase = .error; failure = error.localizedDescription }
@@ -437,7 +395,7 @@ final class AppModel: ObservableObject {
     func enable() {
         guard !busy else { return }
         busy = true; failure = nil; desiredEnabled = true
-        operation = Task {
+        operation = Task { [self] in
             do {
                 // Refuse to adopt or kill a developer's manually started server on the same port.
                 if let existing = try? await api.health() {
@@ -460,11 +418,15 @@ final class AppModel: ObservableObject {
                         try await models.prepare()
                     }
                 case GigaamModelSpec.id:
-                    // Only the published Q8 is a verified install. A legacy file
-                    // (the earlier F16 export) must be upgraded first — never
-                    // swapped under a running service, so enable() points at
-                    // the in-place upgrade instead of starting.
-                    if gigaamNeedsQ8Upgrade { throw GigaamUpgradeRequired() }
+                    if !gigaam.isVerifiedInstalled {
+                        guard !gigaam.isInstalled else { throw AppFailure(L("asr.unverified")) }
+                        phase = .downloading; downloadProgress = nil
+                        try await gigaam.downloadModel { [weak self] progress in
+                            Task { @MainActor in self?.downloadProgress = progress }
+                        }
+                        try Task.checkCancellation()
+                        try AppPaths.registerGigaam(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
+                    }
                     guard gigaam.isVerifiedInstalled else { throw AppFailure(L("asr.unverified")) }
                     if AppPaths.modelBackend(selected) == "ane" {
                         phase = .preparing
@@ -494,10 +456,7 @@ final class AppModel: ObservableObject {
                 busy = false; operation = nil
                 await refresh()
             } catch {
-                // The update prompt is not a failed start: the user asked for the
-                // service, so keep that wish and let it start once the model is
-                // replaced, instead of silently dropping the preference.
-                if !(error is GigaamUpgradeRequired) { desiredEnabled = false }
+                desiredEnabled = false
                 refreshASRModelState()
                 busy = false; operation = nil
                 if Task.isCancelled || error is CancellationError { phase = .off }
@@ -592,12 +551,6 @@ final class AppModel: ObservableObject {
         monitor?.cancel()
         NSApp.terminate(nil)
     }
-}
-
-/// The selected GigaAM file is not the published Q8 asset; the service must not
-/// start on it, but the user's "service on" wish is kept across the prompt.
-struct GigaamUpgradeRequired: LocalizedError {
-    var errorDescription: String? { L("asr.gigaam.update.required") }
 }
 
 /// Pure keep-warm decision math, tested without a daemon.

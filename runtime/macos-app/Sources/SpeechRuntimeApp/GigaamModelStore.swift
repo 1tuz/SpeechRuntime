@@ -16,10 +16,7 @@ final class GigaamModelStore {
         let modification: Double
     }
 
-    /// Classification of what is on disk. The published Q8 asset is identified
-    /// by its pinned size plus a Q8_0 tensor histogram; a legacy install is
-    /// anything else (typically the earlier F16 e2e export) and no longer
-    /// passes verification.
+    /// Only the pinned Q8_0 artifact is considered a verified install.
     enum InstalledKind: Equatable {
         case publishedQ8
         case legacyNonQ8(size: Int64, quantization: GGUFQuantization)
@@ -46,27 +43,17 @@ final class GigaamModelStore {
         return kind
     }
 
-    /// Pure classification so tests can pin the F16-to-Q8 boundary.
+    /// Pure classification for the pinned Q8_0 asset. Its conversion retains a
+    /// small F32/F16 tensor subset, so the exact published histogram is mixed.
     nonisolated static func kind(size: Int64, quantization: GGUFQuantization) -> InstalledKind {
-        size == GigaamModelSpec.expectedBytes && quantization == .q8_0
-            ? .publishedQ8
-            : .legacyNonQ8(size: size, quantization: quantization)
-    }
-
-    /// Replaces a non-Q8 install with the published Q8 asset. Downloads and fully
-    /// verifies the new file beside the old one, and only then swaps them; the
-    /// previous file is kept until the swap succeeds. Requires a stopped service.
-    func upgradeToPublishedQ8(progress: @escaping @Sendable (Double?) -> Void) async throws {
-        try AppPaths.createDirectories()
-        guard installedKind != .none else { throw AppFailure(L("asr.gigaam.update.notInstalled")) }
-        guard installedKind != .publishedQ8 else { throw AppFailure(L("asr.gigaam.update.alreadyQ8")) }
-        let temporary = AppPaths.modelDirectory.appendingPathComponent(UUID().uuidString + ".download")
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        let downloader = ModelDownload(destination: temporary, expectedBytes: GigaamModelSpec.expectedBytes, progress: progress)
-        try await downloader.fetch(GigaamModelSpec.downloadURL)
-        try Task.checkCancellation()
-        progress(nil)
-        try await importModel(from: temporary, requirePublishedAsset: true, replacingExisting: true)
+        let isPublishedHistogram: Bool
+        if case let .mixed(other) = quantization {
+            isPublishedHistogram = other == "F32 × 394 + F16 × 32 + Q8_0 × 134"
+        } else {
+            isPublishedHistogram = false
+        }
+        return size == GigaamModelSpec.expectedBytes && isPublishedHistogram
+            ? .publishedQ8 : .legacyNonQ8(size: size, quantization: quantization)
     }
 
     func downloadModel(progress: @escaping @Sendable (Double?) -> Void) async throws {
@@ -78,17 +65,15 @@ final class GigaamModelStore {
         try await downloader.fetch(GigaamModelSpec.downloadURL)
         try Task.checkCancellation()
         progress(nil)
-        try await importModel(from: temporary, requirePublishedAsset: true)
+        try await importModel(from: temporary)
     }
 
-    func importModel(from source: URL, requirePublishedAsset: Bool = false, replacingExisting: Bool = false) async throws {
+    func importModel(from source: URL) async throws {
         guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw AppFailure(L("asr.error.import"))
         }
         try AppPaths.createDirectories()
-        if !replacingExisting {
-            guard !isInstalled else { throw AppFailure(L("asr.error.alreadyInstalled")) }
-        }
+        guard !isInstalled else { throw AppFailure(L("asr.error.alreadyInstalled")) }
         let helper = AppPaths.executable("sr-model-inspect")
         guard FileManager.default.isExecutableFile(atPath: helper.path) else {
             throw AppFailure(L("error.bundle") + " sr-model-inspect")
@@ -97,15 +82,10 @@ final class GigaamModelStore {
         defer { try? FileManager.default.removeItem(at: temporary) }
         let copied = try await Self.copyAndHash(source: source, destination: temporary)
         try Task.checkCancellation()
-        if requirePublishedAsset && !GigaamModelSpec.matchesPublishedAsset(size: copied.size, sha256: copied.hash) {
+        let quantization = (try? GGUFHeader.read(at: temporary))?.quantization ?? .unknown
+        guard GigaamModelSpec.matchesPublishedAsset(size: copied.size, sha256: copied.hash),
+              Self.kind(size: copied.size, quantization: quantization) == .publishedQ8 else {
             throw AppFailure(L("error.integrity"))
-        }
-        if replacingExisting {
-            // A replacement must also have the published quantization shape,
-            // not merely the right size and hash.
-            guard (try? GGUFHeader.read(at: temporary))?.quantization == .q8_0 else {
-                throw AppFailure(L("error.integrity"))
-            }
         }
         let result = try await Command.run(helper, [temporary.path], timeout: 600)
         try Task.checkCancellation()
@@ -117,46 +97,14 @@ final class GigaamModelStore {
               json["validated"] as? Bool == true else {
             throw AppFailure(L("asr.error.import") + "\n" + result.output)
         }
-        let receiptSource = requirePublishedAsset ? "published-q8-native-validated" : "local-native-validated"
-        if replacingExisting {
-            // The previous weights stay on disk until the new file and its
-            // receipt are in place; any failure moves the old file back, so the
-            // machine is never left without a model.
-            let previous = AppPaths.modelDirectory.appendingPathComponent(
-                GigaamModelSpec.filename + ".previous-" + UUID().uuidString)
-            try FileManager.default.moveItem(at: AppPaths.gigaamModel, to: previous)
-            do {
-                try FileManager.default.moveItem(at: temporary, to: AppPaths.gigaamModel)
-            } catch {
-                try? FileManager.default.moveItem(at: previous, to: AppPaths.gigaamModel)
-                throw error
-            }
-            do {
-                try writeReceipt(source: receiptSource, sha256: copied.hash, size: copied.size)
-                try? FileManager.default.removeItem(at: previous)
-            } catch {
-                // Put the previous weights back first; only then drop the new file
-                // that failed to receive its receipt, so a failed removal can
-                // never leave the old model stranded under its .previous name.
-                let failure = error
-                if FileManager.default.fileExists(atPath: previous.path) {
-                    try? FileManager.default.removeItem(at: AppPaths.gigaamModel)
-                    try? FileManager.default.moveItem(at: previous, to: AppPaths.gigaamModel)
-                } else {
-                    try? FileManager.default.removeItem(at: AppPaths.gigaamModel)
-                }
-                throw failure
-            }
-        } else {
-            // Both paths are in the same directory. A failed validation/cancellation
-            // never publishes a weight; an existing model is never overwritten.
-            try FileManager.default.moveItem(at: temporary, to: AppPaths.gigaamModel)
-            do {
-                try writeReceipt(source: receiptSource, sha256: copied.hash, size: copied.size)
-            } catch {
-                try? FileManager.default.removeItem(at: AppPaths.gigaamModel)
-                throw error
-            }
+        // Both paths are in the same directory. A failed validation/cancellation
+        // never publishes a weight; an existing model is never overwritten.
+        try FileManager.default.moveItem(at: temporary, to: AppPaths.gigaamModel)
+        do {
+            try writeReceipt(source: "published-q8-native-validated", sha256: copied.hash, size: copied.size)
+        } catch {
+            try? FileManager.default.removeItem(at: AppPaths.gigaamModel)
+            throw error
         }
     }
 
