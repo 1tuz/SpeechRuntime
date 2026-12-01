@@ -354,6 +354,13 @@ private struct FinderPillView: View {
     private var collapsedContent: some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help(L("finder.hud.close"))
+                .accessibilityLabel(L("finder.hud.close"))
                 statusIcon
                 Text(stateLine)
                     .font(.system(size: 13, weight: .medium))
