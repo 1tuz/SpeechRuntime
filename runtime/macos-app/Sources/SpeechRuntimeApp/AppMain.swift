@@ -2,6 +2,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 @MainActor
@@ -33,6 +34,30 @@ struct SpeechRuntimeApplication {
                 exit(1)
             }
         }
+        // pbs matches the Finder service by the UTIs of the selected files (NSSendFileTypes);
+        // a pasteboard NSSendTypes entry is registered but never offered. Without NSRequiredContext
+        // the system registers the service but does not present it in the Services menu.
+        guard let services = Bundle.main.object(forInfoDictionaryKey: "NSServices") as? [[String: Any]],
+              let service = services.first,
+              let item = (service["NSMenuItem"] as? [String: Any])?["default"] as? String, !item.isEmpty,
+              let portName = service["NSPortName"] as? String, portName == "SpeechRuntimeFinderService",
+              let message = service["NSMessage"] as? String, message == "transcribeFiles",
+              service["NSRequiredContext"] != nil,
+              let fileTypes = service["NSSendFileTypes"] as? [String],
+              fileTypes.allSatisfy({ UTType($0)?.conforms(to: .audiovisualContent) == true }) else {
+            fputs("Packaged Finder service declaration is invalid.\n", stderr)
+            exit(1)
+        }
+        for language in ["en", "ru"] {
+            guard let table = Bundle.main.url(forResource: "ServicesMenu", withExtension: "strings",
+                                              subdirectory: nil, localization: language),
+                  let data = try? Data(contentsOf: table),
+                  let strings = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: String],
+                  let title = strings[item], !title.isEmpty else {
+                fputs("Packaged Finder service title is unavailable: \(language).\n", stderr)
+                exit(1)
+            }
+        }
         print("Packaged resources OK.")
         exit(0)
     }
@@ -41,7 +66,9 @@ struct SpeechRuntimeApplication {
 @MainActor
 final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let model = AppModel()
-    private let finderQueue = FinderTranscriptionQueue()
+    // Created in applicationDidFinishLaunching: the readiness probe closure needs
+    // the model, and the Finder service provider needs the finished queue.
+    private var finderQueue: FinderTranscriptionQueue!
     private var finderService: FinderServiceProvider?
     private var item: NSStatusItem!
     private var wizardController: SetupWizardController?
@@ -57,6 +84,33 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
             NSApp.terminate(nil); return
         }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        finderQueue = FinderTranscriptionQueue(
+            normalizeWithDictionary: UserDefaults.standard.bool(forKey: "finderNormalizeWithDictionary"),
+            ensureRuntimeReady: { [weak model] in
+                guard let model else { throw AppFailure(L("finder.error.serviceOff")) }
+                // Readiness probe only: an implicit Finder request must never
+                // start the daemon, so an off service is reported, not started.
+                // Each attempt is bounded well below the API client's 8 s request
+                // timeout so a hung daemon cannot park the HUD in "checking".
+                for attempt in 0..<(model.running ? 1 : 2) {
+                    let ready: Bool = await withTaskGroup(of: Bool.self) { group in
+                        group.addTask { (try? await model.api.health())?.hasWorker == true }
+                        group.addTask {
+                            try? await Task.sleep(nanoseconds: 1_500_000_000)
+                            return false
+                        }
+                        let first = await group.next() ?? false
+                        group.cancelAll()
+                        return first
+                    }
+                    if ready { return }
+                    guard attempt == 0 else { break }
+                    try await Task.sleep(nanoseconds: 300_000_000)
+                }
+                throw AppFailure(L("finder.error.serviceOff"))
+            }
+        )
+        FinderQueueWindowController.shared.openPanel = { [weak self] in self?.showPanel() }
         let provider = FinderServiceProvider(queue: finderQueue) { [weak model] in model?.selectedASRModelID }
         finderService = provider
         NSRegisterServicesProvider(provider, "SpeechRuntimeFinderService")
@@ -155,6 +209,19 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
     }
+    /// Opens the panel unconditionally from a non-activating surface (the Finder
+    /// HUD). That surface never makes the app key, and a transient popover shown
+    /// by an inactive app is dismissed at once, so the app is activated first and
+    /// the popover is presented on the next run-loop turn, after activation.
+    func showPanel() {
+        FinderQueueWindowController.shared.hideFromOutside()
+        guard let button = item.button else { return }
+        if !popover.isShown { NSApp.activate(ignoringOtherApps: true) }
+        DispatchQueue.main.async { [weak self, weak button] in
+            guard let self, let button, !self.popover.isShown else { return }
+            self.popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
+    }
     @objc private func quitOnlyUI() { model.quitUI() }
     private func updateIcon() {
         // Template PNG glyph recolored by macOS to match menu-bar appearance.
@@ -169,7 +236,12 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         item.button?.toolTip = "Speech Runtime \u{2014} " + model.statusText
     }
     func popoverDidShow(_ notification: Notification) { model.visibilityChanged(true) }
-    func popoverDidClose(_ notification: Notification) { model.visibilityChanged(false) }
+    func popoverDidClose(_ notification: Notification) {
+        model.visibilityChanged(false)
+        // The pill was set aside for the panel; bring it back if work is still
+        // in flight (the controller is a no-op when nothing is running).
+        FinderQueueWindowController.shared.restoreAfterPanel()
+    }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !popover.isShown { togglePanel() }
         return true

@@ -9,6 +9,7 @@ struct RuntimePanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var languageSelection: AppLanguage = .storedValue()
     @State private var languageVersion = 0
+    @AppStorage("finderNormalizeWithDictionary") private var finderNormalize = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -75,6 +76,28 @@ struct RuntimePanel: View {
                     }
                     .onChange(of: model.idleMinutes) { _, _ in model.saveIdlePreference() }
                     Text(L("idle.note")).font(.caption2).foregroundStyle(.secondary)
+                    Divider()
+                    // Keep-warm: prewarms at service start; "never unload" is an oversized idle timeout.
+                    Toggle(isOn: $model.keepModelWarm) {
+                        Text(L("warm.title")).font(.system(size: 12, weight: .medium))
+                    }.toggleStyle(.switch).controlSize(.small)
+                    Text(L("warm.note")).font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if model.prewarming {
+                        HStack(spacing: 6) {
+                            Text(L("warm.loading")).font(.caption2).foregroundStyle(.secondary)
+                            ProgressView().controlSize(.mini)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    Divider()
+                    // Finder service: read when the queue is created for the next service call.
+                    Toggle(isOn: $finderNormalize) {
+                        Text(L("finder.normalize.title")).font(.system(size: 12, weight: .medium))
+                    }.toggleStyle(.switch).controlSize(.small)
+                    Text(L("finder.normalize.note"))
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Divider()
                     // Permissions: the one OS approval the app participates in.
                     Toggle(isOn: Binding(get: { model.loginEnabled }, set: model.setLogin)) {

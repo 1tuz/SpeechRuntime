@@ -19,9 +19,34 @@ enum ASRModelChoice: String, CaseIterable, Identifiable, Hashable {
         case .parakeetUltra:
             return "Q8_0 \u{00B7} " + ByteCountFormatter.string(fromByteCount: ModelSpec.expectedBytes, countStyle: .file)
         case .gigaamV4RNNT:
-            let size = (try? FileManager.default.attributesOfItem(atPath: AppPaths.gigaamModel.path)[.size] as? NSNumber)?.int64Value
-            return size.map { "GGUF · " + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "GGUF"
+            return Self.gigaamDetail()
         }
+    }
+
+    /// Cached GigaAM summary; re-read only when the file's (size, modification)
+    /// changes, so SwiftUI body calls stay cheap.
+    private static var gigaamDetailCache: (size: Int64, modified: Double, text: String)?
+
+    /// Actual quantization and size of the installed GigaAM file; the expected
+    /// published Q8 when nothing is installed, size only when unreadable.
+    static func gigaamDetail() -> String {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: AppPaths.gigaamModel.path)
+        guard let size = (attributes?[.size] as? NSNumber)?.int64Value else {
+            return "Q8_0 \u{00B7} " + ByteCountFormatter.string(fromByteCount: GigaamModelSpec.expectedBytes, countStyle: .file)
+        }
+        let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        if let cached = gigaamDetailCache, cached.size == size, cached.modified == modified { return cached.text }
+        let sizeText = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+        let text: String
+        switch (try? GGUFHeader.read(at: AppPaths.gigaamModel))?.quantization {
+        case .q8_0: text = "Q8_0 \u{00B7} " + sizeText
+        case .f16: text = "F16 \u{00B7} " + sizeText
+        case .mixed: text = L("asr.gigaam.quantMixed") + " \u{00B7} " + sizeText
+        case .unknown: text = "GGUF \u{00B7} " + sizeText
+        case nil: text = sizeText
+        }
+        gigaamDetailCache = (size, modified, text)
+        return text
     }
 }
 
@@ -82,17 +107,20 @@ struct ASRModelsSection: View {
     }
 
     private func status(_ choice: ASRModelChoice) -> String {
+        // A legacy non-Q8 install (e.g. the earlier F16 export) advertises the
+        // published Q8 asset in both the installed and unverified states.
+        let q8Note = choice == .gigaamV4RNNT && model.gigaamNeedsQ8Upgrade ? " · " + L("asr.gigaam.q8available") : ""
         if model.isInstalled(choice) {
             let label = L("asr.installed") + (model.selectedASRModelID == choice.id ? " · " + L("asr.default") : "")
             if model.running {
                 let current = model.snapshot?.worker?.models?.first(where: { $0.model == choice.id })
                 let state = current?.loading == true ? L("model.loading")
                     : (current?.loaded == true ? L("model.loaded") : L("model.idle"))
-                return label + " · " + state
+                return label + " · " + state + q8Note
             }
-            return label
+            return label + q8Note
         }
-        if model.hasArtifact(choice) { return L("asr.unverified") }
+        if model.hasArtifact(choice) { return L("asr.unverified") + q8Note }
         return L("asr.notInstalled")
     }
 
@@ -131,6 +159,17 @@ struct ASRModelsSection: View {
             .disabled(model.busy || model.running)
             .help(model.running ? L("asr.error.stopFirst") : L("asr.download"))
             .accessibilityLabel(L("asr.download"))
+        }
+        // Legacy non-Q8 GigaAM installs get the published Q8 as an in-place
+        // upgrade; the swap keeps the current file until the new one verifies.
+        if choice == .gigaamV4RNNT && model.gigaamNeedsQ8Upgrade {
+            Button { model.upgradeGigaamToQ8() } label: {
+                Image(systemName: "arrow.up.circle")
+            }
+            .buttonStyle(.borderless)
+            .disabled(model.busy || model.running)
+            .help(model.running ? L("asr.error.stopFirst") : L("asr.gigaam.update.help"))
+            .accessibilityLabel(L("asr.gigaam.update.action"))
         }
         if model.hasArtifact(choice) {
             removalControls(choice)

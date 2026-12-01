@@ -60,4 +60,36 @@ final class FinderTranscriptionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: target), Data("keep".utf8))
         XCTAssertTrue(try FileManager.default.destinationOfSymbolicLink(atPath: output.path).contains("target.txt"))
     }
+
+    func testMapTransportErrorReplacesConnectionFailuresWithServiceOffMessage() throws {
+        for code in [NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut, NSURLErrorCannotFindHost] {
+            let mapped = FinderTranscriptionQueue.mapTransportError(NSError(domain: NSURLErrorDomain, code: code))
+            let failure = try XCTUnwrap(mapped as? AppFailure, "HTTP error \(code) must map to AppFailure")
+            XCTAssertEqual(failure.message, L("finder.error.serviceOff"))
+        }
+        let unrelated = NSError(domain: "SpeechRuntimeTests", code: 42)
+        let passed = FinderTranscriptionQueue.mapTransportError(unrelated)
+        XCTAssertTrue((passed as NSError) === unrelated, "unrelated errors must pass through unchanged")
+    }
+
+    @MainActor
+    func testStartFailsQueuedJobsWhenServiceIsNotReady() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FinderQueueStartTests-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("clip.wav")
+        try Data([0, 1, 2, 3]).write(to: source)
+        let queue = FinderTranscriptionQueue(
+            ensureRuntimeReady: { throw AppFailure("service is off") },
+            validateModel: { _ in })
+        try queue.enqueue([source], model: "test-model")
+        queue.start()
+        for _ in 0..<40 {
+            if queue.jobs.allSatisfy({ $0.state == .failed }) { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(queue.jobs.map(\.state), [.failed])
+        XCTAssertEqual(queue.jobs.first?.detail, "service is off")
+        XCTAssertEqual(queue.readinessError, "service is off")
+    }
 }

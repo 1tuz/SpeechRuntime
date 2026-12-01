@@ -6,8 +6,8 @@
   <key>CFBundleDisplayName</key><string>Speech Runtime</string>
   <key>CFBundleExecutable</key><string>SpeechRuntimeApp</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.4.15</string>
-  <key>CFBundleVersion</key><string>20</string>
+  <key>CFBundleShortVersionString</key><string>0.4.16</string>
+  <key>CFBundleVersion</key><string>21</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleLocalizations</key><array><string>en</string><string>ru</string></array>
@@ -19,6 +19,8 @@
     <key>NSMenuItem</key><dict><key>default</key><string>Transcribe with Speech Runtime</string></dict>
     <key>NSMessage</key><string>transcribeFiles</string>
     <key>NSPortName</key><string>SpeechRuntimeFinderService</string>
-    <key>NSSendTypes</key><array><string>public.file-url</string></array>
+    <key>NSRequiredContext</key><dict><key>NSApplicationIdentifier</key><string>com.apple.finder</string></dict>
+    <key>NSServiceDescription</key><string>Transcribes the selected audio or video files with Speech Runtime.</string>
+    <key>NSSendFileTypes</key><array><string>public.audio</string><string>public.movie</string></array>
   </dict></array>
 </dict></plist>

@@ -16,7 +16,14 @@
 "asr.import" = "Import local GGUF";
 "asr.backend" = "Compute";
 "asr.backendHelp" = "Stop Speech Runtime before changing compute. Unsupported modes fail explicitly.";
-"asr.gigaam.localOnly" = "Import a local e2e GGUF · no published download configured";
+"asr.gigaam.localOnly" = "Download the published Q8 or import a local e2e GGUF";
+"asr.gigaam.quantMixed" = "Mixed quantization";
+"asr.gigaam.header" = "Not a GGUF file";
+"asr.gigaam.q8available" = "Q8 available · smaller and faster";
+"asr.gigaam.update.action" = "Update to Q8";
+"asr.gigaam.update.help" = "Replace the installed model with the published Q8 (277 MB). The service must be stopped; the current file is kept until the swap completes.";
+"asr.gigaam.update.notInstalled" = "The model is not installed — use download.";
+"asr.gigaam.update.alreadyQ8" = "The published Q8 is already installed.";
 "asr.gigaam.imported" = "Local import · native format validated";
 "asr.gigaam.importHelp" = "Choose a GigaAM-v4 RNN-T e2e GGUF exported with the matching Wavo converter. V3, raw and other formats are rejected.";
 "asr.error.import" = "The native engine could not validate this GigaAM-v4 e2e GGUF.";
@@ -46,6 +53,9 @@
 "idle.title" = "Unload model after";
 "idle.minutes" = "%d minutes";
 "idle.note" = "Applies on the next service start. Login restores your last On/Off choice.";
+"warm.title" = "Always keep the model ready";
+"warm.note" = "The model stays loaded while idle: recognition starts instantly, but memory and power stay in use while the service is on. The unload time above applies at the next service start.";
+"warm.loading" = "Loading the model…";
 "files.open" = "Open application data";
 "settings" = "Settings";
 "settings.expand" = "Show settings";
@@ -193,6 +203,27 @@
 "finder.notification.warning" = "Transcript saved with a warning";
 "finder.raw.saved" = "Cancelled after saving the raw transcript: %@.";
 "finder.error.normalizationRawSaved" = "Normalization failed; raw transcript saved as %@. %@";
+"finder.hud.title" = "Finder transcription";
+"finder.hud.summary" = "%d of %d · %.0f%%";
+"finder.hud.cancelAll" = "Cancel all jobs";
+"finder.hud.cancelJob" = "Cancel";
+"finder.hud.close" = "Close";
+"finder.hud.done" = "Done";
+"finder.hud.doneWithProblems" = "Finished with problems";
+"finder.hud.openMenu" = "Open Speech Runtime";
+"finder.state.checkingService" = "Checking the service";
+"finder.error.serviceOff" = "The Speech Runtime service is off. Open the Speech Runtime menu, turn it on, then run transcription again.";
+"finder.notification.summaryDone" = "Transcription complete · processed: %d";
+"finder.notification.summaryFailed" = "Transcription finished with problems · failed: %d, complete: %d";
+"finder.normalize.note" = "For Finder transcription: rewrites terms with the shared dictionary.";
+
+/* Floating transcription pill */
+"finder.pill.collapsed" = "Transcribing · files: %d · %.0f%%";
+"finder.pill.serviceOff" = "Service is off";
+"finder.pill.done" = "Done · processed: %d";
+"finder.pill.more" = "and %d more";
+"finder.pill.expand" = "Expand";
+"finder.pill.collapse" = "Collapse";
 
 /* Shared dictionary editor */
 "dictionary.title" = "Dictionary";
@@ -265,3 +296,5 @@
 "dictionary.select.body" = "Choose a term to edit its spelling and recognized variants.";
 "dictionary.selection.hidden" = "Term hidden by search";
 "dictionary.selection.hidden.body" = "Clear the search or select a visible term to continue editing.";
+"finder.state.loadingModel" = "Loading the model — takes about half a minute the first time";
+"asr.gigaam.update.required" = "The installed file is not the published Q8 model (an older export). Click Update to Q8 in the model section; the service starts after the replacement.";

@@ -35,6 +35,11 @@ actor RuntimeAPI {
     func unloadModel(_ model: String) async throws {
         _ = try await send("/v1/models/unload", body: ["model": model])
     }
+    func loadModel(_ model: String, backend: String? = nil) async throws {
+        var body: [String: Any] = ["model": model]
+        if let backend { body["backend"] = backend }
+        _ = try await send("/v1/models/load", body: body, timeout: 180)
+    }
     func transcribeBatch(samples: [Float], model: String) async throws -> String {
         var components = URLComponents(url: endpoint.appendingPathComponent("v1/audio/transcriptions"), resolvingAgainstBaseURL: false)!
         components.queryItems = [URLQueryItem(name: "model", value: model), URLQueryItem(name: "priority", value: "batch")]

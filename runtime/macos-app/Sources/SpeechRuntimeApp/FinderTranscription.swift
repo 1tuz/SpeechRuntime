@@ -8,7 +8,7 @@ import SpeechRuntimeCore
 import UserNotifications
 
 struct FinderJob: Identifiable {
-    enum State: Equatable { case queued, decoding, transcribing, normalizing, complete, completeWithWarning, failed, cancelled }
+    enum State: Equatable { case queued, checkingService, loadingModel, decoding, transcribing, normalizing, complete, completeWithWarning, failed, cancelled }
     let id: UUID
     let source: URL
     let model: String
@@ -31,6 +31,47 @@ struct FinderNormalizationOptions: Equatable, Sendable {
     let enabled: Bool
 
     static let disabled = Self(enabled: false)
+}
+
+/// Pure summary math behind the HUD panel; kept static so tests cover it
+/// without instantiating AppKit windows.
+enum FinderHUDMetrics {
+    /// Jobs that still need work or are in flight; they keep the panel open.
+    static let activeStates: Set<FinderJob.State> = [.queued, .checkingService, .loadingModel, .decoding, .transcribing, .normalizing]
+    static let finishedStates: Set<FinderJob.State> = [.complete, .completeWithWarning, .failed, .cancelled]
+
+    /// Finished jobs count fully, in-flight jobs by their own progress.
+    static func summary(jobs: [FinderJob]) -> (completed: Int, total: Int, progress: Double) {
+        let total = jobs.count
+        guard total > 0 else { return (0, 0, 0) }
+        let completed = jobs.filter { finishedStates.contains($0.state) }.count
+        let activeProgress = jobs.filter { activeStates.contains($0.state) }
+            .reduce(0.0) { $0 + min(max($1.progress, 0), 1) }
+        return (completed, total, (Double(completed) + activeProgress) / Double(total))
+    }
+
+    /// Auto-dismiss only when everything is finished. Failed jobs keep the
+    /// panel open so the user sees what went wrong.
+    static func shouldAutoDismiss(jobs: [FinderJob]) -> Bool {
+        guard !jobs.isEmpty, jobs.allSatisfy({ finishedStates.contains($0.state) }) else { return false }
+        return !jobs.contains { $0.state == .failed }
+    }
+
+    static func hasProblems(jobs: [FinderJob]) -> Bool {
+        jobs.contains { $0.state == .failed || $0.state == .cancelled }
+    }
+
+    /// Title key for the one summary notification sent when the whole queue
+    /// drains: done for successes, failed when anything failed, nothing for
+    /// an empty queue or a queue that was only ever cancelled.
+    static func completionNotification(jobs: [FinderJob]) -> (titleKey: String?, failed: Int, completed: Int) {
+        guard !jobs.isEmpty else { return (nil, 0, 0) }
+        let failed = jobs.filter { $0.state == .failed }.count
+        let completed = jobs.filter { $0.state == .complete || $0.state == .completeWithWarning }.count
+        if failed > 0 { return ("finder.notification.failed", failed, completed) }
+        guard completed > 0 else { return (nil, 0, 0) }
+        return ("finder.notification.done", 0, completed)
+    }
 }
 
 struct FinderNormalizationResponse: Sendable {
@@ -126,15 +167,37 @@ final class FinderTranscriptionQueue: ObservableObject {
     @Published private(set) var jobs: [FinderJob] = []
     @Published private(set) var submissionError: String?
     @Published private(set) var submissionNeedsAccessHelp = false
-    @Published var normalizeWithDictionary = false
+    /// Set when the service readiness probe fails; the HUD shows it with a
+    /// shortcut to open the Speech Runtime menu.
+    @Published private(set) var readinessError: String?
+    /// Fixed for one service invocation: the queue is created with the settings
+    /// the caller already chose, so the HUD has no toggle of its own.
+    let normalizeWithDictionary: Bool
     private let api: RuntimeAPI
+    private let ensureRuntimeReady: @MainActor () async throws -> Void
+    private let validateModel: (String) throws -> Void
     private var activeID: UUID?
     private var runningTask: Task<Void, Never>?
+    /// Readiness is probed once per queue start, not once per file.
+    private var runtimeChecked = false
+    private var runtimeCheckInFlight = false
 
     var isRunning: Bool { activeID != nil }
-    var queuedCount: Int { jobs.filter { $0.state == .queued }.count }
+    var queuedCount: Int { jobs.filter { $0.state == .queued || $0.state == .checkingService }.count }
 
-    init(api: RuntimeAPI = RuntimeAPI()) { self.api = api }
+    init(
+        api: RuntimeAPI = RuntimeAPI(),
+        normalizeWithDictionary: Bool = false,
+        ensureRuntimeReady: (@MainActor () async throws -> Void)? = nil,
+        validateModel: ((String) throws -> Void)? = nil
+    ) {
+        self.api = api
+        self.normalizeWithDictionary = normalizeWithDictionary
+        // Production passes a real probe from AppMain; the no-op default keeps
+        // the queue usable in tests without any service dependency.
+        self.ensureRuntimeReady = ensureRuntimeReady ?? { }
+        self.validateModel = validateModel ?? Self.validateModelInConfiguration
+    }
 
     func enqueue(_ urls: [URL], model: String) throws {
         submissionError = nil
@@ -142,15 +205,11 @@ final class FinderTranscriptionQueue: ObservableObject {
         guard !urls.isEmpty else { throw AppFailure(L("finder.error.noFiles")) }
         pruneHistory(forIncoming: urls.count)
         guard urls.count <= Self.maximumQueuedFiles,
-              jobs.filter({ $0.state == .queued || $0.id == activeID }).count + urls.count <= Self.maximumQueuedFiles else {
+              jobs.filter({ $0.state == .queued || $0.state == .checkingService || $0.id == activeID }).count + urls.count <= Self.maximumQueuedFiles else {
             throw AppFailure(L("finder.error.queueFull"))
         }
         guard !model.isEmpty else { throw AppFailure(L("finder.error.noModel")) }
-        let configured = (try? AppPaths.readConfiguration())?["models"] as? [String: [String: Any]]
-        guard let modelPath = configured?[model]?["path"] as? String,
-              FileManager.default.fileExists(atPath: modelPath) else {
-            throw AppFailure(L("finder.error.modelUnavailable"))
-        }
+        try validateModel(model)
         var scopedURLs: [(URL, Bool)] = []
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
@@ -164,29 +223,48 @@ final class FinderTranscriptionQueue: ObservableObject {
         for (url, scoped) in scopedURLs {
             jobs.append(FinderJob(id: UUID(), source: url, model: model, normalizationOptions: nil, scopeActive: scoped))
         }
-        Task { await requestNotificationPermission() }
     }
 
-    func startQueued() {
+    /// Starts the queued jobs right away: one service readiness probe per
+    /// invocation, then files are processed one by one. There is no manual
+    /// start anymore — the service call is the start.
+    func start() {
         submissionError = nil
         submissionNeedsAccessHelp = false
-        let options = FinderNormalizationOptions(enabled: normalizeWithDictionary)
+        readinessError = nil
         guard queuedCount > 0 else { return }
+        // Kick the permission ask off before any processing can race it: a fast
+        // first file would otherwise finish before the prompt was even opened.
+        Task { await requestNotificationPermission() }
+        let options = FinderNormalizationOptions(enabled: normalizeWithDictionary)
         for index in jobs.indices where jobs[index].state == .queued && jobs[index].normalizationOptions == nil {
             jobs[index].snapshotNormalizationOptions(options)
         }
+        if !runtimeCheckInFlight { runtimeChecked = false }
         runNextIfNeeded()
     }
 
     func cancel(_ id: UUID) {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
         if activeID == id { runningTask?.cancel(); return }
-        var job = jobs.remove(at: index)
-        job.state = .cancelled
-        if job.scopeActive { job.source.stopAccessingSecurityScopedResource() }
+        // A job cancelled while waiting keeps its row with a "Cancelled" status;
+        // the in-flight one is marked by finish() once the task observes cancellation.
+        jobs[index].state = .cancelled
+        jobs[index].detail = L("finder.state.cancelled")
+        if jobs[index].scopeActive {
+            jobs[index].source.stopAccessingSecurityScopedResource()
+            jobs[index].scopeActive = false
+        }
     }
 
-    func clearFinished() { jobs.removeAll { [.complete, .completeWithWarning, .failed, .cancelled].contains($0.state) } }
+    func clearFinished() { jobs.removeAll { FinderHUDMetrics.finishedStates.contains($0.state) } }
+
+    /// "Cancel everything" from the HUD header: the in-flight job, the
+    /// readiness probe candidates and every still-queued file.
+    func cancelAll() {
+        let ids = jobs.filter { FinderHUDMetrics.activeStates.contains($0.state) }.map(\.id)
+        for id in ids { cancel(id) }
+    }
 
     func reportSubmissionError(_ error: Error) {
         let message = error.localizedDescription
@@ -195,7 +273,7 @@ final class FinderTranscriptionQueue: ObservableObject {
     }
 
     private func pruneHistory(forIncoming count: Int) {
-        let finished = jobs.filter { [.complete, .completeWithWarning, .failed, .cancelled].contains($0.state) }
+        let finished = jobs.filter { FinderHUDMetrics.finishedStates.contains($0.state) }
         let removeCount = max(0, jobs.count + count - Self.maximumHistory)
         guard removeCount > 0 else { return }
         let ids = Set(finished.prefix(removeCount).map(\.id))
@@ -203,28 +281,80 @@ final class FinderTranscriptionQueue: ObservableObject {
     }
 
     private func runNextIfNeeded() {
+        guard activeID == nil, !runtimeCheckInFlight,
+              jobs.contains(where: { $0.state == .queued && $0.normalizationOptions != nil }) else { return }
+        if !runtimeChecked {
+            // One readiness probe per queue start, before the first
+            // transcription; every pending file waits in .checkingService.
+            runtimeChecked = true
+            runtimeCheckInFlight = true
+            for index in jobs.indices where jobs[index].state == .queued {
+                jobs[index].state = .checkingService
+            }
+            Task { [weak self] in await self?.completeRuntimeCheck() }
+            return
+        }
+        startNextJob()
+    }
+
+    private func completeRuntimeCheck() async {
+        runtimeCheckInFlight = false
+        // Jobs enqueued while the probe was in flight were never moved to
+        // .checkingService; they wait in .queued and are covered by this answer too.
+        let waiting = jobs.contains(where: { $0.state == .checkingService || $0.state == .queued })
+        // Everything waiting may have been cancelled while the probe was in flight;
+        // a late answer must then neither fail nor start anything.
+        guard waiting else { return }
+        do {
+            try await ensureRuntimeReady()
+            readinessError = nil
+            for index in jobs.indices where jobs[index].state == .checkingService {
+                jobs[index].state = .queued
+            }
+            startNextJob()
+        } catch {
+            failQueuedForReadiness(error)
+        }
+    }
+
+    private func failQueuedForReadiness(_ error: Error) {
+        let detail = Self.mapTransportError(error).localizedDescription
+        readinessError = detail
+        for index in jobs.indices where jobs[index].state == .queued || jobs[index].state == .checkingService {
+            jobs[index].state = .failed
+            jobs[index].detail = detail
+        }
+        notify(title: L("finder.notification.failed"), body: detail)
+    }
+
+    private func startNextJob() {
         guard activeID == nil,
               let index = jobs.firstIndex(where: { $0.state == .queued && $0.normalizationOptions != nil }) else { return }
         let job = jobs[index]
         activeID = job.id
         jobs[index].state = .decoding
         let api = self.api
+        let model = job.model
+        let modelResident: @Sendable () async -> Bool? = {
+            // nil when the daemon cannot be asked: the status is then left alone.
+            guard let status = try? await api.health() else { return nil }
+            return status.worker?.models?.first { $0.model == model }?.loaded
+        }
         runningTask = Task.detached(priority: .utility) { [self] in
             do {
-                let rawText = try await Self.process(job: job, api: api) { amount, phase in
+                let rawText = try await Self.process(job: job, api: api, modelResident: modelResident) { amount, phase in
                     await self.update(id: job.id, progress: amount, phase: phase)
                 }
                 try Task.checkCancellation()
                 guard let options = job.normalizationOptions else { throw AppFailure(L("error.response")) }
                 let files = try await Self.persistTranscript(rawText: rawText, for: job.source, options: options) { text in
                     await self.update(id: job.id, progress: 0.99, phase: .normalizing)
-                    return try await api.normalizeText(text)
+                    do { return try await api.normalizeText(text) }
+                    catch { throw Self.mapTransportError(error) }
                 }
                 let warningDetail = files.warnings.isEmpty ? "" : files.warnings.joined(separator: "\n") + "\n"
                 let state: FinderJob.State = files.warnings.isEmpty ? .complete : .completeWithWarning
                 await self.finish(id: job.id, state: state, detail: warningDetail + files.outputURL.lastPathComponent)
-                let notification = files.warnings.isEmpty ? L("finder.notification.done") : L("finder.notification.warning")
-                await self.notify(title: notification, body: job.source.lastPathComponent)
             } catch let failure as FinderRawPreservedFailure {
                 if failure.underlying is CancellationError {
                     let detail = String(format: L("finder.raw.saved"), failure.rawURL.lastPathComponent)
@@ -258,6 +388,17 @@ final class FinderTranscriptionQueue: ObservableObject {
         if jobs[index].scopeActive { jobs[index].source.stopAccessingSecurityScopedResource(); jobs[index].scopeActive = false }
         activeID = nil; runningTask = nil
         runNextIfNeeded()
+        // One summary notification per drained queue, independent of HUD
+        // visibility (hidden or closed panels must still report the outcome).
+        // Success is reported only here; failures also notify per file above.
+        let summary = FinderHUDMetrics.completionNotification(jobs: jobs)
+        if let titleKey = summary.titleKey,
+           FinderHUDMetrics.activeStates.isDisjoint(with: Set(jobs.map(\.state))) {
+            let body = titleKey == "finder.notification.failed"
+                ? String(format: L("finder.notification.summaryFailed"), summary.failed, summary.completed)
+                : String(format: L("finder.notification.summaryDone"), summary.completed)
+            notify(title: L(titleKey), body: body)
+        }
     }
 
     nonisolated static func persistTranscript(
@@ -282,6 +423,9 @@ final class FinderTranscriptionQueue: ObservableObject {
     }
 
     private func requestNotificationPermission() async {
+        // UNUserNotificationCenter exists only for a bundled app; bare SwiftPM
+        // builds and the test runner have none and would crash on lookup.
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
         if settings.authorizationStatus == .notDetermined {
@@ -290,6 +434,7 @@ final class FinderTranscriptionQueue: ObservableObject {
     }
 
     private func notify(title: String, body: String) {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
             let content = UNMutableNotificationContent(); content.title = title; content.body = body
@@ -297,12 +442,38 @@ final class FinderTranscriptionQueue: ObservableObject {
         }
     }
 
+    /// Transport failures against the local API surface as raw NSURLError texts
+    /// ("Could not connect to the server") when the daemon died mid-queue;
+    /// present one actionable message instead.
+    nonisolated static func mapTransportError(_ error: Error) -> Error {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain,
+           [NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut, NSURLErrorCannotFindHost]
+               .contains(nsError.code) {
+            return AppFailure(L("finder.error.serviceOff"))
+        }
+        return error
+    }
+
+    private static func validateModelInConfiguration(_ model: String) throws {
+        let configured = (try? AppPaths.readConfiguration())?["models"] as? [String: [String: Any]]
+        guard let modelPath = configured?[model]?["path"] as? String,
+              FileManager.default.fileExists(atPath: modelPath) else {
+            throw AppFailure(L("finder.error.modelUnavailable"))
+        }
+    }
+
     private static func process(job: FinderJob, api: RuntimeAPI,
+                                modelResident: (@Sendable () async -> Bool?)? = nil,
                                 progress: @escaping @Sendable (Double, FinderJob.State) async -> Void) async throws -> String {
         var windows = FinderWindowBuffer(windowFrames: windowFrames, overlapFrames: overlapFrames)
         var transcript = FinderTranscriptAccumulator()
         var normalizer: AudioNormalizer?
         var inputFrames = 0.0
+        var firstWindow = true
+        // The first request pays the model's cold load (about 30 s on the Neural
+        // Engine for GigaAM). Say so instead of showing "transcribing 0%".
+        if await modelResident?() == false { await progress(0, .loadingModel) }
         let estimatedFrames: Double = {
             if let file = try? AVAudioFile(forReading: job.source), file.processingFormat.sampleRate > 0 {
                 return Double(file.length) * AudioNormalizer.outputSampleRate / file.processingFormat.sampleRate
@@ -316,8 +487,12 @@ final class FinderTranscriptionQueue: ObservableObject {
             windows.append(try normalizer!.append(input))
             while let samples = windows.takeReady() {
                 try Task.checkCancellation()
-                let recognized = try await api.transcribeBatch(samples: samples, model: job.model)
+                let recognized: String
+                do { recognized = try await api.transcribeBatch(samples: samples, model: job.model) }
+                catch { throw Self.mapTransportError(error) }
                 transcript.append(recognized)
+                // The first reply means the model is in memory: report real progress from here on.
+                if firstWindow { firstWindow = false; await progress(0, .transcribing) }
             }
             let fraction = estimatedFrames > 0 ? min(0.9, inputFrames / estimatedFrames * 0.9) : min(0.9, inputFrames / (10 * 60 * AudioNormalizer.outputSampleRate) * 0.9)
             await progress(fraction, .transcribing)
@@ -328,7 +503,9 @@ final class FinderTranscriptionQueue: ObservableObject {
         windows.append(try normalizer.finish())
         if let samples = windows.finish() {
             try Task.checkCancellation()
-            let recognized = try await api.transcribeBatch(samples: samples, model: job.model)
+            let recognized: String
+            do { recognized = try await api.transcribeBatch(samples: samples, model: job.model) }
+            catch { throw Self.mapTransportError(error) }
             transcript.append(recognized)
         }
         await progress(0.99, .transcribing)
@@ -391,6 +568,7 @@ final class FinderServiceProvider: NSObject {
         do {
             guard let model = model() else { throw AppFailure(L("finder.error.noModel")) }
             try queue.enqueue(urls, model: model)
+            queue.start()
             FinderQueueWindowController.shared.show(queue: queue)
         } catch {
             queue.reportSubmissionError(error)

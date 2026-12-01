@@ -28,6 +28,17 @@ final class AppModel: ObservableObject {
     @Published private(set) var loginNeedsApproval = false
     @Published var settingsVisible = false
     @Published var idleMinutes: Int = UserDefaults.standard.object(forKey: "idleMinutes") as? Int ?? 15
+    /// Keep the recognition model resident: the daemon never unloads it for idleness.
+    /// Costs memory (hundreds of MiB) and some power while the service is on.
+    @Published var keepModelWarm: Bool = UserDefaults.standard.bool(forKey: "keepModelWarm") {
+        didSet {
+            UserDefaults.standard.set(keepModelWarm, forKey: "keepModelWarm")
+            // On-the-fly enable warms the running service right away; disabling
+            // never unloads — the plain idle timeout returns at the next start.
+            if keepModelWarm, running { startPrewarm() }
+        }
+    }
+    @Published private(set) var prewarming = false
     // Update state: availability banner, install progress, in-flight check.
     @Published private(set) var updateAvailableVersion: String?
     @Published private(set) var updateMessage: String?
@@ -45,6 +56,10 @@ final class AppModel: ObservableObject {
     let optionalModels = OptionalComponentsStore()
     private var operation: Task<Void, Never>?
     private var monitor: Task<Void, Never>?
+    private var prewarmTask: Task<Void, Never>?
+    /// Set when the Q8 upgrade finished for a user who had asked for the
+    /// service; the task's teardown starts the service right after `busy` clears.
+    private var startAfterUpgrade = false
     private var panelVisible = false
     private var rates: [Int32: CPURate] = [:]
     private var desiredEnabled: Bool {
@@ -187,6 +202,8 @@ final class AppModel: ObservableObject {
             failure = nil
             phase = status.processing ? .processing : (sessions > 0 ? .listening : (status.modelLoading ? .loading : (status.modelLoaded ? .ready : .idle)))
             if panelVisible { updateMetrics(status) }
+            // Keep-warm: re-prewarm after an idle unload, on the periodic tick.
+            if keepModelWarm { startPrewarm() }
         } catch {
             running = true; phase = .error; failure = error.localizedDescription
         }
@@ -248,6 +265,11 @@ final class AppModel: ObservableObject {
         choice == .parakeetUltra ? parakeetArtifactExists : gigaamArtifactExists
     }
 
+    /// A GigaAM file is on disk but it is not the pinned published Q8 asset.
+    var gigaamNeedsQ8Upgrade: Bool {
+        gigaam.installedKind != .none && gigaam.installedKind != .publishedQ8
+    }
+
     private func requireStoppedASRService() async throws {
         // Also refuse a manually started daemon on the standard endpoint.
         guard await agent.processID() == nil, (try? await api.health()) == nil else {
@@ -275,11 +297,11 @@ final class AppModel: ObservableObject {
                 if choice == .parakeetUltra {
                     try await models.ensureInstalled(progress: progress)
                     try Task.checkCancellation()
-                    try AppPaths.writeConfiguration(idleSeconds: idleMinutes * 60, includeParakeet: true)
+                    try AppPaths.writeConfiguration(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm), includeParakeet: true)
                 } else {
                     try await gigaam.downloadModel(progress: progress)
                     try Task.checkCancellation()
-                    try AppPaths.registerGigaam(idleSeconds: idleMinutes * 60)
+                    try AppPaths.registerGigaam(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
                 }
                 // Preparation remains in enable(), as before. No daemon is started.
                 phase = .off
@@ -304,8 +326,44 @@ final class AppModel: ObservableObject {
             do {
                 try await requireStoppedASRService()
                 try await gigaam.importModel(from: source)
-                try AppPaths.registerGigaam(idleSeconds: idleMinutes * 60)
+                try AppPaths.registerGigaam(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
                 phase = .off
+            } catch {
+                if Task.isCancelled || error is CancellationError { phase = .off }
+                else { phase = .error; failure = error.localizedDescription }
+            }
+        }
+    }
+
+    /// Replaces a legacy non-Q8 GigaAM install with the published Q8 asset.
+    func upgradeGigaamToQ8() {
+        guard !busy, !running else { return }
+        busy = true; phase = .downloading; failure = nil; downloadProgress = nil
+        startAfterUpgrade = false
+        operation = Task { [self] in
+            defer {
+                refreshASRModelState(); busy = false; operation = nil
+                // enable() only runs once `busy` is cleared above.
+                if startAfterUpgrade { startAfterUpgrade = false; enable() }
+            }
+            do {
+                try await requireStoppedASRService()
+                let progress: @Sendable (Double?) -> Void = { [weak self] progress in
+                    Task { @MainActor in
+                        guard let self, self.busy, self.phase == .downloading else { return }
+                        self.downloadProgress = progress
+                    }
+                }
+                try await gigaam.upgradeToPublishedQ8(progress: progress)
+                try Task.checkCancellation()
+                try AppPaths.registerGigaam(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
+                phase = .off
+                // The user asked for the service before the update prompt; now
+                // that the published Q8 is in place, start what was requested.
+                // Deferred past this task's own teardown: `busy` is still set
+                // here and enable() refuses to run while it is.
+                if UserDefaults.standard.bool(forKey: "serviceEnabled"),
+                   AppPaths.selectedModelID == GigaamModelSpec.id { startAfterUpgrade = true }
             } catch {
                 if Task.isCancelled || error is CancellationError { phase = .off }
                 else { phase = .error; failure = error.localizedDescription }
@@ -325,11 +383,11 @@ final class AppModel: ObservableObject {
                 } else {
                     try await requireStoppedASRService()
                     if choice == .parakeetUltra {
-                        try AppPaths.writeConfiguration(idleSeconds: idleMinutes * 60, includeParakeet: true)
+                        try AppPaths.writeConfiguration(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm), includeParakeet: true)
                     } else {
                         let entries = (try AppPaths.readConfiguration())["models"] as? [String: Any]
                         if entries?[choice.id] == nil {
-                            try AppPaths.registerGigaam(idleSeconds: idleMinutes * 60)
+                            try AppPaths.registerGigaam(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
                         }
                     }
                     try AppPaths.selectModel(choice.id)
@@ -347,7 +405,7 @@ final class AppModel: ObservableObject {
             do {
                 try await requireStoppedASRService()
                 if choice == .parakeetUltra {
-                    try AppPaths.writeConfiguration(idleSeconds: idleMinutes * 60, includeParakeet: true)
+                    try AppPaths.writeConfiguration(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm), includeParakeet: true)
                 }
                 try AppPaths.setBackend(backend, for: choice.id)
             } catch { phase = .error; failure = error.localizedDescription }
@@ -402,6 +460,11 @@ final class AppModel: ObservableObject {
                         try await models.prepare()
                     }
                 case GigaamModelSpec.id:
+                    // Only the published Q8 is a verified install. A legacy file
+                    // (the earlier F16 export) must be upgraded first — never
+                    // swapped under a running service, so enable() points at
+                    // the in-place upgrade instead of starting.
+                    if gigaamNeedsQ8Upgrade { throw GigaamUpgradeRequired() }
                     guard gigaam.isVerifiedInstalled else { throw AppFailure(L("asr.unverified")) }
                     if AppPaths.modelBackend(selected) == "ane" {
                         phase = .preparing
@@ -411,9 +474,9 @@ final class AppModel: ObservableObject {
                     throw AppFailure(L("asr.error.selectFirst"))
                 }
                 try Task.checkCancellation()
-                try AppPaths.writeConfiguration(idleSeconds: idleMinutes * 60, includeParakeet: models.isVerifiedInstalled)
+                try AppPaths.writeConfiguration(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm), includeParakeet: models.isVerifiedInstalled)
                 phase = .starting
-                try await agent.start(idleSeconds: idleMinutes * 60)
+                try await agent.start(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
                 // Child readiness is distinct from launchctl bootstrap success.
                 var ready = false
                 for _ in 0..<40 {
@@ -425,10 +488,16 @@ final class AppModel: ObservableObject {
                 }
                 guard ready else { throw AppFailure(L("error.ready")) }
                 refreshASRModelState()
+                // Prewarm without blocking setup completion: a failed warm-up
+                // only falls back to the usual load on the first request.
+                if selectedASRModelID != nil { startPrewarm() }
                 busy = false; operation = nil
                 await refresh()
             } catch {
-                desiredEnabled = false
+                // The update prompt is not a failed start: the user asked for the
+                // service, so keep that wish and let it start once the model is
+                // replaced, instead of silently dropping the preference.
+                if !(error is GigaamUpgradeRequired) { desiredEnabled = false }
                 refreshASRModelState()
                 busy = false; operation = nil
                 if Task.isCancelled || error is CancellationError { phase = .off }
@@ -439,11 +508,17 @@ final class AppModel: ObservableObject {
     }
     func cancelSetup() {
         operation?.cancel()
+        prewarmTask?.cancel()
+        prewarmTask = nil
+        prewarming = false
         desiredEnabled = false
         // The cancellation handler owns and terminates only the preparation helper.
     }
     func disable() {
         guard !busy else { return }
+        prewarmTask?.cancel()
+        prewarmTask = nil
+        prewarming = false
         busy = true; phase = .stopping; desiredEnabled = false
         operation = Task {
             do {
@@ -466,6 +541,29 @@ final class AppModel: ObservableObject {
             } catch { phase = .error; failure = error.localizedDescription }
             busy = false; operation = nil
         }
+    }
+
+    // MARK: - Model prewarm
+
+    /// Starts one fire-and-forget warm-up; never duplicates an in-flight one.
+    /// Skipped when the model is already loaded, already loading, or a request
+    /// is being served — prewarming never competes with real work.
+    private func startPrewarm() {
+        guard prewarmTask == nil, let id = selectedASRModelID else { return }
+        let entry = snapshot?.worker?.models?.first { $0.model == id }
+        guard WarmModelPolicy.needsPrewarm(loaded: entry?.loaded ?? false,
+                                           loading: entry?.loading ?? false,
+                                           inflight: entry?.inflight ?? 0) else { return }
+        prewarming = true
+        prewarmTask = Task { [weak self] in
+            await self?.prewarmSelectedModel(id)
+        }
+    }
+    /// A failed warm-up is not a service failure: the model still loads on the
+    /// first request, exactly as it would without prewarming.
+    private func prewarmSelectedModel(_ id: String) async {
+        defer { prewarming = false; prewarmTask = nil }
+        try? await api.loadModel(id, backend: AppPaths.modelBackend(id))
     }
     func setLogin(_ value: Bool) {
         do {
@@ -493,6 +591,27 @@ final class AppModel: ObservableObject {
         if busy { cancelSetup() }
         monitor?.cancel()
         NSApp.terminate(nil)
+    }
+}
+
+/// The selected GigaAM file is not the published Q8 asset; the service must not
+/// start on it, but the user's "service on" wish is kept across the prompt.
+struct GigaamUpgradeRequired: LocalizedError {
+    var errorDescription: String? { L("asr.gigaam.update.required") }
+}
+
+/// Pure keep-warm decision math, tested without a daemon.
+enum WarmModelPolicy {
+    /// "Practically never": the daemon only takes an idle-unload timeout in
+    /// seconds, so keep-warm is an oversized timeout instead of a new flag.
+    static let keepWarmIdleSeconds = 10 * 365 * 24 * 3600
+
+    static func idleSeconds(idleMinutes: Int, keepWarm: Bool) -> Int {
+        keepWarm ? keepWarmIdleSeconds : idleMinutes * 60
+    }
+
+    static func needsPrewarm(loaded: Bool, loading: Bool, inflight: Int) -> Bool {
+        !loaded && !loading && inflight == 0
     }
 }
 #endif

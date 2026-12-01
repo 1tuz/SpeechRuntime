@@ -144,16 +144,41 @@ transport smoke with two half-second silent streams, not a transcription benchma
 
 ## Finder Services transcription
 
-The installed app registers **Transcribe with Speech Runtime** in Finder's Services menu.
+The installed app declares **Transcribe with Speech Runtime** («Распознать в Speech Runtime» in Russian) as an
+`NSService`. macOS registers it when the app is first launched from its installed location, and LaunchServices with
+the Services daemon (`pbs`) pick it up again after every update that relaunches the app. The service is matched by
+the UTIs of the selected files (`NSSendFileTypes`: `public.audio`, `public.movie`) and restricted to Finder
+(`NSRequiredContext`), so it is offered for audio and video files in Finder's Services menu and listed in
+System Settings → Keyboard → Keyboard Shortcuts → Services. Builds 0.4.14–0.4.15 declared
+`NSSendTypes = public.file-url` instead: that service was registered but never applicable to any selection and was
+therefore never shown. Formats that macOS does not type as audio or video (for example Matroska when no installed
+app declares the type) do not offer the service.
 Select up to 16 audio or video files in one request; the app processes one file at a time using
-the ASR model currently selected in the menu app. Files enter the queue; press **Start queued
-jobs** to begin processing. Each job has progress and a cancel control. The selected model is
-captured when files are queued; normalization settings are captured when queued jobs are started.
-Finder sends files to the app directly; no Automator workflow or separate script installation is
-needed.
+the ASR model currently selected in the menu app. Invoking the service starts processing right
+away; there is no separate start step. Progress is shown by a floating pill (a glass capsule in
+the SpeechCast style) centered horizontally in the upper third of the screen, always on top. The
+collapsed pill is one line — *Transcribing · files: N · P%* — with a thin progress strip; clicking
+it expands a card with the current file featured large (name, own progress, phase) and the
+remaining files in a compact list (status, cancel per file; "and N more" beyond six). A file goes
+through queued, checking the service, loading the model (only when the model is not in memory yet:
+the first request pays its cold load, about 30 s on the Neural Engine for GigaAM), reading audio,
+transcribing, applying the dictionary, then complete, failed or cancelled. The close button in the
+expanded card only hides the pill while jobs keep running; **Cancel all jobs** stops the queue. A
+clean queue auto-dismisses the pill after 8 seconds, a failed one keeps it open. One summary macOS
+notification reports the drained queue whether the pill is visible, hidden or closed. Finder sends
+files to the app directly; no Automator workflow or separate script installation is needed.
 
-Normalization with the shared dictionary is an explicit Finder option, off by default. When
-enabled, each completed batch transcript is sent to the authenticated local
+The service never starts the runtime by itself. Before the first transcription it probes the
+local API once (each attempt bounded to 1.5 s, at most two attempts, well below the 8 s request
+timeout of the API client). When the service is off or unreachable, every file is reported as
+failed with the message *The Speech Runtime service is off*, a macOS notification carries the
+same text, and the expanded pill offers **Open Speech Runtime**, which opens the menu panel to
+turn the service on. Connection failures that happen later in a queue are reported with the same
+message instead of the system text "Could not connect to the server".
+
+Normalization with the shared dictionary is a setting of the menu panel (Settings → *Normalize
+with shared dictionary*), off by default and read when the queue is created, so it applies to the
+next service call. When enabled, each completed batch transcript is sent to the authenticated local
 `POST /v1/text/normalize` endpoint and the endpoint uses the global dictionary. Finder does not
 request similar-spelling or speech-repair proposals. Non-empty endpoint warnings are shown with a
 warning completion state.
@@ -186,17 +211,77 @@ owner-only permissions and atomic no-overwrite creation. The media source is nev
 normalization fails or the normalized output path already exists, the raw transcript remains and
 the job reports the failure and raw filename. An existing output, including a symlink at that
 path, is never replaced. File access scopes are released when a queued job ends or is cancelled.
-If macOS denies access, the queue opens with an **Open Files & Folders Settings** action; grant
+If macOS denies access, the pill shows an **Open Files & Folders Settings** action; grant
 access, return to Finder, and invoke the service again. The app also reports completion or failure
 through macOS notifications when notification permission is available.
 
-The native Finder menu, actual TCC denial/regrant, notification prompt, and long-duration memory
-behavior still require checks on the installed app. The fixture matrix and bounded-buffer unit
-checks exercise decoder contracts but do not replace those operating-system interactions.
-The recorded 2026-11-30 checks predate the optional dictionary-normalization integration in the
-draft PR. Check the CI result for the latest PR revision; the decoder fixture results do not
-verify the new Finder normalization flow. On the installed app, verify both the disabled path and
-the enabled path, including raw-file retention after an API failure and warning completion.
+### Model warm-up
+
+Turning the service on loads the selected recognition model right away instead of waiting for the
+first request, so the first Finder transcription (or dictation) no longer pays the cold load. The
+load runs in the background and does not block the service from reporting ready; if it fails, the
+model simply loads on the first request as before. The panel shows *Loading the model…* while it
+runs.
+
+**Settings → Always keep the model ready** keeps the model resident: the daemon is started with
+an idle-unload timeout of ten years instead of the configured minutes, and when the periodic
+refresh finds the model unloaded it is warmed again. This costs memory (hundreds of MiB) and some
+power for as long as the service is on; the setting text says so. Changing the setting on the fly
+never restarts the service or unloads a model — the shorter timeout returns at the next service
+start, matching how the idle-time picker already behaves.
+
+### GigaAM-v4 RNN-T
+
+Only the published Q8 asset is a verified install: `gigaam-v4-rnnt-e2e-q8.gguf`, 277,161,120
+bytes, SHA-256 `84a20c7b77124813ebaf301488730bc43e72c4c981d2ac6f6dcb6dfffc292abb`, from the
+`model-gigaam-v4-q8` pre-release (228 F32 and 129 Q8_0 tensors; the published asset keeps F32 for
+part of the weights by design). The app stores it as `Models/gigaam-v4-rnnt-e2e.gguf`.
+
+An install is verified by its receipt (source `published-q8-native-validated`, pinned size and
+SHA-256, file size and modification time matching the receipt) **and** by the GGUF header of the
+file on disk: it must have Q8_0 tensors and the pinned size. Earlier builds accepted a receipt
+with source `local-native-validated` at any size, which let a manually imported F16 export pass as
+verified. Such an install is now reported as *F16 · size* with the note *Q8 available · smaller and
+faster*, an **Update to Q8** button appears next to the model, and turning the service on with that
+model selected asks for the update first. **Update to Q8** downloads and verifies the published
+asset beside the old file, validates it with the native engine, and only then swaps the files; the
+previous file is moved back if anything fails, and the service must be stopped.
+
+Validation on the installed app (2026-12-01, macOS 27.2, Apple Silicon):
+
+- The service is offered in Finder's Services menu for an MP3 selection and the Russian title
+  **Распознать в Speech Runtime** is used. LaunchServices and `pbs` picked up the corrected
+  declaration after the app was launched from `~/Applications`, and kept it across an in-place
+  update. No `pbs -flush` or `lsregister` was run.
+- Invoking the service with the runtime off: no daemon was started, no transcript was
+  written, the pill stayed open with the *service is off* message, and the per-file status
+  was *failed*.
+- The pill window on screen: 360×50 pt, horizontally centered on the main display, with its
+  top edge in the upper third, floating level. An earlier build sized it 0×0 because the
+  hosting view was asked for its ideal size before SwiftUI had laid out; the pill now fixes
+  its width and takes only the height from SwiftUI, retrying on the next run-loop turn.
+- Not verified on the installed app: the pill's tap-to-expand and drag interaction (synthetic
+  clicks are dropped by macOS without Accessibility access for the posting process), its
+  visual rendering, the visible delivery of the summary notification, the **Open Speech
+  Runtime** action opening the menu panel, the model warm-up against a live service, a real
+  F16 → Q8 update, and Desktop/Documents access prompts. The published Q8 asset was
+  downloaded separately and verified: 277,161,120 bytes, the pinned SHA-256, and
+  `sr-model-inspect` reporting `validated: true`; the download took 429 s over this
+  network. `FinderServiceDeclarationTests`, `FinderHUDStateTests`, `GGUFHeaderTests`,
+  `GigaamReceiptTests`, `WarmModelPolicyTests` and the queue tests cover the declaration,
+  the summary math, the header classification (including a nested-array bomb rejected in
+  about a millisecond), the receipt boundary and the service-off path, not those
+  operating-system interactions.
+- Invoking the service with the runtime on (GigaAM F16, the model not yet loaded): both an MP3
+  and an MP4 were transcribed and `<stem> Transcribed.txt` appeared beside each source with
+  owner-only permissions; the daemon log shows one model load (28 s) followed by two instant
+  transcriptions, so the first run took about 31 s and a second run with the model in memory
+  3 s. With the dictionary setting on, `<stem> Raw.txt` was written beside the normalized file.
+  The dictionary replaced nothing on this synthetic speech: the model produced spellings that are
+  not among the configured aliases, and replacement matches whole aliases only.
+
+Earlier recorded checks (2026-11-30) predate the optional dictionary-normalization integration in
+the draft PR; the decoder fixture results do not verify the Finder normalization flow.
 
 The GUI does not capture the microphone or screen audio and therefore does not request recording
 permissions. Audio capture remains in client applications. Reading a shared token file assumes

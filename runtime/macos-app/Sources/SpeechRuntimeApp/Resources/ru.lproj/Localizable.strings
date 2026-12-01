@@ -16,7 +16,14 @@
 "asr.import" = "Импортировать локальный GGUF";
 "asr.backend" = "Вычисления";
 "asr.backendHelp" = "Остановите Speech Runtime перед сменой режима вычислений. Неподдерживаемый режим вернёт ошибку.";
-"asr.gigaam.localOnly" = "Импорт локального e2e GGUF · скачивание пока не настроено";
+"asr.gigaam.localOnly" = "Скачивание опубликованной Q8 или импорт локального e2e GGUF";
+"asr.gigaam.quantMixed" = "Смешанная квантизация";
+"asr.gigaam.header" = "Файл не является GGUF";
+"asr.gigaam.q8available" = "Доступна Q8 · легче и быстрее";
+"asr.gigaam.update.action" = "Обновить до Q8";
+"asr.gigaam.update.help" = "Заменить установленную модель на опубликованную Q8 (277 МБ). Служба должна быть остановлена; текущий файл сохраняется до завершения замены.";
+"asr.gigaam.update.notInstalled" = "Модель не установлена — используйте скачивание.";
+"asr.gigaam.update.alreadyQ8" = "Установлена опубликованная Q8.";
 "asr.gigaam.imported" = "Локальный импорт · формат проверен движком";
 "asr.gigaam.importHelp" = "Выберите GigaAM-v4 RNN-T e2e GGUF, созданный соответствующим конвертером Wavo. V3, raw и другие форматы будут отклонены.";
 "asr.error.import" = "Нативный движок не смог проверить этот GigaAM-v4 e2e GGUF.";
@@ -46,6 +53,9 @@
 "idle.title" = "Выгружать через";
 "idle.minutes" = "%d минут";
 "idle.note" = "Применится при следующем запуске службы. При входе восстанавливается последнее состояние.";
+"warm.title" = "Всегда держать модель готовой";
+"warm.note" = "Модель не выгружается в простое: распознавание начинается мгновенно, но память и энергия заняты, пока служба включена. Время выгрузки выше применится при следующем запуске службы.";
+"warm.loading" = "Загрузка модели…";
 "files.open" = "Открыть данные приложения";
 "settings" = "Настройки";
 "settings.expand" = "Развернуть настройки";
@@ -193,6 +203,27 @@
 "finder.notification.warning" = "Текст сохранён с предупреждением";
 "finder.raw.saved" = "Задача отменена после сохранения исходного текста: %@.";
 "finder.error.normalizationRawSaved" = "Нормализация не удалась; исходный текст сохранён в %@. %@";
+"finder.hud.title" = "Распознавание из Finder";
+"finder.hud.summary" = "%d из %d · %.0f%%";
+"finder.hud.cancelAll" = "Отменить все задачи";
+"finder.hud.cancelJob" = "Отменить";
+"finder.hud.close" = "Закрыть";
+"finder.hud.done" = "Готово";
+"finder.hud.doneWithProblems" = "Завершено с ошибками";
+"finder.hud.openMenu" = "Открыть Speech Runtime";
+"finder.state.checkingService" = "Проверка службы";
+"finder.error.serviceOff" = "Служба Speech Runtime не включена. Откройте меню Speech Runtime и нажмите «Включить», затем запустите распознавание заново.";
+"finder.notification.summaryDone" = "Распознавание завершено · обработано: %d";
+"finder.notification.summaryFailed" = "Распознавание завершено с ошибками · ошибок: %d, готово: %d";
+"finder.normalize.note" = "Для распознавания из Finder: заменяет написание терминов общим словарём.";
+
+/* Floating transcription pill */
+"finder.pill.collapsed" = "Распознавание · файлов: %d · %.0f%%";
+"finder.pill.serviceOff" = "Служба не включена";
+"finder.pill.done" = "Готово · обработано: %d";
+"finder.pill.more" = "и ещё %d";
+"finder.pill.expand" = "Развернуть";
+"finder.pill.collapse" = "Свернуть";
 
 /* Shared dictionary editor */
 "dictionary.title" = "Словарь";
@@ -265,3 +296,5 @@
 "dictionary.select.body" = "Выберите термин, чтобы изменить написание и варианты распознавания.";
 "dictionary.selection.hidden" = "Термин скрыт поиском";
 "dictionary.selection.hidden.body" = "Очистите поиск или выберите видимый термин, чтобы продолжить редактирование.";
+"finder.state.loadingModel" = "Загрузка модели — первый раз занимает около полуминуты";
+"asr.gigaam.update.required" = "Установлена не опубликованная Q8-модель (более старый экспорт). Нажмите «Обновить до Q8» в разделе моделей — служба запустится после замены.";
