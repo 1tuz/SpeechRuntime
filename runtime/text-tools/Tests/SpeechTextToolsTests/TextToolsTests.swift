@@ -80,6 +80,74 @@ final class TextToolsTests: XCTestCase {
         XCTAssertEqual(repair.text, "дай мне три, ой четыре")
         XCTAssertEqual(repair.suggestions.map(\.observed), ["три, ой четыре"])
 
+        let repairCases: [(input: String, observed: String, replacement: String)] = [
+            ("дай 3, ой 4", "3, ой 4", "4"),
+            ("3, ой четыре", "3, ой четыре", "четыре"),
+            ("порт8080, ой 9090.", "порт8080, ой 9090", "порт9090"),
+            ("пять, вернее, десять", "пять, вернее, десять", "десять"),
+            ("пять секунд, точнее, десять секунд", "пять секунд, точнее, десять секунд", "десять секунд"),
+            ("порт8080, хотя нет, 9090", "порт8080, хотя нет, 9090", "порт9090"),
+            ("в staging, хотя нет, в production", "в staging, хотя нет, в production", "в production"),
+            ("три, нет, лучше четыре", "три, нет, лучше четыре", "четыре"),
+            ("три, я имел в виду четыре", "три, я имел в виду четыре", "четыре"),
+            ("три, нет, четыре", "три, нет, четыре", "четыре"),
+            ("🙂 три, ой четыре", "три, ой четыре", "четыре"),
+        ]
+        for item in repairCases {
+            let proposal = try TranscriptNormalizer.normalize(
+                item.input, document: repairDocument, profiles: ["default"], cleanup: false, suggestRepairs: true
+            )
+            XCTAssertEqual(proposal.text, item.input)
+            XCTAssertTrue(proposal.edits.isEmpty)
+            XCTAssertEqual(proposal.suggestions.count, 1, item.input)
+            XCTAssertEqual(proposal.suggestions.first?.observed, item.observed)
+            XCTAssertEqual(proposal.suggestions.first?.replacement, item.replacement)
+        }
+        let unicodeRepair = try TranscriptNormalizer.normalize(
+            "🙂 три, ой четыре", document: repairDocument, profiles: ["default"], suggestRepairs: true
+        )
+        XCTAssertEqual(unicodeRepair.suggestions.first?.start, 3) // UTF-16 offset after emoji and space.
+
+        let rejectedRepairs = [
+            "не три, хотя нет четыре",
+            "удали Deployment хотя нет не удаляй",
+            "три реплики хотя нет сначала проверим нагрузку",
+            "версия 1.3, ой, 1.4",
+            "3, ой 4/5",
+            "-3, ой 4",
+            "3, ой -4",
+            "пять секунд, ой, десять минут",
+            "три, ой, четыре, ой, пять",
+            "три нет четыре",
+        ]
+        for input in rejectedRepairs {
+            let proposal = try TranscriptNormalizer.normalize(
+                input, document: repairDocument, profiles: ["default"], suggestRepairs: true
+            )
+            XCTAssertEqual(proposal.text, input)
+            XCTAssertTrue(proposal.suggestions.isEmpty, input)
+        }
+        let protectedNegation = try TranscriptNormalizer.normalize(
+            "`не три, ой четыре`", document: repairDocument, profiles: ["default"], suggestRepairs: true
+        )
+        XCTAssertTrue(protectedNegation.suggestions.isEmpty)
+
+        let fuzzyDocument = DictionaryDocument(entries: [
+            .init(id: "kubernetes", canonical: "Kubernetes", aliases: ["кубернетис"], suggestSimilar: true),
+        ])
+        let manyFuzzyMatches = Array(repeating: "kubernetez", count: 64).joined(separator: " ") + " три, ой четыре"
+        let capped = try TranscriptNormalizer.normalize(
+            manyFuzzyMatches, document: fuzzyDocument, profiles: ["default"],
+            suggestSimilar: true, suggestRepairs: true
+        )
+        XCTAssertEqual(capped.suggestions.count, 64)
+        let oversizedRepairAnalysis = try TranscriptNormalizer.normalize(
+            Array(repeating: "слово", count: 1_001).joined(separator: " ") + " три, ой четыре",
+            document: repairDocument, profiles: ["default"], suggestRepairs: true
+        )
+        XCTAssertTrue(oversizedRepairAnalysis.suggestions.isEmpty)
+        XCTAssertTrue(oversizedRepairAnalysis.warnings.contains { $0.contains("Repair suggestions skipped") })
+
         let negatedRepair = try TranscriptNormalizer.normalize(
             "не три, ой четыре",
             document: repairDocument,

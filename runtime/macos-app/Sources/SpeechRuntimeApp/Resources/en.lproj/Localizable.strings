@@ -186,6 +186,16 @@
 "finder.error.collision" = "%@ already exists. Move or rename it before retrying; it was not overwritten.";
 "finder.notification.done" = "Transcription complete";
 "finder.notification.failed" = "Transcription needs attention";
+"finder.normalize.title" = "Normalize with shared dictionary";
+"finder.profiles.label" = "Dictionary profiles (comma-separated)";
+"finder.profiles.help" = "Enter one or more exact profile names from the shared dictionary.";
+"finder.start" = "Start queued jobs";
+"finder.error.profiles" = "Enter 1–32 non-empty profile names, up to 64 characters each.";
+"finder.state.normalizing" = "Applying dictionary normalization";
+"finder.state.warning" = "Completed with warning";
+"finder.notification.warning" = "Transcript saved with a warning";
+"finder.raw.saved" = "Cancelled after saving the raw transcript: %@.";
+"finder.error.normalizationRawSaved" = "Normalization failed; raw transcript saved as %@. %@";
 
 /* Shared dictionary editor */
 "dictionary.title" = "Dictionary";

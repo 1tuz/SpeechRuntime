@@ -146,9 +146,18 @@ transport smoke with two half-second silent streams, not a transcription benchma
 
 The installed app registers **Transcribe with Speech Runtime** in Finder's Services menu.
 Select up to 16 audio or video files in one request; the app processes one file at a time using
-the ASR model currently selected in the menu app. Each job has progress and a cancel control.
+the ASR model currently selected in the menu app. Files enter the queue; press **Start queued
+jobs** to begin processing. Each job has progress and a cancel control. The selected model is
+captured when files are queued; normalization settings are captured when queued jobs are started.
 Finder sends files to the app directly; no Automator workflow or separate script installation is
 needed.
+
+Normalization with the shared dictionary is an explicit Finder option. When enabled, enter one
+or more exact dictionary profile names, separated by commas. The app trims and de-duplicates the
+names, checks that there are 1–32 names of 1–64 characters each, and sends the completed batch
+transcript to the authenticated local `POST /v1/text/normalize` endpoint. Finder does not request
+similar-spelling or speech-repair proposals. Non-empty endpoint warnings are shown with a warning
+completion state.
 
 Audio is decoded with AVFoundation first (`AVAssetReader`, then `AVAudioFile`). Inputs that the
 native readers cannot open use the app's bundled FFmpeg 8.1.3 decoder. Its LGPL-only build has
@@ -170,16 +179,25 @@ variant, profile, or malformed file in those containers. DRM, files with no audi
 unsupported audio codecs fail explicitly. The service transcribes only the first audio track in
 each file; it does not mix or separately process additional tracks.
 
-Each result is saved beside its source as UTF-8 `<source stem> Transcribed.txt`, with owner-only
-permissions. The original is never changed. An existing result, including a symlink at that path,
-is an error and is never replaced. File access scopes are released when a queued job ends or is
-cancelled. If macOS denies access, the queue opens with an **Open Files & Folders Settings** action;
-grant access, return to Finder, and invoke the service again. The app also reports completion or
-failure through macOS notifications when notification permission is available.
+With normalization disabled, the ASR transcript is saved beside its source as UTF-8
+`<source stem> Transcribed.txt`. With normalization enabled, the unmodified ASR transcript is
+first saved as `<source stem> Raw.txt`; only after the endpoint returns the matching `raw_text`
+does the app save normalized `text` as `<source stem> Transcribed.txt`. Both outputs use
+owner-only permissions and atomic no-overwrite creation. The media source is never changed. If
+normalization fails or the normalized output path already exists, the raw transcript remains and
+the job reports the failure and raw filename. An existing output, including a symlink at that
+path, is never replaced. File access scopes are released when a queued job ends or is cancelled.
+If macOS denies access, the queue opens with an **Open Files & Folders Settings** action; grant
+access, return to Finder, and invoke the service again. The app also reports completion or failure
+through macOS notifications when notification permission is available.
 
 The native Finder menu, actual TCC denial/regrant, notification prompt, and long-duration memory
 behavior still require checks on the installed app. The fixture matrix and bounded-buffer unit
 checks exercise decoder contracts but do not replace those operating-system interactions.
+The recorded 2026-11-30 checks predate the optional dictionary-normalization integration in the
+draft PR. Check the CI result for the latest PR revision; the decoder fixture results do not
+verify the new Finder normalization flow. On the installed app, verify both the disabled path and
+the enabled path, including raw-file retention after an API failure and warning completion.
 
 The GUI does not capture the microphone or screen audio and therefore does not request recording
 permissions. Audio capture remains in client applications. Reading a shared token file assumes

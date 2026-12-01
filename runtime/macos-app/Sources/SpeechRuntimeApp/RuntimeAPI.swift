@@ -72,7 +72,27 @@ actor RuntimeAPI {
         }
         throw AppFailure(L("error.response"))
     }
-    private func send(_ path: String, body: [String: String]? = nil,
+    func normalizeText(_ rawText: String, profiles: [String]) async throws -> FinderNormalizationResponse {
+        let data = try await send("/v1/text/normalize", body: [
+            "text": rawText,
+            "profiles": profiles,
+            "cleanup": true,
+            "suggest_similar": false,
+            "suggest_repairs": false,
+        ])
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["raw_text"] as? String == rawText,
+              let text = object["text"] as? String,
+              object["dictionary_revision"] as? Int != nil,
+              object["dictionary_etag"] as? String != nil,
+              object["edits"] as? [[String: Any]] != nil,
+              object["suggestions"] as? [[String: Any]] != nil,
+              let warnings = object["warnings"] as? [String] else {
+            throw AppFailure(L("error.response"))
+        }
+        return FinderNormalizationResponse(text: text, warnings: warnings)
+    }
+    private func send(_ path: String, body: [String: Any]? = nil,
                       authenticated: Bool = true, timeout: TimeInterval = 8) async throws -> Data {
         var request = URLRequest(url: endpoint.appendingPathComponent(String(path.dropFirst())))
         request.timeoutInterval = timeout

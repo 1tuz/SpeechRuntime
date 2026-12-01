@@ -186,6 +186,16 @@
 "finder.error.collision" = "%@ уже существует. Переместите или переименуйте файл и повторите; он не был перезаписан.";
 "finder.notification.done" = "Распознавание завершено";
 "finder.notification.failed" = "Нужно проверить распознавание";
+"finder.normalize.title" = "Нормализовать общим словарём";
+"finder.profiles.label" = "Профили словаря (через запятую)";
+"finder.profiles.help" = "Укажите точные названия одного или нескольких профилей общего словаря.";
+"finder.start" = "Запустить задачи в очереди";
+"finder.error.profiles" = "Укажите от 1 до 32 непустых профилей длиной до 64 символов.";
+"finder.state.normalizing" = "Нормализация словарём";
+"finder.state.warning" = "Завершено с предупреждением";
+"finder.notification.warning" = "Текст сохранён с предупреждением";
+"finder.raw.saved" = "Задача отменена после сохранения исходного текста: %@.";
+"finder.error.normalizationRawSaved" = "Нормализация не удалась; исходный текст сохранён в %@. %@";
 
 /* Shared dictionary editor */
 "dictionary.title" = "Словарь";

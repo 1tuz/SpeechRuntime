@@ -115,36 +115,65 @@ and saved as an exact alias. The next occurrence can then be corrected normally.
 Similarity analysis has stricter size limits than exact normalization and returns
 a warning when skipped. No probability/confidence value is invented.
 
-Speech-repair support is a deliberately small **proposal-only** starting point:
-numeric values separated by explicit repair markers. It retains the original
-transcript. `не` is never a marker. General replacements such as
-`Jenkins, ой, GitLab`, acoustic pauses, cross-utterance repairs, repeated-word
-removal, phonetic matching and LLM rewriting are not implemented here.
-Repair proposals must never become dictionary aliases automatically.
+Speech-repair support is deliberately limited to **review-only proposals**. It
+recognizes certain numeric corrections, matching-unit phrases and a small list of
+environment names. For example:
+
+| Raw transcript | Proposed `observed` → `replacement` |
+|---|---|
+| `в staging, хотя нет, в production` | `в staging, хотя нет, в production` → `в production` |
+| `пять секунд, точнее, десять секунд` | `пять секунд, точнее, десять секунд` → `десять секунд` |
+| `порт8080, хотя нет, 9090` | `порт8080, хотя нет, 9090` → `порт9090` |
+
+The numbers are limited to zero through twenty when spoken as words, or digit
+sequences; supported units are seconds, minutes, hours and utterances, with the
+same unit family on both sides; ports must be in the range 1–65,535; and
+environment terms come from an allow-list. A short set of explicit markers is
+recognized (including `ой`, `точнее`, `вернее`, `хотя нет`, and `нет, лучше`).
+`не` is not a marker, and a separate `не` immediately before a candidate suppresses
+that proposal. The proposal keeps the full original fragment in `observed` and
+provides a replacement; the normalizer leaves `text` unchanged and adds no edit.
+UTF-16 offsets still refer to the raw transcript. Similar-spelling and repair
+analysis is skipped with a warning above 20,000 characters or 1,000 tokens.
+
+This does not infer general phrase replacement: `Jenkins, ой, GitLab`, acoustic
+pauses, cross-utterance repairs, repeated-word removal, phonetic matching, general
+punctuation correction and LLM rewriting remain unsupported. These boundaries
+avoid making an uncertain guess. A repair proposal must never become a dictionary
+alias automatically. The Finder integration does not request repair proposals.
 
 ## Client integration boundary
 
-The dictation clients are outside this repository. The menu app controls the
-service and edits the dictionary; it does not capture speech or insert dictation.
-Its existing Finder queue transcribes media files in batches, independently of
-live dictation, and does not opt into normalization in this change.
-`RuntimeClient.normalizeText(_:profiles:cleanup:suggestSimilar:suggestRepairs:)`
-is the explicit Swift call for clients adopting this endpoint.
+Live dictation clients remain outside this repository and have not been changed.
+They must opt in explicitly at the final-transcript boundary; the service and ASR
+routes do not normalize text automatically. Keep each client's raw transcript,
+session and source identity. Do not send partial transcripts or normalize already
+normalized output. Do not chain `/v1/text/postprocess` before this route, because
+proposal offsets refer to the original input.
 
-Call it **after receiving a final ASR transcript and before inserting or storing
-the display text**. For batch transcription, take the response's `text`; for
-streams, take each final event's `text`, preserving its session/source identity.
-First retain that original text as `raw_text`. Send it once with the user's
-selected profiles; use the response's `text` as the processed display/insert value
-and retain its `raw_text`, revision and etag alongside it. Do not send partials or
-feed normalized output back through the endpoint. On failure, retain the original
-text and expose the failure rather than losing the transcript.
+The macOS app's Finder transcription queue is the first in-repository opt-in path.
+It can send each completed per-file batch transcript to `POST /v1/text/normalize`
+with profile names entered by the user. Names are trimmed, de-duplicated and
+validated (1–32 names, 1–64 characters each) before being sent as a profile array.
+The route's cleanup default is enabled; Finder does not request similar-spelling
+or speech-repair proposals.
 
-If the client already uses `/v1/text/postprocess`, adopt the new route explicitly
-at that final-text boundary. Do not chain the legacy rewrite onto the input whose
-offsets are meant to refer to the original ASR text. Suggestions remain review
-data and are never applied automatically. External clients have not been changed
-or exercised by this PR.
+When Finder normalization is enabled, it first atomically saves the unmodified ASR
+result beside the source as `<stem> Raw.txt`. It then verifies that the response's
+`raw_text` exactly matches that result and saves response `text` as
+`<stem> Transcribed.txt`. Both files are no-overwrite outputs; the media source is
+unchanged. If normalization fails or the normalized output already exists, the raw
+file remains and the job reports failure with its filename and reason. Non-empty
+API warnings are shown with a warning completion state rather than hidden behind a
+plain success label. With normalization disabled, Finder keeps its existing single
+`<stem> Transcribed.txt` output and does not create a duplicate raw file.
+
+These are Finder's current implementation rules in the draft PR. They do not imply
+that the PR has been merged, that the latest revision has passed CI, or that Finder's
+installed-app workflow has been manually verified. The API response's `text` is the
+display/output candidate; suggestion offsets remain review data and are never
+applied automatically. External live-dictation clients remain unchanged and
+unverified.
 
 ## Validation and continuation
 

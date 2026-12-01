@@ -1,124 +1,111 @@
-# TODO
+# Оставшаяся работа — Speech Runtime
 
-## Клиентские требования (от Speech Assistant)
+Обновлено: 2026-12-01. Это список оставшейся работы, а не отчёт о качестве распознавания.
+Функции, которые уже есть в коде, не перечисляются как невыполненные. Сборка или тесты
+считаются подтверждением только для указанной ревизии и только в пределах этой проверки.
 
-Требования от клиентского приложения Speech Assistant (локальный-first Tauri-клиент).
-Каждый пункт: зачем, минимальный контракт, критерий готовности.
+## Текущее состояние ветки
 
-### 1. Тег источника канала (`source`) в событиях сессии
+- PR по общему словарю и распознаванию из Finder остаётся черновиком и не слит.
+- Результат проверки последнего SHA и ссылка на GitHub Actions указаны в PR. Для прежней
+  ревизии `e4a35e43` сообщён зелёный прогон: 7 проверок ядра, 2 проверки HTTP API и
+  перекрёстная сборка приложения под `arm64`; он не подтверждает последующие коммиты.
+- Новые предложения самоисправлений и подключение нормализации к Finder считаются готовыми
+  только после зелёной проверки соответствующего коммита. Это условие проверять по PR, а не
+  переносить результат со старого SHA.
+- README приложения фиксирует отдельную ручную проверку декодера от 2026-11-30: 14
+  тестовых медиафайлов прошли штатный путь и путь через запасной декодер. Это не проверка
+  установленной службы Finder, разрешений macOS или новых изменений словаря.
 
-**Зачем.** Клиент пишет в одну сессию аудио из двух каналов — микрофона и системного
-звука (петля экрана/встречи). В UI и журнале реплики нужно различать: «сказал я» или
-«сказал собеседник». Без тега в событии клиент вынужден угадывать по потоку, из
-которого пришёл финал, а при чередовании каналов в одной сессии это ненадёжно.
+## Приоритет 1 — проверить текущий PR
 
-**Минимальный контракт.**
-- `POST /v1/streams` принимает необязательное поле `source: "system" | "mic"`
-  (также принимается внутри `config.source`).
-- Значение сохраняется на сессию и возвращается демоном/воркером в событиях
-  `final`, `cancelled`, `error` как поле `source`.
-- Клиент без поля `source` работает как раньше; в событиях приходит `"source": null`.
-- Изменение тега на живой сессии не входит в минимальный контракт (новая сессия —
-  новый тег).
+- [ ] После CI проверить на установленном приложении словарь: поиск, редактирование,
+  сохранение, закрытие с черновиком, подтверждение варианта, корректный и повреждённый
+  внешний JSON-файл. Проверить светлую и тёмную темы и клавиатурную навигацию.
+- [ ] Проверить, что предложения самоисправлений только показываются для просмотра;
+  исходный текст не меняется автоматически, а вариант словаря появляется лишь после
+  явного подтверждения и сохранения.
+- [ ] Не считать черновой PR и зелёную сборку разрешением на выпуск. После слияния отдельно
+  выполнить принятый процесс упаковки и публикации.
 
-**Готовность.** Реализовано (2026-11-07): `SessionConfig.source` в воркере,
-проброс в `final`/`cancelled`/`error`, чтение в `Router.openStream`.
-Тесты: `session_config_deserializes_source`, `final_carries_source_and_null_confidence_fields`,
-`cancelled_and_error_carry_source`, `final_without_source_serializes_null_source`.
+## Приоритет 2 — завершить ручную проверку Finder
 
-### 2. `confidence` и `no_speech_prob` в финальных событиях
+По коду уже есть служба macOS, очередь, декодирование небольшими блоками, отмена,
+прогресс и безопасная запись результата рядом с исходным файлом. Подробности и проверки
+декодера записаны в [инструкции приложения](runtime/macos-app/README.md). Остаются проверки
+реального приложения и новые изменения текущего PR:
 
-**Зачем.** Клиент показывает ненадёжные распознавания иначе (пометка «проверить»,
-не отправлять в LLM-обработку автоматически) и фильтрует ложные срабатывания
-эндпоинтера на шум, когда реальной речи не было.
+- [ ] Проверить пункт службы в Finder на установленной сборке, включая запуск после
+  переустановки и повторную регистрацию службы.
+- [ ] Проверить выдачу и отзыв разрешения macOS на чтение файлов, повторный запуск после
+  отказа, папки Downloads, Desktop, Documents и внешний том.
+- [ ] Проверить уведомления, отмену активной задачи и ожидающих задач, повторный запуск
+  после ошибки, а также конфликт имени результата. Исходный медиафайл не должен меняться.
+- [ ] Проверить на минимальной поддерживаемой macOS 15: текущая матрица декодера записана
+  для macOS 27.2 и не доказывает совместимость со старой системой или всеми вариантами
+  кодеков.
+- [ ] Проверить фактическое потребление памяти на длинном файле и серии файлов. Ограничение
+  размера блока не заменяет длительного прогона и замера памяти.
+- [ ] После включения нормализации проверить отдельный Finder-вывод: исходный результат ASR
+  сохраняется как `raw_text`, а нормализованный текст не подменяет его незаметно. Ошибка
+  нормализации не должна лишать пользователя исходной расшифровки.
 
-**Минимальный контракт.**
-- Событие `final` содержит `confidence: number | null` и `no_speech_prob: number | null`.
-- `null` — честный ответ «движок не отдаёт», а не 0.0: 0.0 означал бы «точно речь /
-  точно нет речи» и ломал бы пороги клиента.
-- Если движок начнёт отдавать вероятности — поля заполняются без изменения протокола.
+## Приоритет 3 — ресурсные границы и надёжность
 
-**Готовность.** Частично. Поля присутствуют в событии `final`, но всегда `null`:
-**НЕЗАКРЫТО** — `wavo 0.4` не экспортирует ни среднюю вероятность токенов
-(`Transcript`/`Token` не содержат logprob), ни no_speech probability (в whisper-беке
-вероятность вычисляется внутренне, но наружу не отдаётся). Нужно либо расширение
-`wavo` (fork/PR вверх), либо замена движка. Поле уже в протоколе, клиенты могут
-писать пороги с расчётом на будущие значения.
+- [ ] Ограничить по количеству и размеру очереди строк стандартного вывода, очереди вывода
+  воркера, таблицы задач/сессий/групп запросов и буфер событий. Вывести полезные текущие
+  счётчики в `/health`. Ограничения одного HTTP-запроса и аудио не ограничивают весь RSS.
+- [ ] Не занимать все соединения медленной отправкой заголовков или тела; сейчас резервы
+  маршрутов выбираются после разбора полного запроса. Проверить, что `/health`, каталог и
+  события доступны при таких клиентах.
+- [ ] Завершить время жизни (TTL) и очистку заброшенных сессий без потери принятого аудио и с освобождением
+  конвертеров, ожидающих ответов, буферов событий и ресурсов воркера.
+- [ ] Проверить отмену и разрыв соединения до и после допуска запроса, резервирования тела,
+  очереди, преобразования аудио, отправки воркеру и ответа. Повтор потока не должен сдвигать
+  состояние преобразователя.
+- [ ] Удерживать резерв работы дочернего процесса до ответа или завершения процесса, даже
+  если клиент перестал ждать. Проверить, что выгрузка TTS, LocalVQE и замена модели не
+  выгружают модель, которой ещё пользуется другой запрос.
+- [ ] Сверить тайм-ауты длинных запросов TTS и других маршрутов с бюджетами сайдкаров и
+  воркера. Разрыв клиента не должен оставлять безграничную работу или занимать общий слот.
+- [ ] Проверить одновременные независимые потоки микрофона и системного звука, гонки
+  завершения/отмены, перезапуск воркера и использование модели во время выгрузки.
 
-### 3. Горячая смена модели в активной сессии
+## Требования клиента Speech Assistant
 
-**Зачем.** Пользователь переключает модель (например, с быстрой на точную или между
-языками), не разрывая запись встречи: потеря аудио в паузе между `streams/end` и
-новым `streams` недопустима — реплика, сказанная в момент переключения, пропадёт.
+- **Источник аудио.** В событиях сессии уже есть `source` (`mic`, `system` или `null`),
+  чтобы клиент различал микрофон и системный звук. Сохранять совместимость для клиентов,
+  которые поле не передают.
+- **Уверенность.** Поля `confidence` и `no_speech_prob` присутствуют в ответах, но текущий
+  движок возвращает `null`. Не подставлять выдуманные значения. Если движок начнёт отдавать
+  вероятности, передавать их без смены контракта.
+- **Смена модели в живой сессии.** Пока не реализована. Нужна явная операция и событие
+  `model_changed`; при отказе сессия продолжает работу на прежней модели. Критерий — непрерывная
+  подача аудио 1× без потери сэмплов и финалов во время смены.
+- **SSE.** Пока не реализован. Если будет добавлен, он должен сохранять прежний опрос событий,
+  передавать те же объекты и использовать `Last-Event-ID` для повтора без пропусков и дублей.
+  Критерий — непрерывная часовая сессия с переподключением.
 
-**Минимальный контракт.**
-- Операция вида `POST /v1/streams/model` (или поле в `session_audio`), атомарно
-  меняющая модель сессии: аудио, поданное после смены, идёт в новую модель,
-  незавершённая реплика дорабатывается старой, финалы продолжают приходить в тот же
-  поток событий с тем же `session`.
-- Событие `model_changed { model }` в потоке событий сессии.
-- Отказ — явный (`unknown model`, `model not loaded`), сессия при отказе жива и
-  продолжает работать со старой моделью.
+## Приоритет 4 — измерить качество и длительную работу
 
-**Готовность.** Не реализовано. Сегодня смена модели = `DELETE /v1/streams` + новый
-`POST /v1/streams` (аудио в паузе теряется). В воркере `Session.model` фиксирован
-при `session_open`; смена требует: валидации загрузки новой модели, буферизации
-аудио на время догрузки (первая загрузка ANE 10–30 с), переключения модели
-сессии под замком. Критерий: soak-тест, где смена модели происходит посреди
-непрерывной подачи 1× и ни один финал/сэмпл не теряется.
+- [ ] Сначала довести оценочный стенд распознавания по `docs/roadmap.md` и методике
+  `research/wave2/V8-eval-plan.md`; сохранить команды и результаты.
+- [ ] Сравнивать модели на одинаковых записях русской IT-речи: WER/CER, точность технических
+  терминов латиницей, полнота/точность терминов, задержки и коэффициент реального времени
+  (RTF). Не выбирать
+  модель по англоязычным тестам.
+- [ ] Провести длительные прогоны 1–8 часов и нескольких клиентов на доступном оборудовании;
+  фиксировать загрузку CPU/GPU, физический объём памяти процесса, RSS,
+  swap, давление на память, задержки и ожидание очереди. Не делать выводы об отсутствующем
+  оборудовании.
+- [ ] Сравнить потоковое и пакетное распознавание, холодную загрузку и выгрузку, влияние
+  пакетной работы на потоковые сессии, устойчивость после падения воркера и качество диаризации.
+- [ ] До результатов на одинаковых наборах не удалять модели, движки, зависимости и функции
+  LokalBot/SpeechCast/Screenpipe.
 
-### 4. SSE-канал событий как альтернатива лонг-поллу
+## Критерий закрытия
 
-**Зачем.** Сейчас клиент получает события `GET /v1/streams/events?stream=&since=&wait=`
-лонг-поллом. Для живого UI это лишний рейс-на-событие и джиттер; SSE даёт
-серверный push по одному соединению и стандартные `Last-Event-ID`/reconnect,
-клиент (EventSource в Tauri webview) получает реплики без поллинга.
-
-**Минимальный контракт.**
-- `GET /v1/streams/events/stream?stream=` (SSE): `Content-Type: text/event-stream`,
-  события `data: {...}` с `id:` = монотонный номер события сессии.
-- Формат `data` байт-в-байт равен текущим объектам событий лонг-полла (`final`,
-  `cancelled`, `error`, `ended`, `speech_start`, `utterance`).
-- `Last-Event-ID` на переподключении эквивалентен `since` лонг-полла: события не
-  теряются и не дублируются.
-- Лонг-полл остаётся рабочим; SSE — альтернатива, не замена.
-
-**Готовность.** Не реализовано. В демоне есть HTTP/1.1-парсер без chunked/streaming
-ответов и очередь событий per-session (`WorkerClient.pollEvents`); для SSE нужно:
-потоковая запись ответа в `HTTPResponse`, keep-alive соединение через текущий
-цикл `serve`, переиспользование нумерации `since`. Критерий: клиент на EventSource
-получает все события непрерывной 60-минутной сессии без потерь при переподключении
-с `Last-Event-ID`.
-
-## Speech Runtime consolidation and resource work
-
-This checklist tracks the remaining scope from the cross-repository Speech Runtime task. The current implementation checkpoint adds shared audio normalization, explicit request admission bounds, pending-request caps, and partial session-lifecycle handling. Those changes do not establish full feature parity, Finder support, or long-run stability.
-
-### Finder media transcription
-
-- [ ] Finish the native macOS Finder Services action in `runtime/macos-app`; register it in the shipped app and verify it works without Automator, a separately installed script, paid signing, or another application.
-- [ ] Add a content-based fixture matrix for WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, CAF, MP4, MOV, MKV, AVI, WebM, and other common formats. Record the AVFoundation/AVAssetReader support gaps on the minimum supported macOS version.
-- [ ] Evaluate the minimal LGPL FFmpeg 8.1.3 fallback for codecs AVFoundation cannot decode. Verify upstream and binary licenses, distribution/configuration, architecture slices, and the smallest required decoder set before adopting it; do not add an unverified binary dependency.
-- [ ] Decode long files in bounded AVAssetReader chunks into the shared AudioNormalizer; retain converter state for each asset track and keep separate sources separate. Use batch priority so Finder does not block interactive sessions.
-- [ ] Implement queued jobs with observable progress and cancellation; save UTF-8 text as “<original name> Transcribed.txt” beside the input using atomic no-overwrite behavior. Never modify the source media.
-- [ ] Verify file-read/write consent, App Sandbox/TCC behavior, security-scoped URL start/stop, denied access recovery, and files in Downloads, Desktop, Documents, and external volumes without requesting Full Disk Access.
-
-### Sessions, queue bounds, and model ownership
-
-- [ ] Bound every daemon and worker `AsyncStream`, stdout line/queue bytes, Rust inference queue, session/job/group table, and retained event buffer by both count and bytes where payload sizes vary; expose useful current counts in `/health`. Current WorkerClient stdout handoff is unbounded and worker job/session/group/event tables still need reviewed limits; per-request HTTP/audio caps are not a total RSS bound.
-- [ ] Separate connection-level admission from slow header/body uploads so stalled clients cannot occupy all 20 connections and temporarily starve health, catalog, and event requests; route-specific reserved slots currently apply only after a complete request is parsed.
-- [ ] Complete active-session TTL and cleanup for abandoned sessions; verify cleanup releases converter state, waiters, event buffers, and worker resources without dropping unprocessed recorded audio.
-- [ ] Test cancellation and disconnect races before and after admission, body reservation, queue acquisition, conversion, worker submission, and response completion. A rejected/retried stream chunk must not reuse shifted converter state.
-- [ ] Keep child-work admission pins until the child reply or process exit, even after the request waiter times out or is cancelled. Verify TTS explicit unload, enhancement unload, and model replacement cannot unload a model still used by another client.
-- [ ] Give TTS and other long routes response budgets consistent with their sidecar/worker budgets. Verify a disconnected client does not leave unbounded work or hold general request capacity indefinitely.
-- [ ] Add independent concurrent microphone and system-track streams, end/cancel races, worker restart, and model-use/unload tests.
-- [x] Add a stateful enhancement normalizer per stream for both microphone and reference tracks before accepting non-16-kHz enhancement streaming. Do not reset resampler phase on each push.
-
-### Validation and publication gates
-
-- [ ] Run the complete daemon unit suite and macOS app/package build for the exact checkpoint; record the toolchain, command, revision, failures, and logs.
-- [ ] Exercise repeated meeting processing, long media batches, cancellation, runtime/client restart, and simultaneous SpeechCast + LokalBot. Verify Screenpipe compatibility and existing API defaults.
-- [ ] Run 1–8-hour soak and multi-client tests. Measure CPU/GPU, physical footprint, RSS, swap, memory pressure, request latency, and queue wait on available 8/16/48-GB systems; report unavailable hardware runs without extrapolating.
-- [ ] Compare ASR WER/CER, Russian-English IT term precision/recall, timestamps, VAD, enhancement/echo, diarization, and alignment on the same labeled fixtures before retiring any LokalBot engine, model, dependency, or Pyannote feature.
-- [ ] Keep recordings and resumable jobs through runtime downtime; verify there is no hidden local or cloud fallback. Run regression checks for cancellation, TTS, source diarization, Finder permission denial, and atomic output collision.
-- [ ] Update `runtime/README.md` and `runtime/macos-app/README.md` with the final API/codec limits, client retry contract, and measured results. Do not describe the checkpoint as complete until the remaining gates have evidence.
+Закрывать пункт только после проверки конкретной ревизии. В записи результата указывать,
+что именно проверено, команду или ручной сценарий, ограничения и подтверждённые ошибки.
+Измерения ASR, системные проверки установленного Finder и выпуск приложения — разные
+проверки; прохождение одной не заменяет остальные.

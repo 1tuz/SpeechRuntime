@@ -13,7 +13,7 @@ final class FinderQueueWindowController {
             let host = NSHostingController(rootView: content)
             window = NSWindow(contentViewController: host)
             window?.title = L("finder.window.title")
-            window?.setContentSize(NSSize(width: 500, height: 390))
+            window?.setContentSize(NSSize(width: 500, height: 450))
             window?.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window?.isReleasedWhenClosed = false
         } else {
@@ -32,7 +32,7 @@ private struct FinderQueueView: View {
                 Text(L("finder.window.title")).font(.headline)
                 Spacer()
                 Button(L("finder.clear")) { queue.clearFinished() }
-                    .disabled(!queue.jobs.contains { [.complete, .failed, .cancelled].contains($0.state) })
+                    .disabled(!queue.jobs.contains { [.complete, .completeWithWarning, .failed, .cancelled].contains($0.state) })
             }
             if let error = queue.submissionError {
                 VStack(alignment: .leading, spacing: 8) {
@@ -48,6 +48,18 @@ private struct FinderQueueView: View {
                 .padding(10)
                 .background(.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             }
+            Toggle(L("finder.normalize.title"), isOn: $queue.normalizeWithDictionary)
+                .disabled(queue.isRunning)
+            TextField(L("finder.profiles.label"), text: $queue.profileText)
+                .textFieldStyle(.roundedBorder)
+                .disabled(!queue.normalizeWithDictionary || queue.isRunning)
+            Text(L("finder.profiles.help")).font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button(L("finder.start")) { queue.startQueued() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(queue.queuedCount == 0 || queue.isRunning)
+            }
             if queue.jobs.isEmpty {
                 ContentUnavailableView(L("finder.empty.title"), systemImage: "waveform", description: Text(L("finder.empty.body")))
             } else {
@@ -56,12 +68,14 @@ private struct FinderQueueView: View {
                         Image(systemName: symbol(for: job.state)).frame(width: 20).padding(.top, 2)
                         VStack(alignment: .leading, spacing: 5) {
                             Text(job.source.lastPathComponent).lineLimit(1)
-                            if job.state == .decoding || job.state == .transcribing {
+                            if [.decoding, .transcribing, .normalizing].contains(job.state) {
                                 ProgressView(value: job.progress)
-                                Text(job.state == .decoding ? L("finder.state.decoding") : L("finder.state.transcribing"))
+                                Text(stateText(job.state))
                                     .font(.caption).foregroundStyle(.secondary)
                             } else if !job.detail.isEmpty {
-                                Text(job.detail).font(.caption).foregroundStyle(job.state == .failed ? .red : .secondary).lineLimit(3)
+                                Text(job.detail).font(.caption)
+                                    .foregroundStyle(job.state == .failed ? .red : (job.state == .completeWithWarning ? .orange : .secondary))
+                                    .lineLimit(4)
                                 if job.needsAccessHelp {
                                     Button(L("finder.access.openSettings")) { openFileAccessSettings() }
                                         .font(.caption)
@@ -72,7 +86,7 @@ private struct FinderQueueView: View {
                             }
                         }
                         Spacer()
-                        if job.state == .queued || job.state == .decoding || job.state == .transcribing {
+                        if job.state == .queued || job.state == .decoding || job.state == .transcribing || job.state == .normalizing {
                             Button(L("cancel")) { queue.cancel(job.id) }.buttonStyle(.borderless)
                         }
                     }.padding(.vertical, 3)
@@ -87,8 +101,9 @@ private struct FinderQueueView: View {
     private func symbol(for state: FinderJob.State) -> String {
         switch state {
         case .queued: "clock"
-        case .decoding, .transcribing: "waveform"
+        case .decoding, .transcribing, .normalizing: "waveform"
         case .complete: "checkmark.circle.fill"
+        case .completeWithWarning: "exclamationmark.triangle.fill"
         case .failed: "exclamationmark.triangle.fill"
         case .cancelled: "xmark.circle"
         }
@@ -98,7 +113,9 @@ private struct FinderQueueView: View {
         case .queued: L("finder.state.queued")
         case .decoding: L("finder.state.decoding")
         case .transcribing: L("finder.state.transcribing")
+        case .normalizing: L("finder.state.normalizing")
         case .complete: L("finder.state.complete")
+        case .completeWithWarning: L("finder.state.warning")
         case .failed: L("finder.state.failed")
         case .cancelled: L("finder.state.cancelled")
         }

@@ -41,6 +41,7 @@ public enum TranscriptNormalizer {
     private struct Token { let value: String; let start: Int; let end: Int }
     private struct Rule { let canonical: String; let entryID: String }
     private struct FuzzyTarget { let canonical: String; let entryID: String }
+    private struct RepairCandidate { let range: Range<Int>; let replacement: String; let reason: String }
 
     public static func normalize(_ text: String, document: DictionaryDocument, profiles: [String], cleanup: Bool = true, suggestSimilar: Bool = false, suggestRepairs: Bool = false) throws -> NormalizationResult {
         try document.validate()
@@ -124,28 +125,148 @@ public enum TranscriptNormalizer {
             if suggestions.count == 64 { warnings.append("Similarity proposals capped at 64.") }
         }
         if suggestRepairs {
-            let repair = try NSRegularExpression(pattern: #"(?iu)(?<![\p{L}\p{M}\p{N}_.,:/+−-])(ноль|нуль|один|одна|одно|два|две|три|четыре|пять|шесть|семь|восемь|девять|\d+)[\t ]*,?[\t ]*\b(?:ой|точнее)\b[\t ]*,?[\t ]*\b(ноль|нуль|один|одна|одно|два|две|три|четыре|пять|шесть|семь|восемь|девять|\d+)(?![\p{L}\p{M}\p{N}_:/+−-]|[.,]\d)"#)
-            let tokenIndexByStart = Dictionary(uniqueKeysWithValues: allTokens.enumerated().map { ($0.element.start, $0.offset) })
-            for m in repair.matches(in: text, range: NSRange(location: 0, length: ns.length)) where !intersects(m.range.location..<NSMaxRange(m.range), protected) {
-                if suggestions.count >= 64 { break }
-                guard let tokenIndex = tokenIndexByStart[m.range.location] else { continue }
-                if tokenIndex > 0 {
-                    let previous = allTokens[tokenIndex - 1]
-                    let gap = ns.substring(with: NSRange(location: previous.end, length: m.range.location - previous.end))
-                    if DictionaryDocument.key(previous.value) == "не",
-                       !gap.isEmpty, gap.allSatisfy({ $0.isWhitespace && !$0.isNewline }) { continue }
+            let repairAnalysisAllowed = text.count <= 20_000 && allTokens.count <= 1_000
+            if repairAnalysisAllowed {
+                let previousCount = suggestions.count
+                suggestions.append(contentsOf: try repairSuggestions(text, tokens: allTokens, protected: protected, limit: 64 - previousCount))
+                if previousCount < 64 && suggestions.count == 64 {
+                    warnings.append("Repair proposals capped at 64.")
                 }
-                let observed = ns.substring(with: m.range)
-                let replacement = ns.substring(with: m.range(at: 2))
-                if suggestions.count < 64 { suggestions.append(TextSuggestion(start: m.range.location, length: m.range.length, observed: observed, replacement: replacement, reason: "possible spoken numeric self-correction; review before applying")) }
+            } else {
+                warnings.append("Repair suggestions skipped: transcript exceeds the 20,000-character or 1,000-token analysis limit.")
             }
-            if suggestions.count == 64 && !warnings.contains("Repair proposals capped at 64.") { warnings.append("Repair proposals capped at 64.") }
         }
         var output = text
         let mutable = NSMutableString(string: output)
         for edit in edits.sorted(by: { $0.start > $1.start }) { mutable.replaceCharacters(in: NSRange(location: edit.start, length: edit.length), with: edit.to) }
         output = mutable as String
         return NormalizationResult(rawText: text, text: output, dictionaryRevision: document.revision, edits: edits.sorted { $0.start < $1.start }, suggestions: suggestions.sorted { $0.start < $1.start }, warnings: warnings)
+    }
+
+    private static func repairSuggestions(_ text: String, tokens: [Token], protected: [Range<Int>], limit: Int) throws -> [TextSuggestion] {
+        guard limit > 0 else { return [] }
+        let ns = text as NSString
+        let numberWord = #"(?:ноль|нуль|один|одна|одно|два|две|три|четыре|четырёх|четырех|пять|шесть|семь|восемь|девять|десять|одиннадцать|двенадцать|тринадцать|четырнадцать|пятнадцать|шестнадцать|семнадцать|восемнадцать|девятнадцать|двадцать)"#
+        let number = #"(?:\d{1,9}|"# + numberWord + #")"#
+        let marker = #"(?<![\p{L}\p{M}\p{N}_])(?:хотя[\t ]+нет|нет[\t ]*,[\t ]*лучше|я[\t ]+имел[\t ]+в[\t ]+виду|нет[\t ]*[,—–-]|ой|точнее|вернее)(?![\p{L}\p{M}\p{N}_])"#
+        let betweenMarker = #"[\t ]*,?[\t ]*"# + marker + #"[\t ]*,?[\t ]*"#
+        let numberBoundaryLeft = #"(?<![\p{L}\p{M}\p{N}_.,:/+−-])"#
+        let numberBoundaryRight = #"(?![\p{L}\p{M}\p{N}_:/+−-]|[.,]\d)"#
+        var candidates: [RepairCandidate] = []
+
+        func addMatches(_ pattern: String, _ makeCandidate: (NSTextCheckingResult) -> RepairCandidate?) throws {
+            let regex = try NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+            for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                if let candidate = makeCandidate(match) { candidates.append(candidate) }
+            }
+        }
+
+        // Explicit environment-choice corrections use a small allow-list, not arbitrary noun replacement.
+        let environments = #"(?:staging|production|stage|prod|development|dev|testing|test|preprod)"#
+        try addMatches(
+            #"(?<![\p{L}\p{M}\p{N}_])"# + #"(в[\t ]+)"# + "(" + environments + ")" + betweenMarker + #"(в[\t ]+)"# + "(" + environments + #")(?![\p{L}\p{M}\p{N}_])"#
+        ) { match in
+            guard match.range(at: 3).location != NSNotFound, match.range(at: 4).location != NSNotFound else { return nil }
+            let range = match.range
+            let replacement = ns.substring(with: match.range(at: 3)) + ns.substring(with: match.range(at: 4))
+            return RepairCandidate(range: range.location..<NSMaxRange(range), replacement: replacement, reason: "possible explicit environment correction; review before applying")
+        }
+
+        let portPattern = numberBoundaryLeft + #"(порт[\t ]*)(\d{1,5})"# + betweenMarker + #"(\d{1,5})"# + numberBoundaryRight
+        try addMatches(portPattern) { match in
+            guard match.range(at: 1).location != NSNotFound, match.range(at: 2).location != NSNotFound,
+                  match.range(at: 3).location != NSNotFound,
+                  let oldPort = Int(ns.substring(with: match.range(at: 2))), let newPort = Int(ns.substring(with: match.range(at: 3))),
+                  (1...65_535).contains(oldPort), (1...65_535).contains(newPort) else { return nil }
+            let range = match.range
+            let replacement = ns.substring(with: match.range(at: 1)) + ns.substring(with: match.range(at: 3))
+            return RepairCandidate(range: range.location..<NSMaxRange(range), replacement: replacement, reason: "possible port correction; review before applying")
+        }
+
+        let unit = #"(?:секунд(?:а|ы|у|е|ой)?|минут(?:а|ы|у|е|ой)?|час(?:а|ы|ов|у|е|ом)?|реплик(?:а|и|у|е|ой)?)"#
+        let unitPattern = numberBoundaryLeft + "(" + number + ")[\\t ]+(" + unit + ")[\\t ]*,?[\\t ]*" + marker + "[\\t ]*,?[\\t ]*(" + number + ")[\\t ]+(" + unit + ")" + numberBoundaryRight
+        try addMatches(unitPattern) { match in
+            guard (1...4).allSatisfy({ match.range(at: $0).location != NSNotFound }) else { return nil }
+            let first = ns.substring(with: match.range(at: 1)), firstUnit = ns.substring(with: match.range(at: 2))
+            let second = ns.substring(with: match.range(at: 3)), secondUnit = ns.substring(with: match.range(at: 4))
+            guard unitFamily(firstUnit) == unitFamily(secondUnit) else { return nil }
+            let range = match.range
+            return RepairCandidate(range: range.location..<NSMaxRange(range), replacement: second + " " + secondUnit, reason: "possible numeric correction with a matching unit; review before applying")
+        }
+
+        let numberPattern = numberBoundaryLeft + "(" + number + ")[\\t ]*,?[\\t ]*" + marker + "[\\t ]*,?[\\t ]*(" + number + ")" + numberBoundaryRight
+        try addMatches(numberPattern) { match in
+            guard match.range(at: 1).location != NSNotFound, match.range(at: 2).location != NSNotFound else { return nil }
+            let second = ns.substring(with: match.range(at: 2))
+            guard !hasPortPrefix(before: match.range.location, tokens: tokens, in: ns) else { return nil }
+            let range = match.range
+            return RepairCandidate(range: range.location..<NSMaxRange(range), replacement: second, reason: "possible numeric self-correction; review before applying")
+        }
+
+        // A preceding "не" is negation. A following marker plus operand makes a chain ambiguous.
+        candidates = candidates.filter { candidate in
+            guard !intersects(candidate.range, protected) else { return false }
+            guard let previous = previousToken(before: candidate.range.lowerBound, in: tokens), DictionaryDocument.key(previous.value) == "не" else { return true }
+            return false
+        }
+        candidates.sort { $0.range.lowerBound < $1.range.lowerBound }
+
+        let nextOperand = #"(?:"# + number + #"|в[\t ]+"# + environments + ")"
+        let followupRegex = try NSRegularExpression(pattern: betweenMarker + nextOperand, options: [.caseInsensitive])
+        let followups = followupRegex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        var followupIndex = 0
+        candidates = candidates.filter { candidate in
+            while followupIndex < followups.count && followups[followupIndex].range.location < candidate.range.upperBound { followupIndex += 1 }
+            guard followupIndex < followups.count else { return true }
+            let gap = ns.substring(with: NSRange(location: candidate.range.upperBound, length: followups[followupIndex].range.location - candidate.range.upperBound))
+            return !gap.allSatisfy { $0 == "," || ($0.isWhitespace && !$0.isNewline) }
+        }
+
+        var ambiguous = Set<Int>()
+        var group: [Int] = []
+        var groupEnd = -1
+        for index in candidates.indices {
+            if candidates[index].range.lowerBound < groupEnd {
+                group.append(index)
+                groupEnd = max(groupEnd, candidates[index].range.upperBound)
+            } else {
+                if group.count > 1 { ambiguous.formUnion(group) }
+                group = [index]
+                groupEnd = candidates[index].range.upperBound
+            }
+        }
+        if group.count > 1 { ambiguous.formUnion(group) }
+        return candidates.enumerated().compactMap { index, candidate in
+            guard !ambiguous.contains(index) else { return nil }
+            let observed = ns.substring(with: NSRange(location: candidate.range.lowerBound, length: candidate.range.count))
+            return TextSuggestion(start: candidate.range.lowerBound, length: candidate.range.count, observed: observed, replacement: candidate.replacement, reason: candidate.reason)
+        }.prefix(limit).map { $0 }
+    }
+
+    private static func previousToken(before location: Int, in tokens: [Token]) -> Token? {
+        var lower = 0, upper = tokens.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if tokens[middle].end <= location { lower = middle + 1 }
+            else { upper = middle }
+        }
+        return lower > 0 ? tokens[lower - 1] : nil
+    }
+
+    private static func unitFamily(_ value: String) -> String? {
+        switch DictionaryDocument.key(value) {
+        case "секунда", "секунды", "секунд", "секунду", "секунде", "секундой": return "time.seconds"
+        case "минута", "минуты", "минут", "минуту", "минуте", "минутой": return "time.minutes"
+        case "час", "часа", "часов", "часу", "часе", "часом": return "time.hours"
+        case "реплика", "реплики", "реплик", "реплику", "реплике", "репликой": return "count.replicas"
+        default: return nil
+        }
+    }
+
+    private static func hasPortPrefix(before location: Int, tokens: [Token], in text: NSString) -> Bool {
+        guard let previous = previousToken(before: location, in: tokens), DictionaryDocument.key(previous.value) == "порт" else { return false }
+        let gap = text.substring(with: NSRange(location: previous.end, length: location - previous.end))
+        return gap.allSatisfy(\.isWhitespace)
     }
 
     private static func protectedRanges(_ text: String, length: Int) throws -> [Range<Int>] {

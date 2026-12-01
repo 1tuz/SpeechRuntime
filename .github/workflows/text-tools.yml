@@ -11,6 +11,7 @@ on:
       - "runtime/daemon/Tests/**/TextNormalizationAPITests.swift"
       - "runtime/macos-app/Package.swift"
       - "runtime/macos-app/Sources/**"
+      - "runtime/macos-app/Tests/SpeechRuntimeAppTests/FinderNormalizationTests.swift"
 
 permissions:
   contents: read
@@ -38,9 +39,12 @@ jobs:
       - name: Test dictionary API integration
         run: swift test --package-path runtime/daemon --scratch-path "$RUNNER_TEMP/sr-dictionary-api" --filter TextNormalizationAPITests
 
+      - name: Test Finder normalization integration
+        run: swift test --package-path runtime/macos-app --scratch-path "$RUNNER_TEMP/sr-finder-tests" --filter FinderNormalizationTests
+
       - name: Build dictionary UI integration
         run: swift build --package-path runtime/macos-app --scratch-path "$RUNNER_TEMP/sr-dictionary-ui" --arch arm64
 
       - name: Remove temporary Swift build products
         if: always()
-        run: rm -rf "$RUNNER_TEMP/sr-text-tests" "$RUNNER_TEMP/sr-dictionary-api" "$RUNNER_TEMP/sr-dictionary-ui" "$RUNNER_TEMP/sr-swift-module-cache" "$RUNNER_TEMP/sr-clang-module-cache"
+        run: rm -rf "$RUNNER_TEMP/sr-text-tests" "$RUNNER_TEMP/sr-dictionary-api" "$RUNNER_TEMP/sr-finder-tests" "$RUNNER_TEMP/sr-dictionary-ui" "$RUNNER_TEMP/sr-swift-module-cache" "$RUNNER_TEMP/sr-clang-module-cache"
