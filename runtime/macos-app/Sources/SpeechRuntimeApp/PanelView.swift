@@ -1,5 +1,6 @@
 #if os(macOS)
 import SwiftUI
+import AppKit
 import RuntimeUIModel
 
 struct RuntimePanel: View {
@@ -12,6 +13,7 @@ struct RuntimePanel: View {
     @AppStorage("finderNormalizeWithDictionary") private var finderNormalize = false
 
     var body: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 16) {
             header
             power
@@ -156,7 +158,9 @@ struct RuntimePanel: View {
             footer
         }
         .padding(20)
+        }
         .frame(width: 356)
+        .frame(maxHeight: max(300, (NSScreen.main?.visibleFrame.height ?? 800) - 48))
         .background(reduceTransparency ? Color(nsColor: .windowBackgroundColor) : .clear)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: model.settingsVisible)
         // Re-render all localized strings when the stored language changes.
@@ -209,10 +213,9 @@ struct RuntimePanel: View {
     private var header: some View {
         HStack(spacing: 10) {
             Image(systemName: "waveform").font(.system(size: 19, weight: .medium)).foregroundStyle(Color.accentColor)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Speech Runtime").font(.system(size: 16, weight: .semibold, design: .rounded))
-                Text(L("app.subtitle")).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
-            }
+            Text("Speech Runtime").font(.system(size: 16, weight: .semibold, design: .rounded))
+            Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")")
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
             Spacer()
             Circle().fill(statusColor).frame(width: 7, height: 7)
                 .accessibilityLabel(model.statusText)
