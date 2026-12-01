@@ -6,14 +6,15 @@
   <key>CFBundleDisplayName</key><string>Speech Runtime</string>
   <key>CFBundleExecutable</key><string>SpeechRuntimeApp</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.7</string>
-  <key>CFBundleVersion</key><string>25</string>
+  <key>CFBundleShortVersionString</key><string>0.8</string>
+  <key>CFBundleVersion</key><string>26</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleLocalizations</key><array><string>en</string><string>ru</string></array>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Speech Runtime uses the microphone to transcribe your speech locally.</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>NSServices</key><array><dict>
     <key>NSMenuItem</key><dict><key>default</key><string>Transcribe with Speech Runtime</string></dict>

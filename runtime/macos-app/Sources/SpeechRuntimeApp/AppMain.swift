@@ -73,6 +73,8 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
     private var item: NSStatusItem!
     private var wizardController: SetupWizardController?
     private let popover = NSPopover()
+    private let liveModel = LiveTranscriptionModel()
+    private let liveWindow = LiveTranscriptionWindowController()
     private var observation: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -124,7 +126,7 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         popover.delegate = self
         let hosting = NSHostingController(rootView: RuntimePanel(model: model, openDictionary: { [weak self] in
             self?.openDictionary()
-        }))
+        }, startLiveTranscription: { [weak self] in self?.openLiveTranscription() }))
         hosting.sizingOptions = [.intrinsicContentSize, .preferredContentSize]
         popover.contentViewController = hosting
         observation = model.$phase.sink { [weak self] _ in
@@ -167,6 +169,9 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         let open = NSMenuItem(title: L("menu.openPanel"), action: #selector(togglePanel), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
+        let live = NSMenuItem(title: L("live.start"), action: #selector(openLiveTranscription), keyEquivalent: "")
+        live.target = self
+        menu.addItem(live)
         let dictionary = NSMenuItem(title: L("dictionary.title"), action: #selector(openDictionary), keyEquivalent: "")
         dictionary.target = self
         menu.addItem(dictionary)
@@ -195,6 +200,15 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         return menu
     }
     @objc private func powerToggled() { model.togglePower() }
+    @objc private func openLiveTranscription() {
+        popover.performClose(nil)
+        let start = { [weak self] in
+            guard let self, let selected = self.model.selectedASRModelID else { return }
+            self.liveModel.start(model: selected, normalize: UserDefaults.standard.bool(forKey: "finderNormalizeWithDictionary"))
+        }
+        liveWindow.show(model: liveModel, start: start)
+        start()
+    }
     @objc private func openDictionary() {
         popover.performClose(nil)
         DictionaryWindowController.shared.show()

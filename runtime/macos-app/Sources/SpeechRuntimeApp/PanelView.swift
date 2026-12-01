@@ -6,6 +6,7 @@ import RuntimeUIModel
 struct RuntimePanel: View {
     @ObservedObject var model: AppModel
     var openDictionary: () -> Void
+    var startLiveTranscription: () -> Void
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var languageSelection: AppLanguage = .storedValue()
@@ -17,6 +18,13 @@ struct RuntimePanel: View {
         VStack(alignment: .leading, spacing: 16) {
             header
             power
+            Button(action: startLiveTranscription) {
+                Label(L("live.start"), systemImage: "mic")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
             updateBanner
             if let message = model.failure {
                 Label(message, systemImage: "exclamationmark.triangle")

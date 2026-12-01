@@ -292,3 +292,12 @@
 "dictionary.selection.hidden" = "Term hidden by search";
 "dictionary.selection.hidden.body" = "Clear the search or select a visible term to continue editing.";
 "finder.state.loadingModel" = "Loading the model — takes about half a minute the first time";
+"live.title" = "Transcription";
+"live.close" = "Close and stop recording";
+"live.copy" = "Copy text";
+"live.start" = "Start";
+"live.stop" = "Stop";
+"live.stopping" = "Finishing…";
+"live.recording" = "Recording";
+"live.ready" = "Ready";
+"live.empty" = "Transcribed text will appear here";

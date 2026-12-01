@@ -292,3 +292,12 @@
 "dictionary.selection.hidden" = "Термин скрыт поиском";
 "dictionary.selection.hidden.body" = "Очистите поиск или выберите видимый термин, чтобы продолжить редактирование.";
 "finder.state.loadingModel" = "Загрузка модели — первый раз занимает около полуминуты";
+"live.title" = "Транскрибация";
+"live.close" = "Закрыть и остановить запись";
+"live.copy" = "Скопировать текст";
+"live.start" = "Начать";
+"live.stop" = "Остановить";
+"live.stopping" = "Завершение…";
+"live.recording" = "Запись";
+"live.ready" = "Готово";
+"live.empty" = "Распознанный текст появится здесь";
