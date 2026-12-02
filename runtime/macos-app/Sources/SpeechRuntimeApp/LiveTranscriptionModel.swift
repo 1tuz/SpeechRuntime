@@ -16,6 +16,9 @@ enum AudioSource: String, CaseIterable, Identifiable {
 @MainActor
 final class LiveTranscriptionModel: ObservableObject {
     @Published private(set) var text = ""
+    /// Finals in spoken order; `text` is their rendered join. Late ASR answers
+    /// slot in by capture time instead of the order responses arrived.
+    @Published private(set) var segments: [TranscriptSegment] = []
     /// Whether the shared dictionary is applied to this session, and how many
     /// replacements it has made so far.
     @Published private(set) var dictionaryEnabled = false
@@ -23,17 +26,50 @@ final class LiveTranscriptionModel: ObservableObject {
     /// Applied at once, also in the middle of a session.
     @Published var audioSource: AudioSource { didSet { audioSourceChanged() } }
 
-    /// Apply only if the selected source is still present after dictionary I/O.
+    /// Applies the reviewed correction to the owning segment. The stored range is
+    /// UTF-16 against the rendered transcript; a selection spanning segments is
+    /// refused because it would mix two ASR answers. The segment text is
+    /// re-checked because a late final may have been inserted meanwhile.
     func applyCorrection(_ correction: LiveTranscriptCorrection) -> Bool {
-        guard let corrected = correction.applying(to: text) else { return false }
-        text = corrected
-        return true
+        var pieces: [String] = []
+        var offsets: [Int] = []
+        var offset = 0
+        for index in segments.indices {
+            pieces.append(renderedSegment(at: index))
+            offsets.append(offset)
+            offset += (pieces[index] as NSString).length
+            if index < segments.count - 1 {
+                offset += (separatorBetween(index, index + 1) as NSString).length
+            }
+        }
+        for index in segments.indices {
+            let pieceLength = (pieces[index] as NSString).length
+            guard correction.range.location >= offsets[index],
+                  correction.range.location + correction.range.length <= offsets[index] + pieceLength else { continue }
+            // Map the range into the segment's own text, past the optional label.
+            let labelLength = pieceLength - (segments[index].text as NSString).length
+            var local = correction.range
+            local.location = correction.range.location - offsets[index] - labelLength
+            guard local.location >= 0 else { return false }
+            let segmentText = segments[index].text
+            let nsSegment = segmentText as NSString
+            guard Range(local, in: segmentText) != nil,
+                  local.location + local.length <= nsSegment.length,
+                  nsSegment.substring(with: local) == correction.original else { return false }
+            segments[index].text = nsSegment.replacingCharacters(in: local, with: correction.replacement)
+            rebuildText()
+            return true
+        }
+        return false
     }
     @Published private(set) var errorMessage: String?
     @Published private(set) var warningMessage: String?
-    /// Optional LocalVQE pass for microphone audio. Disabled by default.
-    @Published var localVQEEnabled: Bool {
-        didSet { UserDefaults.standard.set(localVQEEnabled, forKey: "liveLocalVQEEnabled") }
+    /// One exclusive microphone input mode: raw signal, macOS Voice Processing,
+    /// or the optional LocalVQE sidecar. Apple Voice Processing and LocalVQE
+    /// must never run together; "none" stays the safe default until the Apple
+    /// path is validated on real call audio.
+    @Published var micProcessing: MicrophoneProcessingMode {
+        didSet { UserDefaults.standard.set(micProcessing.rawValue, forKey: "liveMicProcessing") }
     }
     /// Ask Smart Turn after an energy-detected microphone pause. Disabled by default.
     @Published var smartTurnEnabled: Bool {
@@ -58,6 +94,14 @@ final class LiveTranscriptionModel: ObservableObject {
     private var enhancementInputSamples = 0
     private var enhancementOutputSamples = 0
     private var transcriptSources: Set<AudioTrack> = []
+    /// Per-track ends of the last inserted final and of the most recently pushed
+    /// audio, on the shared capture timeline. A broken converter timeline
+    /// (discontinuity, missing timestamps) marks the track so its finals fall
+    /// back to arrival order instead of inventing positions.
+    private var trackFinalEnd: [AudioTrack: TimeInterval] = [:]
+    private var trackHead: [AudioTrack: TimeInterval] = [:]
+    private var trackTimelineBroken: Set<AudioTrack> = []
+    private var segmentCounter = 0
     /// The last source whose inputs started; a failed switch returns to it.
     private var appliedSource: AudioSource?
     private var task: Task<Void, Never>?
@@ -71,7 +115,15 @@ final class LiveTranscriptionModel: ObservableObject {
 
     init() {
         audioSource = AudioSource(rawValue: UserDefaults.standard.string(forKey: "liveAudioSource") ?? "") ?? .microphone
-        localVQEEnabled = UserDefaults.standard.bool(forKey: "liveLocalVQEEnabled")
+        // One-time migration: the old LocalVQE toggle maps onto the exclusive mode.
+        if let raw = UserDefaults.standard.string(forKey: "liveMicProcessing"),
+           let mode = MicrophoneProcessingMode(rawValue: raw) {
+            micProcessing = mode
+        } else if UserDefaults.standard.bool(forKey: "liveLocalVQEEnabled") {
+            micProcessing = .localVQE
+        } else {
+            micProcessing = .none
+        }
         smartTurnEnabled = UserDefaults.standard.bool(forKey: "liveSmartTurnEnabled")
     }
 
@@ -79,6 +131,11 @@ final class LiveTranscriptionModel: ObservableObject {
         guard !isStarting, !isRecording, !isStopping else { return }
         isStarting = true
         text = ""
+        segments = []
+        segmentCounter = 0
+        trackFinalEnd = [:]
+        trackHead = [:]
+        trackTimelineBroken = []
         dictionaryEnabled = normalize
         replacementCount = 0
         errorMessage = nil
@@ -121,13 +178,13 @@ final class LiveTranscriptionModel: ObservableObject {
                 try Task.checkCancellation()
                 let capture = LiveAudioCapture(
                     mode: audioSource,
-                    delayMicrophoneForReference: localVQEEnabled && audioSource == .microphoneAndSystem)
+                    delayMicrophoneForReference: micProcessing == .localVQE && audioSource == .microphoneAndSystem)
                 self.capture = capture
                 try await self.startAudioSources(capture)
                 try Task.checkCancellation()
                 self.isStarting = false
                 self.isRecording = true
-                @MainActor func drain(_ track: AudioTrack, _ wait: Double) async throws -> Bool {
+                @MainActor func drain(_ track: AudioTrack, _ wait: Double, end: TimeInterval?) async throws -> Bool {
                     guard let id = self.streamIDs[track] else { return true }
                     let cursor = self.streamCursors[track, default: 0]
                     let response = try await api.events(stream: id, since: cursor, wait: wait)
@@ -158,7 +215,7 @@ final class LiveTranscriptionModel: ObservableObject {
                                 self.warningMessage = error.localizedDescription
                             }
                         }
-                        self.append(result, from: track)
+                        self.append(result, from: track, end: end)
                     }
                     return response["ended"] as? Bool == true
                 }
@@ -186,6 +243,16 @@ final class LiveTranscriptionModel: ObservableObject {
                         } else {
                             _ = try await api.streamAudio(stream: id, pcm: packet.samples)
                         }
+                    }
+                    // Advance the track's head on the shared capture timeline so a
+                    // final drained right after this push is placed where it was
+                    // spoken, not when the HTTP answer arrived.
+                    if let time = packet.captureTime {
+                        self.trackHead[packet.track] = time + Double(packet.samples.count) / 16_000
+                    } else {
+                        // No timestamp means the converter timeline broke; the
+                        // track's finals fall back to arrival order.
+                        self.trackTimelineBroken.insert(packet.track)
                     }
                     // Auto-completion is limited to microphone-only dictation. A pause
                     // in a meeting or system-audio track must not stop the whole session.
@@ -233,7 +300,7 @@ final class LiveTranscriptionModel: ObservableObject {
                         pauseDetector.reset()
                     }
                     for track in AudioTrack.allCases where self.streamIDs[track] != nil {
-                        _ = try await drain(track, 0)
+                        _ = try await drain(track, 0, end: self.currentTimelineEnd(for: track))
                     }
                 }
                 if let failure = capture.failure { throw failure }
@@ -254,7 +321,7 @@ final class LiveTranscriptionModel: ObservableObject {
                 var ended = Set<AudioTrack>()
                 while ended.count < self.streamIDs.count && Date() < deadline {
                     for track in AudioTrack.allCases where self.streamIDs[track] != nil && !ended.contains(track) {
-                        if try await drain(track, 0.2) { ended.insert(track) }
+                        if try await drain(track, 0.2, end: self.currentTimelineEnd(for: track)) { ended.insert(track) }
                     }
                 }
                 guard ended.count == self.streamIDs.count else {
@@ -322,6 +389,17 @@ final class LiveTranscriptionModel: ObservableObject {
         if audioSource.usesMicrophone, engine == nil {
             let engine = AVAudioEngine()
             let input = engine.inputNode
+            if micProcessing == .appleVoice {
+                do {
+                    // Voice processing must be enabled before the tap and before
+                    // the working format is read: enabling it switches the input
+                    // node to the voice-processing format.
+                    try input.setVoiceProcessingEnabled(true)
+                } catch {
+                    // Explicit notice; capture continues with the raw signal.
+                    warningMessage = L("live.mic-processing.apple-unavailable")
+                }
+            }
             let format = input.outputFormat(forBus: 0)
             guard format.sampleRate > 0, format.channelCount > 0 else {
                 throw LiveCaptureError.message(L("live.microphone.missing"))
@@ -340,14 +418,14 @@ final class LiveTranscriptionModel: ObservableObject {
             let reference = audioReference
             let system = SystemAudioCapture(handler: { samples, captureTime in
                 reference.append(samples, at: captureTime)
-                capture.appendSystem(samples)
+                capture.appendSystem(samples, captureTime: captureTime)
             }, failure: { capture.fail($0) })
             try await system.start()
             systemCapture = system
         }
         capture.setMode(
             audioSource,
-            delayMicrophoneForReference: localVQEEnabled && audioSource == .microphoneAndSystem)
+            delayMicrophoneForReference: micProcessing == .localVQE && audioSource == .microphoneAndSystem)
         if !audioSource.usesMicrophone { stopMicrophone() }
         if !audioSource.usesSystem { systemCapture?.stop(); systemCapture = nil }
         appliedSource = audioSource
@@ -393,27 +471,63 @@ final class LiveTranscriptionModel: ObservableObject {
         }
     }
 
-    private func append(_ value: String, from track: AudioTrack) {
+    /// Inserts a final in spoken order. Bounds come from the same track: the
+    /// start is where the previous final ended, the end is the head of pushed
+    /// audio when the answer was drained. Segments without a timeline keep
+    /// arrival order at the end; accepted corrections live inside their own
+    /// segment, so a late insertion never overwrites them.
+    private func append(_ value: String, from track: AudioTrack, end: TimeInterval?) {
         guard !value.isEmpty else { return }
-        let hadOneSource = transcriptSources.count == 1
-        let isFirstFinalFromThisSource = transcriptSources.insert(track).inserted
-        if hadOneSource && isFirstFinalFromThisSource {
-            // Earlier text may contain accepted user corrections. Prefix it in place
-            // instead of rebuilding it from cached ASR segments.
-            if let previousTrack = transcriptSources.first(where: { $0 != track }) {
-                let previousLabel = previousTrack == .microphone
-                    ? L("live.track.microphone") : L("live.track.system")
-                text = "\(previousLabel): \(text)"
-            }
+        transcriptSources.insert(track)
+        // A track's first timed final anchors at its end: the start on this track
+        // is unknown, but the end still orders it against other tracks.
+        let start = end == nil ? nil : (trackFinalEnd[track] ?? end)
+        let segment = TranscriptSegment(id: segmentCounter, track: track, start: start, end: end, text: value)
+        segmentCounter += 1
+        segments.append(segment)
+        segments.sort {
+            let lhs = $0.start ?? .infinity, rhs = $1.start ?? .infinity
+            return lhs == rhs ? $0.id < $1.id : lhs < rhs
         }
-        if transcriptSources.count > 1 {
-            if !text.isEmpty { text += "\n\n" }
-            let label = track == .microphone ? L("live.track.microphone") : L("live.track.system")
-            text += "\(label): \(value)"
-        } else {
-            if !text.isEmpty { text += " " }
-            text += value
+        trackFinalEnd[track] = end
+        rebuildText()
+    }
+
+    /// Pause that starts a new paragraph; a threshold not yet tuned on real
+    /// recordings. Source changes and multi-source sessions always break.
+    private static let paragraphGap: TimeInterval = 2.0
+
+    private func label(for track: AudioTrack) -> String {
+        track == .microphone ? L("live.track.microphone") : L("live.track.system")
+    }
+
+    private func renderedSegment(at index: Int) -> String {
+        guard transcriptSources.count > 1 else { return segments[index].text }
+        return "\(label(for: segments[index].track)): \(segments[index].text)"
+    }
+
+    private func separatorBetween(_ first: Int, _ second: Int) -> String {
+        let a = segments[first], b = segments[second]
+        if transcriptSources.count > 1 || a.track != b.track { return "\n\n" }
+        // Same track: a measured pause becomes a paragraph break. Without a
+        // timeline the finals stay joined like consecutive dictation.
+        guard let end = a.end, let start = b.start, start - end >= Self.paragraphGap else { return " " }
+        return "\n\n"
+    }
+
+    private func rebuildText() {
+        var joined = ""
+        for index in segments.indices {
+            if index > 0 { joined += separatorBetween(index - 1, index) }
+            joined += renderedSegment(at: index)
         }
+        text = joined
+    }
+
+    /// End of the most recently pushed audio for the track, or nil when its
+    /// timeline is broken — finals then keep arrival order.
+    private func currentTimelineEnd(for track: AudioTrack) -> TimeInterval? {
+        trackTimelineBroken.contains(track) ? nil : trackHead[track]
     }
 
     private func ensureStreams(for source: AudioSource) async throws {
@@ -429,7 +543,7 @@ final class LiveTranscriptionModel: ObservableObject {
     }
 
     private func ensureEnhancementStream(for source: AudioSource) async throws {
-        guard localVQEEnabled, source.usesMicrophone, enhancementStreamID == nil,
+        guard micProcessing == .localVQE, source.usesMicrophone, enhancementStreamID == nil,
               let api = streamAPI else { return }
         do {
             let response = try await api.enhanceStreamOpen(model: "local-vqe")
@@ -481,6 +595,25 @@ final class LiveTranscriptionModel: ObservableObject {
 enum LiveCaptureError: LocalizedError {
     case message(String)
     var errorDescription: String? { if case let .message(value) = self { return value }; return nil }
+}
+
+/// Exclusive microphone input processing for live capture.
+enum MicrophoneProcessingMode: String, CaseIterable {
+    case none
+    case appleVoice
+    case localVQE
+}
+
+/// One final utterance with its approximate place on the shared capture
+/// timeline (seconds since the track's first timestamped buffer). Bounds are
+/// the previous and current final edges of the same track; both are nil when
+/// the timeline is unavailable.
+struct TranscriptSegment: Identifiable, Equatable {
+    let id: Int
+    let track: AudioTrack
+    let start: TimeInterval?
+    let end: TimeInterval?
+    var text: String
 }
 
 enum AudioTrack: String, CaseIterable, Hashable, Sendable {
@@ -586,12 +719,12 @@ final class LiveAudioCapture: @unchecked Sendable {
         } catch { storedFailure = error; continuation.finish() }
     }
 
-    func appendSystem(_ data: [Float]) {
+    func appendSystem(_ data: [Float], captureTime: TimeInterval? = nil) {
         lock.lock(); defer { lock.unlock() }
         guard storedFailure == nil, !data.isEmpty else { return }
         switch mode {
-        case .system: yield(.system, data, at: nil)
-        case .microphoneAndSystem: yield(.system, data, at: nil)
+        case .system: yield(.system, data, at: captureTime)
+        case .microphoneAndSystem: yield(.system, data, at: captureTime)
         case .microphone: break
         }
     }

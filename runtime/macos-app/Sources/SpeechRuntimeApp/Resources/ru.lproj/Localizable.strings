@@ -47,6 +47,7 @@
 "metric.aneHelp" = "Память Neural Engine, учтённая за ASR-воркером, не процент загрузки. Не прибавлять к физическому объёму памяти.";
 "metric.details" = "Подробности по процессам";
 "metric.rss" = "Резидентная память (RSS)";
+"metric.modelDisk" = "Размер модели на диске";
 "metric.scopeNote" = "Интерфейс, демон, ASR-воркер и известные PID TTS / LocalVQE. Неучтённые и краткоживущие процессы могут отсутствовать. Общая память может пересекаться. Прочерк — нет данных.";
 "metric.process.ui" = "Интерфейс";
 "metric.process.daemon" = "Демон";
@@ -174,6 +175,11 @@
 "optional.local-vqe.error.busy" = "Движок используется запущенной службой. Повторите после завершения текущего запроса.";
 "live.local-vqe.toggle" = "LocalVQE";
 "live.local-vqe.help" = "Обрабатывать микрофон перед распознаванием. Нужен дополнительный компонент LocalVQE; системный звук не меняется.";
+"live.mic-processing.title" = "Обработка входа";
+"live.mic-processing.none" = "Выключена";
+"live.mic-processing.apple" = "Обработка голоса macOS";
+"live.mic-processing.note" = "Один режим за раз. Обработка голоса macOS добавляет эхоподавление; LocalVQE требует дополнительный компонент. Изменение применяется к следующей записи.";
+"live.mic-processing.apple-unavailable" = "Обработка голоса macOS недоступна; используется исходный сигнал микрофона.";
 "live.local-vqe.unavailable" = "LocalVQE недоступен. Используется исходный звук микрофона.";
 "live.local-vqe.lengthMismatch" = "LocalVQE вернул не весь аудиопоток. Распознавание остановлено, чтобы не потерять звук микрофона.";
 "live.smart-turn.toggle" = "Smart Turn";

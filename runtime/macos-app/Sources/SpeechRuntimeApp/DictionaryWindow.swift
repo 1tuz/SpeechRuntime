@@ -13,7 +13,7 @@ final class DictionaryWindowController: NSWindowController, NSWindowDelegate {
     init(store: DictionaryStore = DictionaryStore()) {
         let viewModel = DictionaryWindowModel(store: store)
         model = viewModel
-        let window = NSWindow(contentViewController: NSHostingController(rootView: DictionaryWindowView(model: viewModel)))
+        let window = NSWindow(contentViewController: NSHostingController(rootView: DictionaryWindowView(model: viewModel).runtimeMotionScope()))
         window.title = L("dictionary.title")
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.titlebarAppearsTransparent = true

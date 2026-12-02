@@ -47,6 +47,7 @@
 "metric.aneHelp" = "Neural Engine memory attributed to the ASR worker, not utilization. Do not add it to footprint.";
 "metric.details" = "Process details";
 "metric.rss" = "Resident memory (RSS)";
+"metric.modelDisk" = "Model size on disk";
 "metric.scopeNote" = "Includes the UI, daemon, ASR worker and reported TTS / enhancement PIDs. Unreported or short-lived helpers may be absent. Shared memory may overlap. A dash means unavailable.";
 "metric.process.ui" = "Interface";
 "metric.process.daemon" = "Daemon";
@@ -174,6 +175,11 @@
 "optional.local-vqe.error.busy" = "The engine is in use by the running service. Try again after the current enhancement request finishes.";
 "live.local-vqe.toggle" = "LocalVQE";
 "live.local-vqe.help" = "Enhance microphone audio before recognition. Requires the optional LocalVQE component; system audio stays unchanged.";
+"live.mic-processing.title" = "Input processing";
+"live.mic-processing.none" = "Off";
+"live.mic-processing.apple" = "macOS Voice Processing";
+"live.mic-processing.note" = "One mode at a time. macOS Voice Processing adds echo cancellation; LocalVQE needs the optional component. Changes apply to the next recording.";
+"live.mic-processing.apple-unavailable" = "macOS Voice Processing is unavailable; using the raw microphone signal.";
 "live.local-vqe.unavailable" = "LocalVQE is unavailable. Using the original microphone audio.";
 "live.local-vqe.lengthMismatch" = "LocalVQE returned an incomplete audio stream; recognition stopped to avoid losing microphone audio.";
 "live.smart-turn.toggle" = "Smart Turn";

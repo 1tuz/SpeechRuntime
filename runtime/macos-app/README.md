@@ -10,7 +10,7 @@ The existing Swift daemon, Rust worker, endpoints and inference implementation r
 - A large **Turn on / Turn off** button, explicit progress and error states.
 - Native Liquid Glass for the main control on **macOS 26+**, with system material on macOS 15.
 - System light/dark appearance, Reduce Transparency/Reduce Motion, English and Russian strings.
-- CPU and summed RSS for UI + daemon + worker; separate process-reported current ANE memory.
+- CPU and summed physical footprint for UI + daemon + worker and reported TTS/LocalVQE sidecars; RSS and the ANE ledger live in Settings → Diagnostics. Model size on disk is read from the installed artifact, not from pinned metadata.
 - Active **sessions**, not an invented count of unique applications; interactive queue and model state.
 - Two-second resource updates while visible; ten-second state checks while hidden. No continuous animation.
 - User-session `launchd` service independent from UI lifetime; no root or privileged helper.
@@ -352,9 +352,13 @@ same-user, non-sandboxed clients; sandboxed client credential handoff is not new
 
 CPU is the delta of `ri_user_time + ri_system_time`, divided by monotonic elapsed time:
 100% means one core, so values can exceed 100%. A new PID/start time resets the baseline.
-RSS is explicitly a sum of process RSS, not unique system memory; shared pages may be counted twice.
-ANE current accounting comes from the existing worker's health reply and is displayed separately.
-Unknown values are dashes, not zero. No root, `task_for_pid`, `powermetrics` or periodic `ps` is used.
+The panel memory number is the sum of `ri_phys_footprint` over sampled processes — kernel
+accounting, not unique system memory; shared pages may overlap. RSS stays in Diagnostics and
+is a separate sum, never merged with footprint or with the on-disk model size. ANE current
+accounting comes from the existing worker's health reply and is displayed separately, never
+added to the footprint. Short-lived or unreported helpers (Nemotron, Finder decoder) are
+outside the scope, which the diagnostics note states. Unknown values are dashes, not zero.
+No root, `task_for_pid`, `powermetrics` or periodic `ps` is used.
 
 ## Minimal acceptance, not another research loop
 

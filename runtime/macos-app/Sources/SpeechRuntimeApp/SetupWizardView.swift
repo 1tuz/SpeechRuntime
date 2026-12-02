@@ -234,7 +234,7 @@ final class SetupWizardController: NSObject, NSWindowDelegate {
         let controller = SetupWizardView(model: model) { [weak self] turnOn in
             self?.complete(turnOn: turnOn)
         }
-        let hosting = NSHostingController(rootView: controller)
+        let hosting = NSHostingController(rootView: controller.runtimeMotionScope())
         let window = NSWindow(contentViewController: hosting)
         window.title = "Speech Runtime Setup"
         window.styleMask = [.titled, .closable]

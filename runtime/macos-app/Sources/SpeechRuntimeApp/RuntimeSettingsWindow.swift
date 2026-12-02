@@ -131,8 +131,12 @@ private struct RuntimeSettingsView: View {
     private var recognition: some View {
         Form {
             Section(L("settings.group.audio")) {
-                Toggle(L("live.local-vqe.toggle"), isOn: $liveModel.localVQEEnabled)
-                    .help(L("live.local-vqe.help"))
+                Picker(L("live.mic-processing.title"), selection: $liveModel.micProcessing) {
+                    Text(L("live.mic-processing.none")).tag(MicrophoneProcessingMode.none)
+                    Text(L("live.mic-processing.apple")).tag(MicrophoneProcessingMode.appleVoice)
+                    Text(L("live.local-vqe.toggle")).tag(MicrophoneProcessingMode.localVQE)
+                }
+                .help(L("live.mic-processing.note"))
                 Toggle(L("live.smart-turn.toggle"), isOn: $liveModel.smartTurnEnabled)
                     .help(L("live.smart-turn.help"))
             }.disabled(liveModel.isRecording || liveModel.isStarting || liveModel.isStopping)
@@ -140,8 +144,6 @@ private struct RuntimeSettingsView: View {
                 Toggle(L("finder.normalize.title"), isOn: $finderNormalize)
                 Text(L("finder.normalize.note")).font(.caption).foregroundStyle(.secondary)
             }
-            // Agent: add Apple Voice Processing here only when its capture path
-            // is implemented; replace LocalVQE toggle with one exclusive selector.
         }.formStyle(.grouped)
     }
 
@@ -169,6 +171,16 @@ private struct RuntimeSettingsView: View {
         }.formStyle(.grouped)
     }
 
+    /// Real installed artifact size for the selected model; a dash when nothing is
+    /// on disk. Download state and the Neural Engine ledger are reported separately.
+    private var selectedModelDiskSize: String {
+        guard let id = model.selectedASRModelID else { return "—" }
+        let path = id == GigaamModelSpec.id ? AppPaths.gigaamModel.path : AppPaths.model.path
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+              let size = (attributes[.size] as? NSNumber)?.int64Value else { return "—" }
+        return ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+    }
+
     private var diagnostics: some View {
         Form {
             Section(L("settings.group.resources")) {
@@ -176,6 +188,7 @@ private struct RuntimeSettingsView: View {
                 LabeledContent(L("metric.footprint"), value: RuntimeMetricFormat.bytes(model.footprintBytes)).help(L("metric.footprintHelp"))
                 LabeledContent(L("metric.rss"), value: RuntimeMetricFormat.bytes(model.rssBytes))
                 LabeledContent(L("metric.ane"), value: RuntimeMetricFormat.bytes(model.neuralBytes)).help(L("metric.aneHelp"))
+                LabeledContent(L("metric.modelDisk"), value: selectedModelDiskSize)
                 LabeledContent(L("metric.sessions"), value: model.running ? String(model.sessions) : "—")
                 LabeledContent(L("metric.queue"), value: model.queue.map(String.init) ?? "—")
                 ForEach(model.processUsage?.rows ?? []) { row in
