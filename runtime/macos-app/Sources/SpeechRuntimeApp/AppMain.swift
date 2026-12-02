@@ -206,8 +206,13 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
             guard let self, let selected = self.model.selectedASRModelID else { return }
             self.liveModel.start(model: selected, normalize: UserDefaults.standard.bool(forKey: "finderNormalizeWithDictionary"))
         }
-        liveWindow.show(model: liveModel, start: start)
-        start()
+        // Let the transient popover finish dismissing before presenting a
+        // separate key panel; otherwise its dismissal can hide the new window.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.liveWindow.show(model: self.liveModel, start: start)
+            start()
+        }
     }
     @objc private func openDictionary() {
         popover.performClose(nil)

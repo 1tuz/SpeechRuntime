@@ -13,6 +13,7 @@ final class LiveTranscriptionWindowController: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         if let panel {
             panel.makeKeyAndOrderFront(nil)
+            panel.orderFrontRegardless()
             return
         }
         let panel = LiveTranscriptPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360),
@@ -21,6 +22,7 @@ final class LiveTranscriptionWindowController: NSObject, NSWindowDelegate {
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         panel.maxSize = NSSize(width: max(340, visible.width - 32), height: max(240, visible.height - 32))
         panel.level = .floating
+        panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -42,6 +44,7 @@ final class LiveTranscriptionWindowController: NSObject, NSWindowDelegate {
         panel.center()
         self.panel = panel
         panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
     }
 
     func windowWillClose(_ notification: Notification) {
