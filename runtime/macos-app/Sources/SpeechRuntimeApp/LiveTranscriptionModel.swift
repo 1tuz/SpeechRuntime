@@ -37,7 +37,10 @@ final class LiveTranscriptionModel: ObservableObject {
     }
     /// Ask Smart Turn after an energy-detected microphone pause. Disabled by default.
     @Published var smartTurnEnabled: Bool {
-        didSet { UserDefaults.standard.set(smartTurnEnabled, forKey: "liveSmartTurnEnabled") }
+        didSet {
+            UserDefaults.standard.set(smartTurnEnabled, forKey: "liveSmartTurnEnabled")
+            if oldValue != smartTurnEnabled { smartTurnAudioGeneration += 1 }
+        }
     }
     @Published private(set) var isRecording = false
     @Published private(set) var isStopping = false
@@ -218,6 +221,8 @@ final class LiveTranscriptionModel: ObservableObject {
                         case nil:
                             break
                         }
+                    } else if self.audioSource != .microphone || !self.smartTurnEnabled {
+                        pauseDetector.reset()
                     }
                     for track in AudioTrack.allCases where self.streamIDs[track] != nil {
                         _ = try await drain(track, 0)
@@ -339,6 +344,7 @@ final class LiveTranscriptionModel: ObservableObject {
 
     private func audioSourceChanged() {
         UserDefaults.standard.set(audioSource.rawValue, forKey: "liveAudioSource")
+        smartTurnAudioGeneration += 1
         guard !restoringAudioSource else { return }
         guard isRecording, let capture else { return }
         Task { [weak self] in
