@@ -285,7 +285,7 @@ public enum TranscriptNormalizer {
         let unitPattern = numberBoundaryLeft + "(" + number + ")[\\t ]+(" + unit + ")[\\t ]*,?[\\t ]*" + marker + "[\\t ]*,?[\\t ]*(" + number + ")[\\t ]+(" + unit + ")" + numberBoundaryRight
         try addMatches(unitPattern) { match in
             guard (1...4).allSatisfy({ match.range(at: $0).location != NSNotFound }) else { return nil }
-            let first = ns.substring(with: match.range(at: 1)), firstUnit = ns.substring(with: match.range(at: 2))
+            let firstUnit = ns.substring(with: match.range(at: 2))
             let second = ns.substring(with: match.range(at: 3)), secondUnit = ns.substring(with: match.range(at: 4))
             guard unitFamily(firstUnit) == unitFamily(secondUnit) else { return nil }
             let range = match.range

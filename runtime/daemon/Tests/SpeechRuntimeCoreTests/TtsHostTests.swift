@@ -504,7 +504,7 @@ final class TtsHostTests: XCTestCase {
         // Slow fake: the synth reply takes 1.5 s, so a request is in flight
         // when the idle monitor asks for an unload.
         let router = makeRouter(binary: try fakeSidecar(delaySeconds: 1.5))
-        _ = try await router.handle(
+        _ = await router.handle(
             request("POST", "/v1/tts/models/load", body: ["model": "espeech"]))
         let body: [String: Any] = [
             "model": "espeech",

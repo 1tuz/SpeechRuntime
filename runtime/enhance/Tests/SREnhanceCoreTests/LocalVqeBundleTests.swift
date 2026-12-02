@@ -155,7 +155,7 @@ final class LocalVqeBundleTests: XCTestCase {
             .deletingLastPathComponent()
             .appendingPathComponent("../../../../experiments/localvqe/MODEL_LOCK.json")
             .standardizedFileURL
-        try XCTUnwrap(
+        _ = try XCTUnwrap(
             FileManager.default.fileExists(atPath: lockURL.path),
             "MODEL_LOCK.json is not reachable at \(lockURL.path)")
         let data = try Data(contentsOf: lockURL)

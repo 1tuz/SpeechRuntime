@@ -173,7 +173,7 @@ public actor WorkerClient {
                     // panic marker answers "did the child complain, and how loudly" without copying
                     // the line into the daemon log.
                     let kind = line.contains("panicked at") ? "panic" : "message"
-                    await self.log("worker stderr: \(kind) \(line.utf8.count) B")
+                    self.log("worker stderr: \(kind) \(line.utf8.count) B")
                 }
             } catch {}
         }

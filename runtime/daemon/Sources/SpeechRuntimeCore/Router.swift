@@ -875,10 +875,12 @@ public struct Router: Sendable {
                 "variants": entry.variants,
                 "requiresReferenceAudio": true,
                 "loaded": loaded.modelId == entry.modelId,
-                "loadedVariant": loaded.modelId == entry.modelId
-                    ? (await tts.residentVariant ?? NSNull()) : NSNull(),
+                "loadedVariant": NSNull(),
                 "memory": await tts.memoryReport ?? NSNull(),
             ]
+            if loaded.modelId == entry.modelId, let variant = await tts.residentVariant {
+                row["loadedVariant"] = variant
+            }
             if let info = try? await tts.info(model: name, entry: entry) {
                 row["artifact"] = info
                 row["exists"] = info["exists"] ?? false

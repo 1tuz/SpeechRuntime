@@ -48,6 +48,16 @@ enum FinderMediaDecoder {
         catch { throw AppFailure("\(L("finder.error.decode")) (\(error.localizedDescription))") }
     }
 
+    /// `AVAssetReader` is not `Sendable`, but the reading loop stays confined to
+    /// the decoding task; the cancellation handler only calls `cancelReading()`,
+    /// which AVFoundation supports from another thread to interrupt a blocked
+    /// `copyNextSampleBuffer()`.
+    private final class CancellableReader: @unchecked Sendable {
+        let reader: AVAssetReader
+        init(_ reader: AVAssetReader) { self.reader = reader }
+        func cancel() { reader.cancelReading() }
+    }
+
     static func isAccessDenied(_ error: Error) -> Bool {
         let cocoa = error as NSError
         if cocoa.domain == NSCocoaErrorDomain && cocoa.code == CocoaError.fileReadNoPermission.rawValue { return true }
@@ -111,6 +121,7 @@ enum FinderMediaDecoder {
         reader.add(output)
         guard reader.startReading() else { throw reader.error ?? AppFailure(L("finder.error.decode")) }
         defer { if reader.status == .reading { reader.cancelReading() } }
+        let cancellable = CancellableReader(reader)
         try await withTaskCancellationHandler {
             while let sample = output.copyNextSampleBuffer() {
                 try Task.checkCancellation()
@@ -144,7 +155,7 @@ enum FinderMediaDecoder {
             }
             guard reader.status == .completed else { throw reader.error ?? AppFailure(L("finder.error.decode")) }
         } onCancel: {
-            reader.cancelReading()
+            cancellable.cancel()
         }
     }
 

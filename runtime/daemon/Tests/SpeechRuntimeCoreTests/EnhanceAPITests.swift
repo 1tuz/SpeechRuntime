@@ -563,7 +563,7 @@ final class EnhanceAPITests: XCTestCase {
         XCTAssertLessThan(idle, 5, "a request must refresh the activity timestamp")
         // Resident model: an installer's LOCK_EX|LOCK_NB must fail fast.
         XCTAssertFalse(lock.tryLock(), "a resident model must hold the component lock")
-        try await host.unload()
+        _ = try await host.unload()
         XCTAssertTrue(lock.tryLock(), "unload must release the component lock")
         lock.unlock()
     }

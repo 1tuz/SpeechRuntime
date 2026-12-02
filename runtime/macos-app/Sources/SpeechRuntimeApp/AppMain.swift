@@ -82,7 +82,7 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         if let id = Bundle.main.bundleIdentifier,
            let other = NSRunningApplication.runningApplications(withBundleIdentifier: id)
               .first(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
-            other.activate(options: [.activateIgnoringOtherApps])
+            other.activate()
             NSApp.terminate(nil); return
         }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -133,7 +133,6 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
             DispatchQueue.main.async { self?.updateIcon() }
         }
         let menu = NSMenu()
-        let appMenu = NSMenuItem()
         let commands = NSMenu()
         let quit = NSMenuItem(title: L("quit.note"), action: #selector(quitOnlyUI), keyEquivalent: "q")
         quit.target = self
