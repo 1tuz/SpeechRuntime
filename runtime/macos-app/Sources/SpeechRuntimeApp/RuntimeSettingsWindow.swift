@@ -5,9 +5,14 @@ import RuntimeUIModel
 import SpeechRuntimeCore
 
 enum RuntimeSettingsTab: String, CaseIterable {
-    case general, recognition, models, connection, diagnostics
+    case general, recognition, models, connection, diagnostics, advanced
     static let preferenceKey = "runtimeSettingsTab"
     var title: String { L("settings.tab." + rawValue) }
+    var showsMetrics: Bool { self == .diagnostics || self == .advanced }
+    static var storedShowsMetrics: Bool {
+        let value = UserDefaults.standard.string(forKey: preferenceKey) ?? ""
+        return Self(rawValue: value)?.showsMetrics ?? false
+    }
     var symbol: String {
         switch self {
         case .general: "gearshape"
@@ -15,6 +20,7 @@ enum RuntimeSettingsTab: String, CaseIterable {
         case .models: "cpu"
         case .connection: "network"
         case .diagnostics: "chart.bar.xaxis"
+        case .advanced: "slider.horizontal.3"
         }
     }
 }
@@ -30,12 +36,12 @@ final class RuntimeSettingsWindowController: NSObject, NSWindowDelegate {
         if let window {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-            model.diagnosticsVisibilityChanged(UserDefaults.standard.string(forKey: RuntimeSettingsTab.preferenceKey) == RuntimeSettingsTab.diagnostics.rawValue)
+            model.diagnosticsVisibilityChanged(RuntimeSettingsTab.storedShowsMetrics)
             return
         }
         let hosting = NSHostingController(rootView: RuntimeSettingsView(model: model, liveModel: liveModel) { [weak self] selected in
             guard let self, self.window?.isVisible == true, self.window?.isMiniaturized == false else { return }
-            self.model?.diagnosticsVisibilityChanged(selected == .diagnostics)
+            self.model?.diagnosticsVisibilityChanged(selected.showsMetrics)
         })
         let window = NSWindow(contentViewController: hosting)
         window.title = L("settings")
@@ -48,7 +54,7 @@ final class RuntimeSettingsWindowController: NSObject, NSWindowDelegate {
         self.window = window
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        model.diagnosticsVisibilityChanged(UserDefaults.standard.string(forKey: RuntimeSettingsTab.preferenceKey) == RuntimeSettingsTab.diagnostics.rawValue)
+        model.diagnosticsVisibilityChanged(RuntimeSettingsTab.storedShowsMetrics)
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -59,7 +65,7 @@ final class RuntimeSettingsWindowController: NSObject, NSWindowDelegate {
     }
     func windowDidMiniaturize(_ notification: Notification) { model?.diagnosticsVisibilityChanged(false) }
     func windowDidDeminiaturize(_ notification: Notification) {
-        model?.diagnosticsVisibilityChanged(UserDefaults.standard.string(forKey: RuntimeSettingsTab.preferenceKey) == RuntimeSettingsTab.diagnostics.rawValue)
+        model?.diagnosticsVisibilityChanged(RuntimeSettingsTab.storedShowsMetrics)
     }
 }
 
@@ -136,7 +142,14 @@ private struct RuntimeSettingsView: View {
         case .models: models
         case .connection: connection
         case .diagnostics: diagnostics
+        case .advanced: advanced
         }
+    }
+
+    private var advanced: some View {
+        Form {
+            PerformanceSettingsSection(model: model.performance)
+        }.formStyle(.grouped)
     }
 
     private var general: some View {

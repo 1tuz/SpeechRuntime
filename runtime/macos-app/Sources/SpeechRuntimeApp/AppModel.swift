@@ -51,6 +51,7 @@ final class AppModel: ObservableObject {
         set { UpdateChecker.autoUpdateEnabled = newValue }
     }
     let api = RuntimeAPI()
+    let performance = PerformanceUIModel()
     private let agent = AgentManager()
     private let models = ModelStore()
     private let gigaam = GigaamModelStore()
@@ -197,6 +198,11 @@ final class AppModel: ObservableObject {
     }
     func refresh() async {
         guard !busy else { return }
+        defer {
+            if metricsVisible {
+                performance.refresh(daemonPID: running && phase != .error ? snapshot?.memory?.pid : nil)
+            }
+        }
         refreshASRModelState()
         refreshLogin()
         let ownedPID = await agent.processID()

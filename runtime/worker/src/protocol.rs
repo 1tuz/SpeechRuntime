@@ -70,6 +70,8 @@ pub enum Request {
         id: Option<u64>,
         session: String,
         pcm: String,
+        #[serde(default)]
+        profile: bool,
     },
     SessionEnd {
         #[serde(default)]

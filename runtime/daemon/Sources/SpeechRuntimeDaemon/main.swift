@@ -75,7 +75,12 @@ struct Daemon {
             config.port = port
 
             let token = try AuthToken.loadOrCreate(at: URL(fileURLWithPath: tokenPath))
-            let worker = WorkerClient(workerPath: workerPath, log: logger)
+            // Installed app-config.json and GUI share the same Application Support folder.
+            // Standalone daemons with custom configs keep their diagnostics separate.
+            let diagnostics = URL(fileURLWithPath: configPath).deletingLastPathComponent()
+                .appendingPathComponent("Diagnostics", isDirectory: true)
+            let profiler = PerformanceProfiler(store: PerformanceStore(directory: diagnostics))
+            let worker = WorkerClient(workerPath: workerPath, profiler: profiler, log: logger)
             try await worker.start()
             logger("worker started pid=\(await worker.pid ?? -1) binary=\(workerPath)")
 
@@ -88,7 +93,7 @@ struct Daemon {
             let router = Router(
                 token: token, worker: worker, config: { snapshot }, idle: idle,
                 tts: tts, voices: voices,
-                configURL: URL(fileURLWithPath: configPath), log: logger)
+                configURL: URL(fileURLWithPath: configPath), profiler: profiler, log: logger)
             let server = try HTTPServer(bindAddress: config.bindAddress, port: port,
                                         canonicalPath: { method, path in router.canonicalPath(method: method, path: path) }) { request in
                 await router.handle(request)
@@ -99,6 +104,12 @@ struct Daemon {
                                                              processID: Int32(getpid())))
             logger("listening on http://\(config.bindAddress):\(port)\(config.basePath) token-file=\(tokenPath)")
 
+            let performanceMonitor = Task.detached(priority: .utility) {
+                while !Task.isCancelled {
+                    profiler.tick()
+                    do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { break }
+                }
+            }
             let monitor = Task {
                 while !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: 30 * 1_000_000_000)
@@ -131,6 +142,9 @@ struct Daemon {
             }
             monitor.cancel()
             server.stop()
+            performanceMonitor.cancel()
+            await performanceMonitor.value
+            profiler.tick(force: true)
             if let activeData = try? Data(contentsOf: Paths.activeServer),
                let active = try? JSONDecoder().decode(ActiveServerEndpoint.self, from: activeData),
                active.processID == Int32(getpid()) {

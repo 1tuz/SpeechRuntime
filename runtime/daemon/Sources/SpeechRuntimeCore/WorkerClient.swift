@@ -29,6 +29,7 @@ public actor WorkerClient {
     private var retired = RetiredSessions()
     private let workerPath: String
     private let log: @Sendable (String) -> Void
+    private let profiler: PerformanceProfiler?
     private var restarts = 0
     private var lastExit: Int32?
     private var startedAt = Date()
@@ -81,9 +82,11 @@ public actor WorkerClient {
     static let openTimeout: TimeInterval = 10
     static let transcribeBudget: TimeInterval = 565
 
-    public init(workerPath: String, log: @escaping @Sendable (String) -> Void) {
+    public init(workerPath: String, profiler: PerformanceProfiler? = nil,
+                log: @escaping @Sendable (String) -> Void) {
         self.workerPath = workerPath
         self.log = log
+        self.profiler = profiler
     }
 
     public var pid: Int32? { process?.processIdentifier }
@@ -290,6 +293,13 @@ public actor WorkerClient {
         nextID += 1
         var payload = payload
         payload["id"] = id
+        let op = payload["op"] as? String ?? "?"
+        let ticket: PerformanceProfiler.Ticket?
+        switch op {
+        case "transcribe", "load", "turn", "session_audio": ticket = profiler?.begin()
+        default: ticket = nil
+        }
+        if op == "session_audio", ticket != nil { payload["profile"] = true }
         let data = try JSONSerialization.data(withJSONObject: payload)
         guard var line = String(data: data, encoding: .utf8) else {
             throw RuntimeError.message("cannot encode request")
@@ -297,11 +307,10 @@ public actor WorkerClient {
         line += "\n"
         let bytes = Data(line.utf8)
 
-        let op = payload["op"] as? String ?? "?"
         let verbose = !Self.highFrequency.contains(op)
         opNames.insert(id, op)
         if verbose { log("→ [\(id)] \(op) \(bytes.count) B") }
-        return try await withTaskCancellationHandler {
+        let result: [String: Any] = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: Any], Error>) in
                 // A cancellation that raced the registration marks the id; refuse it here so the
                 // continuation is always resumed exactly once.
@@ -342,6 +351,8 @@ public actor WorkerClient {
                 abandoned.resume(throwing: CancellationError())
             }
         }
+        profiler?.recordWorkerReply(ticket, op: op, result: result)
+        return result
     }
 
     /// Timeout path: the timer only fires when the waiter is still registered, so a reply that
@@ -705,6 +716,10 @@ public actor WorkerClient {
             payload.removeValue(forKey: "type")
             payload.removeValue(forKey: "session")
             payload.removeValue(forKey: "event")
+            if name == "final", let profiler {
+                // Count a real delivered final once, independent of client polling.
+                profiler.recordWorkerReply(profiler.begin(), op: "stream_final", result: payload)
+            }
             sessionBuffers[session, default: SessionEventBuffer()].append(SessionEvent(name: name, data: payload))
             wakeWaiters(session: session)
         default:

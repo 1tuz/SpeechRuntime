@@ -45,6 +45,7 @@ struct RuntimePanel: View {
                     compactMetric("RAM", value: RuntimeMetricFormat.bytes(model.footprintBytes), help: L("metric.footprintHelp"))
                     compactMetric("ANE", value: RuntimeMetricFormat.bytes(model.neuralBytes), help: L("metric.aneHelp"))
                 }
+                PerformancePopover(model: model.performance)
                 Divider()
                 bottomActions
                 Button(action: model.quitUI) {

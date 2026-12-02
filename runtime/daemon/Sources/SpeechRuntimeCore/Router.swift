@@ -18,6 +18,7 @@ public struct Router: Sendable {
     private let sessions = SessionTable()
     private let selection: ModelSelection
     let dictionaryStore: DictionaryStore
+    let profiler: PerformanceProfiler?
 
     public init(
         token: AuthToken,
@@ -28,6 +29,7 @@ public struct Router: Sendable {
         voices: VoiceStore = VoiceStore(),
         configURL: URL? = nil,
         dictionaryStore: DictionaryStore = DictionaryStore(),
+        profiler: PerformanceProfiler? = nil,
         log: @escaping @Sendable (String) -> Void
     ) {
         self.token = token
@@ -38,6 +40,7 @@ public struct Router: Sendable {
         self.voices = voices
         self.selection = ModelSelection(model: config().defaultModel, configURL: configURL)
         self.dictionaryStore = dictionaryStore
+        self.profiler = profiler
         self.log = log
     }
 
@@ -159,6 +162,14 @@ public struct Router: Sendable {
         guard (loopback && request.path == "/health") || token.matches(request.headers["authorization"]) else {
             return .error("missing or invalid bearer token", status: 401)
         }
+        let stage = PerformanceStage.route(method: request.method, path: request.path)
+        let ticket = stage == nil ? nil : profiler?.begin()
+        let response = await dispatchAuthorized(request)
+        if let stage { profiler?.finish(ticket, stage: stage, succeeded: (200..<300).contains(response.status)) }
+        return response
+    }
+
+    private func dispatchAuthorized(_ request: HTTPRequest) async -> HTTPResponse {
         do {
             switch (request.method, request.path) {
             case ("GET", "/health"): return try await health()
@@ -495,12 +506,14 @@ public struct Router: Sendable {
             }
             multipartChannels = UInt32(parsed)
         } else { multipartChannels = nil }
+        let conversion = profiler?.begin()
         let audio = try Audio.normalize(
             body: form.audio,
             rawFormat: request.headers["x-sample-format"],
             sampleRate: wavHasFormat ? nil : (multipartRate ?? (try inputSampleRate(request, body: nil))),
             channelCount: wavHasFormat ? nil : (multipartChannels ?? (try inputChannelCount(request, body: nil)))
         )
+        profiler?.finish(conversion, stage: .audioConversion)
         guard !audio.samples.isEmpty else { throw RuntimeError.message("empty audio") }
         let priority = request.query["priority"] ?? form.fields["priority"] ?? "batch"
         let window = (request.query["window_ms"] ?? form.fields["window_ms"]).flatMap(Int.init)
@@ -597,12 +610,14 @@ public struct Router: Sendable {
         guard FileManager.default.fileExists(atPath: path) else {
             throw RuntimeError.message("smart-turn model is not installed; install the optional component")
         }
+        let conversion = profiler?.begin()
         let audio = try Audio.normalize(
             body: request.body,
             rawFormat: request.headers["x-sample-format"],
             sampleRate: try inputSampleRate(request, body: nil, audio: request.body),
             channelCount: try inputChannelCount(request, body: nil, audio: request.body)
         )
+        profiler?.finish(conversion, stage: .audioConversion)
         guard !audio.samples.isEmpty else { throw RuntimeError.message("empty audio") }
         let started = Date()
         var payload = try await worker.turn(pcm: audio.samples, model: model, path: path)
@@ -926,7 +941,9 @@ public struct Router: Sendable {
         guard input.frameLength > 0 else { throw RuntimeError.message("empty audio") }
         try await sessions.acquireAudio(id)
         do {
+            let conversion = profiler?.begin()
             let samples = try await sessions.normalize(id, input: input)
+            profiler?.finish(conversion, stage: .audioConversion)
             do {
                 if !samples.isEmpty { try await worker.sessionAudio(id: id, pcm: samples) }
             } catch {

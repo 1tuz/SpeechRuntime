@@ -91,6 +91,9 @@ extension Router {
 
     func formattedTranscript(rawText: String, segments: [TranscriptFormattingSegment] = [],
                              options: TranscriptFormattingOptions) async throws -> TranscriptFormattingResult {
+        let ticket = profiler?.begin()
+        var succeeded = false
+        defer { profiler?.finish(ticket, stage: .textFormat, succeeded: succeeded) }
         var document: DictionaryDocument?
         var snapshot: DictionarySnapshot?
         if options.applyDictionary {
@@ -105,6 +108,7 @@ extension Router {
                                                 segments: result.segments, dictionaryRevision: result.dictionaryRevision,
                                                 edits: result.edits, warnings: result.warnings + [warning])
         }
+        succeeded = true
         return result
     }
 

@@ -325,13 +325,18 @@ impl Worker {
                 });
                 self.ok(id, json!({"session_open": session}));
             }
-            Request::SessionAudio { id, session, pcm: data } => {
+            Request::SessionAudio { id, session, pcm: data, profile } => {
                 let pcm = match pcm::decode_f32(&data) {
                     Ok(p) => p,
                     Err(e) => return self.err(id, e),
                 };
-                if self.session_audio(id, &session, &pcm) {
-                    self.ok(id, json!({"session_audio": session, "samples": pcm.len()}));
+                let mut vad_endpoint_ms = None;
+                if self.session_audio(id, &session, &pcm, profile, &mut vad_endpoint_ms) {
+                    let mut result = json!({"session_audio": session, "samples": pcm.len()});
+                    if let Some(ms) = vad_endpoint_ms {
+                        result["vad_endpoint_ms"] = json!(ms);
+                    }
+                    self.ok(id, result);
                 }
             }
             Request::SessionEnd { id, session } => self.session_end(id, &session),
@@ -436,7 +441,8 @@ impl Worker {
 
     /// Returns false when the frame was rejected (no session / ending),
     /// so the caller answers with an error instead of ok.
-    fn session_audio(&mut self, req_id: Option<u64>, id: &str, pcm: &[f32]) -> bool {
+    fn session_audio(&mut self, req_id: Option<u64>, id: &str, pcm: &[f32],
+                     profile: bool, vad_endpoint_ms: &mut Option<f64>) -> bool {
         let Some(session) = self.sessions.get_mut(id) else {
             self.err(req_id, format!("no session {id:?}"));
             return false;
@@ -452,6 +458,8 @@ impl Worker {
             buf.extend_from_slice(&session.carry);
             buf.extend_from_slice(pcm);
             let frames = buf.len() / FRAME;
+            // One clock sample per chunk, never per frame, and none when debug is off.
+            let started = (profile && frames > 0).then(std::time::Instant::now);
             for index in 0..frames {
                 let frame = &buf[index * FRAME..(index + 1) * FRAME];
                 let score = session.detector.predict_f32(frame);
@@ -459,6 +467,7 @@ impl Worker {
                     events.push(event);
                 }
             }
+            *vad_endpoint_ms = started.map(|time| time.elapsed().as_secs_f64() * 1_000.0);
             session.carry = buf[frames * FRAME..].to_vec();
             utterance = session.utterance;
             model = session.model.clone();
