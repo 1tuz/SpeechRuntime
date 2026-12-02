@@ -12,10 +12,15 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     private let queue = DispatchQueue(label: "SpeechRuntime.system-audio")
     private var stream: SCStream?
     private var normalizer: AudioNormalizer?
-    private let handler: ([Float]) -> Void
+    private var timelineStart: TimeInterval?
+    private var inputEndTime: TimeInterval?
+    private var outputSampleCount = 0
+    private var hasSeenInput = false
+    private var timelineValid = true
+    private let handler: ([Float], TimeInterval?) -> Void
     private let failure: (Error) -> Void
 
-    init(handler: @escaping ([Float]) -> Void, failure: @escaping (Error) -> Void) {
+    init(handler: @escaping ([Float], TimeInterval?) -> Void, failure: @escaping (Error) -> Void) {
         self.handler = handler
         self.failure = failure
     }
@@ -80,8 +85,18 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
               let pcm = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: &bufferList, deallocator: nil) else { return }
         pcm.frameLength = AVAudioFrameCount(CMSampleBufferGetNumSamples(sampleBuffer))
         do {
+            let inputTime = hostCaptureTime(for: sampleBuffer, stream: stream)
+            let outputSampleOffset = outputSampleCount
             let samples = try normalizer(for: format).append(pcm)
-            if !samples.isEmpty { handler(samples) }
+            let captureTime = outputCaptureTime(
+                inputTime: inputTime,
+                inputFrameCount: Int(pcm.frameLength),
+                inputSampleRate: format.sampleRate,
+                outputSampleOffset: outputSampleOffset)
+            outputSampleCount += samples.count
+            if !samples.isEmpty {
+                handler(samples, captureTime)
+            }
         } catch { failure(error) }
     }
 
@@ -91,10 +106,53 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     /// state, so it is created once per stream format.
     private func normalizer(for format: AVAudioFormat) throws -> AudioNormalizer {
         lock.lock(); defer { lock.unlock() }
-        if let normalizer, normalizer.inputFormat == format { return normalizer }
+        if let normalizer {
+            guard normalizer.inputFormat.isEqual(format) else {
+                throw LiveCaptureError.message("System audio format changed during capture")
+            }
+            return normalizer
+        }
         let created = try AudioNormalizer(inputFormat: format)
         normalizer = created
         return created
+    }
+
+    private func hostCaptureTime(for sampleBuffer: CMSampleBuffer, stream: SCStream) -> TimeInterval? {
+        guard let sourceClock = stream.synchronizationClock else { return nil }
+        let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard presentationTime.isValid, presentationTime.isNumeric else { return nil }
+        let hostTime = CMSyncConvertTime(
+            presentationTime,
+            from: sourceClock,
+            to: CMClockGetHostTimeClock())
+        let seconds = CMTimeGetSeconds(hostTime)
+        return seconds.isFinite ? seconds : nil
+    }
+
+    private func outputCaptureTime(
+        inputTime: TimeInterval?, inputFrameCount: Int, inputSampleRate: Double, outputSampleOffset: Int
+    ) -> TimeInterval? {
+        guard let inputTime, inputTime.isFinite,
+              inputFrameCount >= 0, inputSampleRate.isFinite, inputSampleRate > 0 else {
+            timelineValid = false
+            hasSeenInput = true
+            return nil
+        }
+        if let inputEndTime {
+            let tolerance = 2 / inputSampleRate
+            guard abs(inputTime - inputEndTime) <= tolerance else {
+                timelineValid = false
+                return nil
+            }
+        } else if hasSeenInput || outputSampleCount > 0 {
+            timelineValid = false
+        } else {
+            timelineStart = inputTime
+        }
+        hasSeenInput = true
+        inputEndTime = inputTime + Double(inputFrameCount) / inputSampleRate
+        guard timelineValid, let timelineStart else { return nil }
+        return timelineStart + Double(outputSampleOffset) / AudioNormalizer.outputSampleRate
     }
 }
 #endif

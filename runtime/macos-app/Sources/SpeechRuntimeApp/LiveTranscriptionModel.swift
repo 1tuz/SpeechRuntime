@@ -49,6 +49,7 @@ final class LiveTranscriptionModel: ObservableObject {
     private var engine: AVAudioEngine?
     private var capture: LiveAudioCapture?
     private var systemCapture: SystemAudioCapture?
+    private let audioReference = LiveAudioReference()
     private var streamAPI: RuntimeClient?
     private var streamModel: String?
     private var streamIDs: [AudioTrack: String] = [:]
@@ -92,6 +93,7 @@ final class LiveTranscriptionModel: ObservableObject {
         enhancementStreamID = nil
         enhancementInputSamples = 0
         enhancementOutputSamples = 0
+        audioReference.reset()
         streamModel = model
         generation += 1
         let currentGeneration = generation
@@ -117,7 +119,9 @@ final class LiveTranscriptionModel: ObservableObject {
                 try await self.ensureStreams(for: self.audioSource)
                 try await self.ensureEnhancementStream(for: self.audioSource)
                 try Task.checkCancellation()
-                let capture = LiveAudioCapture(mode: audioSource)
+                let capture = LiveAudioCapture(
+                    mode: audioSource,
+                    delayMicrophoneForReference: localVQEEnabled && audioSource == .microphoneAndSystem)
                 self.capture = capture
                 try await self.startAudioSources(capture)
                 try Task.checkCancellation()
@@ -150,8 +154,8 @@ final class LiveTranscriptionModel: ObservableObject {
                                 let edits = response["edits"] as? [[String: Any]] ?? []
                                 replacementCount += edits.filter { ($0["reason"] as? String) == "dictionary alias" }.count
                             } catch {
-                                self.append(raw, from: track)
-                                throw error
+                                try Task.checkCancellation()
+                                self.warningMessage = error.localizedDescription
                             }
                         }
                         self.append(result, from: track)
@@ -168,8 +172,12 @@ final class LiveTranscriptionModel: ObservableObject {
                             // A failed push may have advanced the stateful enhancement stream.
                             // Retrying raw audio could duplicate or omit samples, so fail the
                             // session instead of silently switching a partially enhanced track.
+                            let reference = self.audioSource == .microphoneAndSystem
+                                ? self.audioReference.samples(start: packet.captureTime, count: packet.samples.count)
+                                : nil
                             let response = try await api.enhanceStreamAudio(
-                                stream: enhancementID, mic: LocalPCM.encode(packet.samples))
+                                stream: enhancementID, mic: LocalPCM.encode(packet.samples),
+                                reference: reference.map(LocalPCM.encode))
                             let enhanced = try Self.enhancedSamples(response)
                             samplesForTurn = enhanced
                             self.enhancementInputSamples += packet.samples.count
@@ -319,18 +327,27 @@ final class LiveTranscriptionModel: ObservableObject {
                 throw LiveCaptureError.message(L("live.microphone.missing"))
             }
             try capture.attachMicrophone(format: format)
-            input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
-                capture.append(buffer)
+            input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, when in
+                let captureTime = when.isHostTimeValid
+                    ? AVAudioTime.seconds(forHostTime: when.hostTime)
+                    : nil
+                capture.append(buffer, captureTime: captureTime)
             }
             do { try engine.start() } catch { input.removeTap(onBus: 0); throw error }
             self.engine = engine
         }
         if audioSource.usesSystem, systemCapture == nil {
-            let system = SystemAudioCapture(handler: { capture.appendSystem($0) }, failure: { capture.fail($0) })
+            let reference = audioReference
+            let system = SystemAudioCapture(handler: { samples, captureTime in
+                reference.append(samples, at: captureTime)
+                capture.appendSystem(samples)
+            }, failure: { capture.fail($0) })
             try await system.start()
             systemCapture = system
         }
-        capture.setMode(audioSource)
+        capture.setMode(
+            audioSource,
+            delayMicrophoneForReference: localVQEEnabled && audioSource == .microphoneAndSystem)
         if !audioSource.usesMicrophone { stopMicrophone() }
         if !audioSource.usesSystem { systemCapture?.stop(); systemCapture = nil }
         appliedSource = audioSource
@@ -474,6 +491,7 @@ enum AudioTrack: String, CaseIterable, Hashable, Sendable {
 struct LiveAudioPacket: Sendable {
     let track: AudioTrack
     let samples: [Float]
+    let captureTime: TimeInterval?
     let voiceSequence: Int
 }
 
@@ -489,11 +507,19 @@ final class LiveAudioCapture: @unchecked Sendable {
     private var storedFailure: Error?
     private var mode: AudioSource
     private var voicePacketSequence = 0
+    private var delayMicrophoneForReference: Bool
+    private var pendingMicrophone: (samples: [Float], captureTime: TimeInterval?, voiceSequence: Int)?
+    private var microphoneTimelineStart: TimeInterval?
+    private var microphoneOutputSampleCount = 0
+    private var microphoneInputEndTime: TimeInterval?
+    private var microphoneHasSeenInput = false
+    private var microphoneTimelineValid = true
     var failure: Error? { lock.lock(); defer { lock.unlock() }; return storedFailure }
     var latestVoicePacketSequence: Int { lock.lock(); defer { lock.unlock() }; return voicePacketSequence }
 
-    init(mode: AudioSource) {
+    init(mode: AudioSource, delayMicrophoneForReference: Bool = false) {
         self.mode = mode
+        self.delayMicrophoneForReference = delayMicrophoneForReference
         var saved: AsyncStream<LiveAudioPacket>.Continuation!
         samples = AsyncStream(bufferingPolicy: .bufferingOldest(128)) { saved = $0 }
         continuation = saved
@@ -502,22 +528,59 @@ final class LiveAudioCapture: @unchecked Sendable {
     /// Creates the microphone converter once per session; the format must not change after.
     func attachMicrophone(format: AVAudioFormat) throws {
         lock.lock(); defer { lock.unlock() }
-        if normalizer == nil { normalizer = try AudioNormalizer(inputFormat: format) }
+        if let normalizer {
+            guard normalizer.inputFormat.isEqual(format) else {
+                throw LiveCaptureError.message("Microphone audio format changed during capture")
+            }
+            return
+        }
+        normalizer = try AudioNormalizer(inputFormat: format)
+        microphoneTimelineStart = nil
+        microphoneOutputSampleCount = 0
+        microphoneInputEndTime = nil
+        microphoneHasSeenInput = false
+        microphoneTimelineValid = true
     }
 
-    func setMode(_ value: AudioSource) {
+    func setMode(_ value: AudioSource, delayMicrophoneForReference: Bool? = nil) {
         lock.lock(); defer { lock.unlock() }
+        let nextDelay = delayMicrophoneForReference ?? self.delayMicrophoneForReference
+        if let pendingMicrophone,
+           (mode != .microphoneAndSystem || value != .microphoneAndSystem || !nextDelay) {
+            yield(.microphone, pendingMicrophone.samples, at: pendingMicrophone.captureTime,
+                  voiceSequence: pendingMicrophone.voiceSequence)
+            self.pendingMicrophone = nil
+        }
         mode = value
+        self.delayMicrophoneForReference = nextDelay
     }
 
-    func append(_ buffer: AVAudioPCMBuffer) {
+    func append(_ buffer: AVAudioPCMBuffer, captureTime: TimeInterval? = nil) {
         lock.lock(); defer { lock.unlock() }
         guard storedFailure == nil, let normalizer else { return }
         do {
+            let packetStartOffset = microphoneOutputSampleCount
             let microphone = try normalizer.append(buffer)
+            let packetTime = microphoneCaptureTime(
+                inputTime: captureTime,
+                frameCount: Int(buffer.frameLength),
+                sampleRate: buffer.format.sampleRate,
+                outputSampleOffset: packetStartOffset)
+            microphoneOutputSampleCount += microphone.count
+            guard !microphone.isEmpty else { return }
+            let voiceSequence = recordMicrophoneVoice(microphone)
             switch mode {
-            case .microphone: yield(.microphone, microphone)
-            case .microphoneAndSystem: yield(.microphone, microphone)
+            case .microphone: yield(.microphone, microphone, at: packetTime, voiceSequence: voiceSequence)
+            case .microphoneAndSystem:
+                if delayMicrophoneForReference {
+                    if let pendingMicrophone {
+                        yield(.microphone, pendingMicrophone.samples, at: pendingMicrophone.captureTime,
+                              voiceSequence: pendingMicrophone.voiceSequence)
+                    }
+                    pendingMicrophone = (microphone, packetTime, voiceSequence)
+                } else {
+                    yield(.microphone, microphone, at: packetTime, voiceSequence: voiceSequence)
+                }
             case .system: break
             }
         } catch { storedFailure = error; continuation.finish() }
@@ -527,8 +590,8 @@ final class LiveAudioCapture: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         guard storedFailure == nil, !data.isEmpty else { return }
         switch mode {
-        case .system: yield(.system, data)
-        case .microphoneAndSystem: yield(.system, data)
+        case .system: yield(.system, data, at: nil)
+        case .microphoneAndSystem: yield(.system, data, at: nil)
         case .microphone: break
         }
     }
@@ -543,17 +606,62 @@ final class LiveAudioCapture: @unchecked Sendable {
     func finish() {
         lock.lock(); defer { lock.unlock() }
         do {
-            if let tail = try normalizer?.finish(), !tail.isEmpty { yield(.microphone, tail) }
+            let tail = try normalizer?.finish() ?? []
+            if let pendingMicrophone {
+                yield(.microphone, pendingMicrophone.samples + tail, at: pendingMicrophone.captureTime,
+                      voiceSequence: pendingMicrophone.voiceSequence)
+                self.pendingMicrophone = nil
+            } else if !tail.isEmpty {
+                yield(.microphone, tail, at: nextMicrophoneOutputTime,
+                      voiceSequence: recordMicrophoneVoice(tail))
+            }
         } catch { storedFailure = error }
         continuation.finish()
     }
 
-    private func yield(_ track: AudioTrack, _ data: [Float]) {
+    private func microphoneCaptureTime(
+        inputTime: TimeInterval?, frameCount: Int, sampleRate: Double, outputSampleOffset: Int
+    ) -> TimeInterval? {
+        guard let inputTime, inputTime.isFinite, frameCount >= 0, sampleRate.isFinite, sampleRate > 0 else {
+            microphoneTimelineValid = false
+            microphoneHasSeenInput = true
+            return nil
+        }
+        if let microphoneInputEndTime {
+            let tolerance = 2 / sampleRate
+            guard abs(inputTime - microphoneInputEndTime) <= tolerance else {
+                microphoneTimelineValid = false
+                return nil
+            }
+        } else if microphoneHasSeenInput || microphoneOutputSampleCount > 0 {
+            // We cannot anchor already-emitted samples to a timestamp that arrived later.
+            microphoneTimelineValid = false
+        } else {
+            microphoneTimelineStart = inputTime
+        }
+        microphoneHasSeenInput = true
+        microphoneInputEndTime = inputTime + Double(frameCount) / sampleRate
+        guard microphoneTimelineValid, let microphoneTimelineStart else { return nil }
+        return microphoneTimelineStart + Double(outputSampleOffset) / AudioNormalizer.outputSampleRate
+    }
+
+    private func recordMicrophoneVoice(_ samples: [Float]) -> Int {
+        guard !samples.isEmpty else { return voicePacketSequence }
+        let rms = sqrt(samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(samples.count))
+        if rms >= 0.012 { voicePacketSequence += 1 }
+        return voicePacketSequence
+    }
+
+    private var nextMicrophoneOutputTime: TimeInterval? {
+        guard microphoneTimelineValid, let microphoneTimelineStart else { return nil }
+        return microphoneTimelineStart + Double(microphoneOutputSampleCount) / AudioNormalizer.outputSampleRate
+    }
+
+    private func yield(_ track: AudioTrack, _ data: [Float], at captureTime: TimeInterval? = nil,
+                       voiceSequence: Int? = nil) {
         guard !data.isEmpty else { return }
-        let rms = sqrt(data.reduce(Float.zero) { $0 + $1 * $1 } / Float(data.count))
-        if track == .microphone && rms >= 0.012 { voicePacketSequence += 1 }
-        let packet = LiveAudioPacket(track: track, samples: data,
-                                     voiceSequence: voicePacketSequence)
+        let packet = LiveAudioPacket(track: track, samples: data, captureTime: captureTime,
+                                     voiceSequence: voiceSequence ?? voicePacketSequence)
         if case .dropped = continuation.yield(packet) {
             storedFailure = LiveCaptureError.message(L("live.audio.overflow"))
             continuation.finish()
