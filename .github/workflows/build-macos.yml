@@ -77,25 +77,31 @@ jobs:
           cargo clean -p wavo
           cargo clean -p wavo --release
 
+      # v1.12 is a build-only release at the owner’s request. Other refs keep tests.
       - name: Rust tests (worker)
+        if: github.ref != 'refs/tags/v1.12'
         working-directory: runtime/worker
         run: cargo test --locked
 
       - name: Build worker (debug, for daemon integration tests)
+        if: github.ref != 'refs/tags/v1.12'
         working-directory: runtime/worker
         run: cargo build --locked
 
       # Under a watchdog: a hung test fails the step with thread stacks in the log
       # instead of waiting for the job timeout (the daemon suite spawns real children).
       - name: Swift tests (daemon)
+        if: github.ref != 'refs/tags/v1.12'
         working-directory: runtime/daemon
         run: bash "$GITHUB_WORKSPACE/scripts/ci-swift-test.sh"
 
       - name: Swift tests (enhance sidecar)
+        if: github.ref != 'refs/tags/v1.12'
         working-directory: runtime/enhance
         run: swift test -q
 
       - name: Swift tests (macOS app)
+        if: github.ref != 'refs/tags/v1.12'
         working-directory: runtime/macos-app
         run: swift test -q
 
