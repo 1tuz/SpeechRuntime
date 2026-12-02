@@ -97,6 +97,7 @@ public actor WorkerClient {
         public var pendingReplies: Int
         public var eventWaiters: Int
         public var sessionBuffers: Int
+        public var sessionBufferBytes: Int
         public var retiredSessions: Int
     }
 
@@ -105,6 +106,7 @@ public actor WorkerClient {
             pendingReplies: pending.count,
             eventWaiters: waiters.count,
             sessionBuffers: sessionBuffers.count,
+            sessionBufferBytes: sessionBuffers.values.reduce(0) { $0 + $1.bufferedBytes },
             retiredSessions: retired.count
         )
     }
@@ -998,29 +1000,43 @@ struct RetiredSessions {
     }
 }
 
-/// Bounded per-session event history: at most `cap` events are retained and an ended session is
-/// reaped after `endedTTL`. Pure bookkeeping, so it is unit-tested directly.
+/// Bounded per-session event history: at most `cap` events or `byteCap` estimated payload
+/// bytes are retained and an ended session is reaped after `endedTTL`. Pure bookkeeping,
+/// so it is unit-tested directly.
 struct SessionEventBuffer {
     static let cap = 20_000
+    static let byteCap = 8 * 1024 * 1024
     static let endedTTL: TimeInterval = 300
 
     private(set) var events: [WorkerClient.SessionEvent] = []
+    private var sizes: [Int] = []
     private(set) var ended = false
     private(set) var endedAt: Date?
 
-    /// Events dropped by the cap; `since` cursors below this index can no longer be honored.
+    /// Events dropped by a cap; `since` cursors below this index can no longer be honored.
     private(set) var droppedCount = 0
 
     var totalCount: Int { droppedCount + events.count }
+    /// Estimated retained payload bytes, mirroring `events` element by element.
+    var bufferedBytes: Int { sizes.reduce(0, +) }
 
     mutating func append(_ event: WorkerClient.SessionEvent) {
         events.append(event)
-        if events.count > Self.cap {
-            let overflow = events.count - Self.cap
-            events.removeFirst(overflow)
-            droppedCount += overflow
+        sizes.append(Self.estimateBytes(of: event))
+        // An event larger than the byte cap alone empties the buffer, including itself.
+        while events.count > Self.cap || bufferedBytes > Self.byteCap {
+            events.removeFirst()
+            sizes.removeFirst()
+            droppedCount += 1
         }
         if event.name == "ended" { markEnded() }
+    }
+
+    /// One JSON encoding of the payload; the worker already produced these bytes once,
+    /// so the estimate tracks what a poll would actually ship to the client.
+    static func estimateBytes(of event: WorkerClient.SessionEvent) -> Int {
+        let payload = (try? JSONSerialization.data(withJSONObject: event.data))?.count ?? 64
+        return event.name.utf8.count + payload
     }
 
     mutating func markEnded(at date: Date = Date()) {

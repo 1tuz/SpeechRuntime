@@ -99,6 +99,30 @@ final class AudioSessionQueueTests: XCTestCase {
         }
     }
 
+    func testSweepReapsAbandonedButNotQuietRecentSessions() async throws {
+        let table = SessionTable()
+        await table.insert("gone", model: "alpha", config: [:], generation: 1)
+        let goneAt = Date()
+        // Make "gone" measurably older so one sweep boundary splits the two sessions.
+        try await Task.sleep(nanoseconds: 50_000_000)
+        await table.insert("fresh", model: "alpha", config: [:], generation: 1)
+
+        // Inside [goneAt + TTL, fresh insert + TTL): "gone" is past the TTL, "fresh" is not.
+        let janitor = await table.sweep(now: goneAt.addingTimeInterval(SessionTable.abandonedTTL + 0.025))
+        XCTAssertEqual(janitor.abandoned, ["gone"], "a session silent for the whole TTL is abandoned")
+        XCTAssertTrue(janitor.ended.isEmpty)
+        let survivors = await table.count()
+        XCTAssertEqual(survivors, 1, "the fresh session survives the same sweep")
+
+        // Activity resets the clock: the survivor is not reaped by a later sweep
+        // within the TTL of its last touch.
+        await table.touch("fresh")
+        let second = await table.sweep(now: Date().addingTimeInterval(SessionTable.abandonedTTL - 1))
+        XCTAssertTrue(second.abandoned.isEmpty)
+        let finalCount = await table.count()
+        XCTAssertEqual(finalCount, 1)
+    }
+
     private func waitForQueueDepth(
         _ depth: Int,
         table: SessionTable,

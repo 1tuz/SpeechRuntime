@@ -104,6 +104,7 @@ public struct Router: Sendable {
         workerState["pending_replies"] = internals.pendingReplies
         workerState["event_waiters"] = internals.eventWaiters
         workerState["session_buffers"] = internals.sessionBuffers
+        workerState["session_buffer_bytes"] = internals.sessionBufferBytes
         workerState["retired_sessions"] = internals.retiredSessions
         do {
             let stats = try await worker.stats()
@@ -129,7 +130,9 @@ public struct Router: Sendable {
             rows.append(["model": model, "loaded": false, "loading": true])
         }
         if workerState["models"] != nil || !rows.isEmpty { workerState["models"] = rows }
-        for id in await sessions.sweep(now: Date()) { await idle.streamClosed(id) }
+        let janitor = await sessions.sweep(now: Date())
+        for id in janitor.ended { await idle.streamClosed(id) }
+        for id in janitor.abandoned { await reapAbandoned(id) }
         await worker.cleanup()
         return .json([
             "ok": true,
@@ -947,7 +950,9 @@ public struct Router: Sendable {
         // worker in every final/cancelled/error event of this session.
         if let source = body["source"] as? String { config["source"] = source }
         let id = UUID().uuidString
-        for expired in await sessions.sweep(now: Date()) { await idle.streamClosed(expired) }
+        let janitor = await sessions.sweep(now: Date())
+        for expired in janitor.ended { await idle.streamClosed(expired) }
+        for abandoned in janitor.abandoned { await reapAbandoned(abandoned) }
         try await sessions.reserveOpen()
         do {
             let (result, generation) = try await worker.openReadySession(id: id, model: model, entry: entry, config: config)
@@ -963,6 +968,7 @@ public struct Router: Sendable {
 
     private func streamAudio(_ request: HTTPRequest) async throws -> HTTPResponse {
         let id = try streamID(request)
+        await sessions.touch(id)
         try await guardGeneration(id)
         let input = try Audio.decodeBuffer(
             body: request.body,
@@ -1040,13 +1046,16 @@ public struct Router: Sendable {
         let id = try streamID(request)
         let since = Int(request.query["since"] ?? "0") ?? 0
         let timeout = min(Double(request.query["wait"] ?? "0") ?? 0, 25)
+        await sessions.touch(id)
         let (events, next) = await worker.pollEvents(session: id, since: since, timeout: timeout)
         let ended = await sessions.isEnded(id) || (events.contains { $0.name == "ended" })
         if ended {
             await sessions.markEnded(id)
             await idle.streamClosed(id)
         }
-        for reaped in await sessions.sweep(now: Date()) { await idle.streamClosed(reaped) }
+        let janitor = await sessions.sweep(now: Date())
+        for reaped in janitor.ended { await idle.streamClosed(reaped) }
+        for abandoned in janitor.abandoned { await reapAbandoned(abandoned) }
         await worker.cleanup()
         return .json([
             "stream": id,
@@ -1054,6 +1063,15 @@ public struct Router: Sendable {
             "ended": ended,
             "events": events.map { ["event": $0.name, "data": $0.data] },
         ])
+    }
+
+    /// Tears down a session abandoned by its client. Buffers are dropped first and the id
+    /// retired so a late worker event cannot recreate them; the worker cancel runs detached
+    /// so route and health latency never waits on a wedged child.
+    private func reapAbandoned(_ id: String) async {
+        await worker.forgetSession(id)
+        Task { try? await worker.cancelSession(id: id) }
+        await idle.streamClosed(id)
     }
 
     private func guardGeneration(_ id: String) async throws {
@@ -1106,6 +1124,9 @@ actor SessionTable {
         var endedAt: Date?
         /// Worker generation the session was opened against; mismatch means the worker died.
         var generation: Int
+        /// Last audio push or event poll; an open stream silent for the whole
+        /// `abandonedTTL` is treated as left behind by a dead client.
+        var lastActivity: Date
         /// Converter state belongs to this stream only and is released when it ends.
         var audioNormalizer: AudioNormalizer?
         var audioBusy: Bool
@@ -1114,6 +1135,9 @@ actor SessionTable {
 
     /// Ended/cancelled sessions live this much longer so late event polls can still read them.
     static let endedGrace: TimeInterval = 300
+    /// A stream with neither audio nor polls for this long is abandoned: the worker
+    /// session is cancelled and its unprocessed audio is discarded.
+    static let abandonedTTL: TimeInterval = 900
     static let maxQueuedAudioRequests = 8
     static let maxOpenSessions = 16
     static let maxEntries = 512
@@ -1139,7 +1163,13 @@ actor SessionTable {
 
     func insert(_ id: String, model: String, config: [String: Any], generation: Int) {
         entries[id] = Entry(model: model, samples: 0, ended: false, endedAt: nil, generation: generation,
-                            audioNormalizer: nil, audioBusy: false, audioWaiters: [])
+                            lastActivity: Date(), audioNormalizer: nil, audioBusy: false, audioWaiters: [])
+    }
+
+    /// Marks client-visible activity so the abandoned TTL does not reap a live stream.
+    func touch(_ id: String) {
+        guard entries[id] != nil else { return }
+        entries[id]?.lastActivity = Date()
     }
 
     func generation(of id: String) -> Int? {
@@ -1264,21 +1294,29 @@ actor SessionTable {
         entries.values.filter { !$0.ended }.count
     }
 
-    /// Drops ended sessions retained past the grace period so health counts and memory fall.
-    /// Returns the removed ids so the caller can release their idle-policy slots.
-    func sweep(now: Date = Date(), grace: TimeInterval = SessionTable.endedGrace) -> [String] {
-        var removed: [String] = []
+    /// Drops ended sessions retained past the grace period and open sessions silent for the
+    /// abandoned TTL, so health counts and memory fall. Returns both groups separately: ended
+    /// ids keep their worker event buffers for late polls, abandoned ones are cancelled.
+    func sweep(
+        now: Date = Date(),
+        grace: TimeInterval = SessionTable.endedGrace,
+        abandonedTTL: TimeInterval = SessionTable.abandonedTTL
+    ) -> (ended: [String], abandoned: [String]) {
+        var endedRemoved: [String] = []
+        var abandonedRemoved: [String] = []
         var retained: [String: Entry] = [:]
         for (id, entry) in entries {
-            guard entry.ended, let endedAt = entry.endedAt,
-                  now.timeIntervalSince(endedAt) >= grace else {
+            if entry.ended, let endedAt = entry.endedAt, now.timeIntervalSince(endedAt) >= grace {
+                endedRemoved.append(id)
+            } else if !entry.ended, now.timeIntervalSince(entry.lastActivity) >= abandonedTTL {
+                abandonedRemoved.append(id)
+            } else {
                 retained[id] = entry
                 continue
             }
-            removed.append(id)
             entry.audioWaiters.forEach { $0.continuation.resume(returning: .cancelled) }
         }
         entries = retained
-        return removed
+        return (endedRemoved, abandonedRemoved)
     }
 }

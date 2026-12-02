@@ -32,6 +32,22 @@ final class ProtocolV2Tests: XCTestCase {
         XCTAssertEqual(next, SessionEventBuffer.cap + 10)
     }
 
+    func testBufferDropsOldestWhenByteCapExceeded() {
+        var buffer = SessionEventBuffer()
+        let filler = String(repeating: "a", count: 64 * 1024)
+        let perEvent = SessionEventBuffer.estimateBytes(
+            of: WorkerClient.SessionEvent(name: "final", data: ["text": filler]))
+        let total = SessionEventBuffer.byteCap / perEvent + 40
+        for _ in 0..<total { buffer.append(WorkerClient.SessionEvent(name: "final", data: ["text": filler])) }
+        XCTAssertGreaterThan(buffer.droppedCount, 0, "byte cap must force drops")
+        XCTAssertLessThanOrEqual(buffer.bufferedBytes, SessionEventBuffer.byteCap)
+        XCTAssertEqual(buffer.totalCount, total, "total count still advances cursors")
+        XCTAssertEqual(buffer.events.count + buffer.droppedCount, total)
+        let (events, next) = buffer.slice(since: buffer.droppedCount)
+        XCTAssertEqual(events.count, buffer.events.count, "cursor at the drop point returns the retained tail")
+        XCTAssertEqual(next, total)
+    }
+
     func testEndedSessionExpiresAfterTTL() {
         var buffer = SessionEventBuffer()
         let endedAt = Date()
