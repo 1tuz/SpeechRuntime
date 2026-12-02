@@ -16,12 +16,11 @@ final class LiveTranscriptionWindowController: NSObject, NSWindowDelegate {
             panel.orderFrontRegardless()
             return
         }
-        let panel = LiveTranscriptPanel(contentRect: NSRect(x: 0, y: 0, width: 660, height: 360),
+        let panel = LiveTranscriptPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360),
                                         styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
-        // The header carries the audio source control next to the title.
-        panel.minSize = NSSize(width: 560, height: 240)
+        panel.minSize = NSSize(width: 480, height: 240)
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        panel.maxSize = NSSize(width: max(560, visible.width - 32), height: max(240, visible.height - 32))
+        panel.maxSize = NSSize(width: max(480, visible.width - 32), height: max(240, visible.height - 32))
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -76,15 +75,8 @@ private struct LiveTranscriptView: View {
                     .help(L("live.close")).accessibilityLabel(L("live.close"))
                 Text(L("live.title")).font(.headline)
                     .gesture(WindowDragGesture())
-                // A segmented control with text labels is the system control for a few
-                // mutually exclusive modes; it changes the input at once.
-                Picker(L("live.source"), selection: $model.audioSource) {
-                    Text(L("live.source.microphone")).tag(AudioSource.microphone)
-                    Text(L("live.source.microphoneAndSystem")).tag(AudioSource.microphoneAndSystem)
-                    Text(L("live.source.system")).tag(AudioSource.system)
-                }
-                .pickerStyle(.segmented).controlSize(.small).fixedSize()
-                .help(L("live.source.help"))
+                AudioSourceControl(selection: $model.audioSource)
+                    .frame(width: 108, height: 22)
                 Spacer()
                 Button {
                     NSPasteboard.general.clearContents()
@@ -109,6 +101,9 @@ private struct LiveTranscriptView: View {
             Divider()
             TranscriptTextView(text: model.text, correct: correctSelection)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if correctionError != nil || model.errorMessage != nil || model.warningMessage != nil {
+              ScrollView {
+                VStack(alignment: .leading) {
             if let correctionError {
                 Label(correctionError, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.red)
@@ -124,10 +119,11 @@ private struct LiveTranscriptView: View {
                     .font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                if copied {
-                    Text(L("live.copied")).font(.caption).foregroundStyle(.secondary)
                 }
+              }
+              .frame(maxHeight: 70)
+            }
+            HStack {
                 Circle().fill(model.isRecording ? Color.red : Color.secondary).frame(width: 7, height: 7)
                     .accessibilityHidden(true)
                 Text(L(model.isStopping ? "live.stopping" : model.isStarting ? "live.starting" : model.isRecording ? "live.recording" : "live.ready"))
@@ -177,6 +173,54 @@ private struct LiveTranscriptView: View {
                 } catch { correctionError = error.localizedDescription }
             }
         } catch { correctionError = error.localizedDescription }
+    }
+}
+
+private struct AudioSourceControl: NSViewRepresentable {
+    @Binding var selection: AudioSource
+    private let sources: [AudioSource] = [.microphone, .microphoneAndSystem, .system]
+
+    func makeCoordinator() -> Coordinator { Coordinator(selection: $selection) }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl()
+        control.segmentCount = sources.count
+        control.segmentStyle = .rounded
+        control.controlSize = .small
+        control.trackingMode = .selectOne
+        control.segmentDistribution = .fillEqually
+        control.setAccessibilityLabel(L("live.source"))
+        let mic = NSImage(systemSymbolName: "mic", accessibilityDescription: L("live.source.microphone"))!
+        let speaker = NSImage(systemSymbolName: "speaker.wave.2", accessibilityDescription: L("live.source.system"))!
+        let both = NSImage(size: NSSize(width: 30, height: 16), flipped: false) { _ in
+            mic.draw(in: NSRect(x: 0, y: 1, width: 12, height: 14))
+            speaker.draw(in: NSRect(x: 14, y: 1, width: 16, height: 14))
+            return true
+        }
+        both.isTemplate = true
+        both.accessibilityDescription = L("live.source.microphoneAndSystem")
+        for (index, image) in [mic, both, speaker].enumerated() {
+            control.setImage(image, forSegment: index)
+            control.setToolTip(L(["live.source.microphone", "live.source.microphoneAndSystem", "live.source.system"][index]), forSegment: index)
+        }
+        control.target = context.coordinator
+        control.action = #selector(Coordinator.changed(_:))
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.selection = $selection
+        control.selectedSegment = sources.firstIndex(of: selection) ?? 0
+    }
+
+    final class Coordinator: NSObject {
+        var selection: Binding<AudioSource>
+        init(selection: Binding<AudioSource>) { self.selection = selection }
+        @objc func changed(_ sender: NSSegmentedControl) {
+            let sources: [AudioSource] = [.microphone, .microphoneAndSystem, .system]
+            guard sources.indices.contains(sender.selectedSegment) else { return }
+            selection.wrappedValue = sources[sender.selectedSegment]
+        }
     }
 }
 
