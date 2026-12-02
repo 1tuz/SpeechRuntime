@@ -4,6 +4,10 @@ import Foundation
 /// dictation endpointer. The daemon never talks to wavo directly, so a worker crash cannot take
 /// the API down; the supervisor restarts it and reports the failure to the client that asked.
 public actor WorkerClient {
+    private static let stdoutQueueLineLimit = 256
+    private static let stdoutQueueByteLimit = 16 * 1024 * 1024
+    private static let stdoutLineByteLimit = 16 * 1024 * 1024
+
     public struct SessionEvent: @unchecked Sendable {
         public var name: String
         public var data: [String: Any]
@@ -126,11 +130,16 @@ public actor WorkerClient {
 
         // `FileHandle.bytes.lines` can hold a complete line for tens of seconds on a pipe, which
         // turns into spurious request timeouts. Read the pipe on its own thread and hand ordered
-        // lines to the actor through an unbounded stream.
-        let (lines, continuation) = AsyncStream<String>.makeStream(bufferingPolicy: .unbounded)
+        // lines to the actor through a bounded stream. If the actor cannot keep up, fail the
+        // worker generation instead of dropping a reply and leaving its request waiting forever.
+        let (lines, continuation) = AsyncStream<(String, Int)>.makeStream(
+            bufferingPolicy: .bufferingOldest(Self.stdoutQueueLineLimit))
+        let stdoutBudget = WorkerStdoutBudget(limit: Self.stdoutQueueByteLimit)
         let stdoutHandle = outPipe.fileHandleForReading
+        let lineQueueOverflowLog = log
         let thread = Thread {
             var buffer = Data()
+            var overflowed = false
             while true {
                 // `availableData` autoreleases a chunk of up to 20 KiB and a bare Foundation
                 // `Thread` pops its implicit pool only when the thread ends, so without this the
@@ -145,21 +154,55 @@ public actor WorkerClient {
                     }
                     buffer.append(chunk)
                     while let newline = buffer.firstIndex(of: 0x0A) {
+                        let lineLength = buffer.distance(from: buffer.startIndex, to: newline)
+                        guard lineLength <= Self.stdoutLineByteLimit else {
+                            overflowed = true
+                            return
+                        }
                         let line = String(decoding: buffer[..<newline], as: UTF8.self)
                         buffer.removeSubrange(buffer.startIndex...newline)
-                        continuation.yield(line)
+                        let bytes = line.utf8.count
+                        guard bytes <= Self.stdoutLineByteLimit,
+                              stdoutBudget.reserve(bytes) else {
+                            overflowed = true
+                            return
+                        }
+                        switch continuation.yield((line, bytes)) {
+                        case .enqueued:
+                            break
+                        case .dropped, .terminated:
+                            stdoutBudget.release(bytes)
+                            overflowed = true
+                            return
+                        @unknown default:
+                            stdoutBudget.release(bytes)
+                            overflowed = true
+                            return
+                        }
+                    }
+                    if buffer.count > Self.stdoutLineByteLimit {
+                        overflowed = true
+                        return
                     }
                 }
                 if ended { break }
+                if overflowed { break }
             }
             continuation.finish()
+            if overflowed {
+                lineQueueOverflowLog("worker stdout queue overflow; restarting worker")
+            }
         }
         thread.stackSize = 1 << 20
         thread.start()
         reader = Task { [weak self] in
-            for await line in lines {
-                guard let self else { return }
+            for await (line, bytes) in lines {
+                guard let self else {
+                    stdoutBudget.release(bytes)
+                    return
+                }
                 await self.handle(line: line, generation: startedGeneration)
+                stdoutBudget.release(bytes)
             }
             await self?.workerExited(generation: startedGeneration)
         }
@@ -1001,6 +1044,27 @@ struct SessionEventBuffer {
     func isExpired(now: Date = Date(), ttl: TimeInterval = SessionEventBuffer.endedTTL) -> Bool {
         guard ended, let endedAt else { return false }
         return now.timeIntervalSince(endedAt) >= ttl
+    }
+}
+
+/// Byte budget shared by the stdout reader thread and its actor consumer.
+final class WorkerStdoutBudget: @unchecked Sendable {
+    private let limit: Int
+    private let lock = NSLock()
+    private var reserved = 0
+
+    init(limit: Int) { self.limit = max(0, limit) }
+
+    func reserve(_ bytes: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard bytes >= 0, bytes <= limit - reserved else { return false }
+        reserved += bytes
+        return true
+    }
+
+    func release(_ bytes: Int) {
+        lock.lock(); defer { lock.unlock() }
+        reserved = max(0, reserved - bytes)
     }
 }
 
