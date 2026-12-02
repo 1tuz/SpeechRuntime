@@ -147,6 +147,9 @@
 "live.local-vqe.help" = "Enhance microphone audio before recognition. Requires the optional LocalVQE component; system audio stays unchanged.";
 "live.local-vqe.unavailable" = "LocalVQE is unavailable. Using the original microphone audio.";
 "live.local-vqe.lengthMismatch" = "LocalVQE returned an incomplete audio stream; recognition stopped to avoid losing microphone audio.";
+"live.smart-turn.toggle" = "Smart Turn";
+"live.smart-turn.help" = "End dictation when Smart Turn confirms a turn after an energy-detected pause. Energy detection and quality are unverified. Microphone only.";
+"live.smart-turn.unavailable" = "Smart Turn is unavailable; dictation continues.";
 "live.repair.apply" = "Apply";
 "live.repair.none" = "No supported repair suggestions for this selection.";
 "live.repair.suggest" = "Suggest a correction";

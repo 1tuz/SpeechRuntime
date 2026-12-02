@@ -424,3 +424,7 @@ modify the ASR worker or its idle-unload policy.
 ### Live microphone enhancement
 
 The transcription window can optionally send microphone audio through LocalVQE before ASR. The option is off by default. System audio stays on its own unprocessed track. If the component cannot be opened, the app warns and uses the original microphone signal. An error after processing starts stops the session. This integration does not send a playback reference and does not provide echo cancellation. Real-audio behavior and performance remain unverified.
+
+### Automatic end of dictation
+
+Smart Turn can optionally finish microphone-only live dictation after an energy-detected pause. It is off by default. A failed prediction leaves recording active and shows a warning. The pause threshold and end-of-turn quality have not been validated on real recordings.

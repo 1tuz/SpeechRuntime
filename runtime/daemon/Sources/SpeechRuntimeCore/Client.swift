@@ -122,6 +122,13 @@ public struct RuntimeClient: Sendable {
         return try await send("POST", "/v1/audio/transcriptions", query: query, body: wav, contentType: "audio/wav")
     }
 
+    /// Optional Smart Turn prediction over canonical 16 kHz mono samples.
+    public func turn(pcm: [Float]) async throws -> [String: Any] {
+        try await send("POST", "/v1/audio/turn", body: LocalPCM.encode(pcm),
+                       contentType: "application/octet-stream",
+                       headers: ["X-Sample-Format": "f32le", "X-Sample-Rate": "16000", "X-Channel-Count": "1"])
+    }
+
     /// Optional post-transcription annotation; never changes ASR or streaming.
     /// Long explicit calls (managed model invocation) can legitimately take minutes, so this
     /// helper reuses the same session that already allows 600 s per request / 900 s overall.
@@ -200,8 +207,26 @@ public struct RuntimeClient: Sendable {
         return try await send("POST", "/v1/enhance/streams", body: try JSONSerialization.data(withJSONObject: body))
     }
 
-    public func enhanceStreamAudio(stream: String, mic: Data, sampleFormat: String = "f32le") async throws -> [String: Any] {
-        try await send(
+    public func enhanceStreamAudio(
+        stream: String,
+        mic: Data,
+        reference: Data? = nil,
+        sampleFormat: String = "f32le"
+    ) async throws -> [String: Any] {
+        if let reference {
+            let body: [String: Any] = [
+                "mic_base64": mic.base64EncodedString(),
+                "reference_base64": reference.base64EncodedString(),
+                "sample_format": sampleFormat,
+                "sample_rate": 16_000,
+                "channels": 1,
+            ]
+            return try await send(
+                "POST", "/v1/enhance/streams/audio", query: ["stream": stream],
+                body: try JSONSerialization.data(withJSONObject: body)
+            )
+        }
+        return try await send(
             "POST", "/v1/enhance/streams/audio", query: ["stream": stream],
             body: mic, contentType: "application/octet-stream",
             headers: ["X-Sample-Format": sampleFormat]

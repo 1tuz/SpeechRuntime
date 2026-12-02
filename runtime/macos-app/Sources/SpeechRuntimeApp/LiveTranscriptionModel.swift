@@ -35,6 +35,10 @@ final class LiveTranscriptionModel: ObservableObject {
     @Published var localVQEEnabled: Bool {
         didSet { UserDefaults.standard.set(localVQEEnabled, forKey: "liveLocalVQEEnabled") }
     }
+    /// Ask Smart Turn after an energy-detected microphone pause. Disabled by default.
+    @Published var smartTurnEnabled: Bool {
+        didSet { UserDefaults.standard.set(smartTurnEnabled, forKey: "liveSmartTurnEnabled") }
+    }
     @Published private(set) var isRecording = false
     @Published private(set) var isStopping = false
     @Published private(set) var isStarting = false
@@ -57,10 +61,14 @@ final class LiveTranscriptionModel: ObservableObject {
     private var awaitingPermission = false
     private var sourceSwitchError = false
     private var restoringAudioSource = false
+    private var smartTurnFailed = false
+    private var smartTurnAudioGeneration = 0
+    private var smartTurnRequestInFlight = false
 
     init() {
         audioSource = AudioSource(rawValue: UserDefaults.standard.string(forKey: "liveAudioSource") ?? "") ?? .microphone
         localVQEEnabled = UserDefaults.standard.bool(forKey: "liveLocalVQEEnabled")
+        smartTurnEnabled = UserDefaults.standard.bool(forKey: "liveSmartTurnEnabled")
     }
 
     func start(model: String, normalize: Bool) {
@@ -72,6 +80,9 @@ final class LiveTranscriptionModel: ObservableObject {
         errorMessage = nil
         sourceSwitchError = false
         warningMessage = nil
+        smartTurnFailed = false
+        smartTurnAudioGeneration = 0
+        smartTurnRequestInFlight = false
         transcriptSources = []
         streamIDs = [:]
         streamCursors = [:]
@@ -144,9 +155,11 @@ final class LiveTranscriptionModel: ObservableObject {
                     }
                     return response["ended"] as? Bool == true
                 }
+                var pauseDetector = SmartTurnPauseDetector()
                 for await packet in capture.samples {
                     try Task.checkCancellation()
                     guard let id = self.streamIDs[packet.track] else { continue }
+                    var samplesForTurn = packet.samples
                     if !packet.samples.isEmpty {
                         if packet.track == .microphone, let enhancementID = self.enhancementStreamID {
                             // A failed push may have advanced the stateful enhancement stream.
@@ -155,11 +168,55 @@ final class LiveTranscriptionModel: ObservableObject {
                             let response = try await api.enhanceStreamAudio(
                                 stream: enhancementID, mic: LocalPCM.encode(packet.samples))
                             let enhanced = try Self.enhancedSamples(response)
+                            samplesForTurn = enhanced
                             self.enhancementInputSamples += packet.samples.count
                             self.enhancementOutputSamples += enhanced.count
                             if !enhanced.isEmpty { _ = try await api.streamAudio(stream: id, pcm: enhanced) }
                         } else {
                             _ = try await api.streamAudio(stream: id, pcm: packet.samples)
+                        }
+                    }
+                    // Auto-completion is limited to microphone-only dictation. A pause
+                    // in a meeting or system-audio track must not stop the whole session.
+                    if self.smartTurnEnabled, self.audioSource == .microphone,
+                       packet.track == .microphone, !self.smartTurnFailed {
+                        switch pauseDetector.append(samplesForTurn) {
+                        case .some(.speech):
+                            self.smartTurnAudioGeneration += 1
+                        case .some(.pause(let candidate)):
+                            guard !self.smartTurnRequestInFlight else { break }
+                            self.smartTurnRequestInFlight = true
+                            let audioGeneration = self.smartTurnAudioGeneration
+                            let voiceSequence = packet.voiceSequence
+                            Task { [weak self] in
+                                guard let self else { return }
+                                do {
+                                    let result = try await api.turn(pcm: candidate)
+                                    if self.generation == currentGeneration {
+                                        self.smartTurnRequestInFlight = false
+                                    }
+                                    // Ignore a stale positive decision if speech resumed
+                                    // while the optional model was evaluating the pause.
+                                    guard self.generation == currentGeneration,
+                                          self.isRecording, self.smartTurnEnabled,
+                                          self.audioSource == .microphone,
+                                          self.smartTurnAudioGeneration == audioGeneration,
+                                          capture.latestVoicePacketSequence == voiceSequence else { return }
+                                    if result["is_turn_complete"] as? Bool == true { self.stop() }
+                                } catch {
+                                    if self.generation == currentGeneration {
+                                        self.smartTurnRequestInFlight = false
+                                    }
+                                    guard self.generation == currentGeneration,
+                                          self.smartTurnAudioGeneration == audioGeneration else { return }
+                                    // Smart Turn is optional. Keep the ASR stream and captured
+                                    // audio alive when its model or endpoint is unavailable.
+                                    self.smartTurnFailed = true
+                                    self.warningMessage = L("live.smart-turn.unavailable") + " " + error.localizedDescription
+                                }
+                            }
+                        case nil:
+                            break
                         }
                     }
                     for track in AudioTrack.allCases where self.streamIDs[track] != nil {
@@ -411,6 +468,7 @@ enum AudioTrack: String, CaseIterable, Hashable, Sendable {
 struct LiveAudioPacket: Sendable {
     let track: AudioTrack
     let samples: [Float]
+    let voiceSequence: Int
 }
 
 /// Keeps the microphone and system audio in separate canonical sample streams.
@@ -424,7 +482,9 @@ final class LiveAudioCapture: @unchecked Sendable {
     private let lock = NSLock()
     private var storedFailure: Error?
     private var mode: AudioSource
+    private var voicePacketSequence = 0
     var failure: Error? { lock.lock(); defer { lock.unlock() }; return storedFailure }
+    var latestVoicePacketSequence: Int { lock.lock(); defer { lock.unlock() }; return voicePacketSequence }
 
     init(mode: AudioSource) {
         self.mode = mode
@@ -484,7 +544,11 @@ final class LiveAudioCapture: @unchecked Sendable {
 
     private func yield(_ track: AudioTrack, _ data: [Float]) {
         guard !data.isEmpty else { return }
-        if case .dropped = continuation.yield(LiveAudioPacket(track: track, samples: data)) {
+        let rms = sqrt(data.reduce(Float.zero) { $0 + $1 * $1 } / Float(data.count))
+        if track == .microphone && rms >= 0.012 { voicePacketSequence += 1 }
+        let packet = LiveAudioPacket(track: track, samples: data,
+                                     voiceSequence: voicePacketSequence)
+        if case .dropped = continuation.yield(packet) {
             storedFailure = LiveCaptureError.message(L("live.audio.overflow"))
             continuation.finish()
         }
