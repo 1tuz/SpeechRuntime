@@ -1,6 +1,6 @@
 import Foundation
 
-public struct TextEdit: Codable, Sendable {
+public struct TextEdit: Codable, Equatable, Sendable {
     public let start: Int
     public let length: Int
     public let from: String
@@ -156,14 +156,16 @@ public enum TranscriptNormalizer {
         return true
     }
 
-    public static func normalize(_ text: String, document: DictionaryDocument, cleanup: Bool = true, suggestSimilar: Bool = false, suggestRepairs: Bool = false) throws -> NormalizationResult {
+    public static func normalize(_ text: String, document: DictionaryDocument, cleanup: Bool = true,
+                                 suggestSimilar: Bool = false, suggestRepairs: Bool = false,
+                                 maxCharacters: Int = 100_000, maxTokens: Int = 20_000) throws -> NormalizationResult {
         try document.validate()
-        guard text.count <= 100_000 else { throw DictionaryError.invalid("transcript exceeds 100,000 characters") }
+        guard text.count <= maxCharacters else { throw DictionaryError.invalid("transcript exceeds \(maxCharacters) characters") }
         let ns = text as NSString
         let allTokens = tokenRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { m in
             Token(value: ns.substring(with: m.range), start: m.range.location, end: NSMaxRange(m.range))
         }
-        guard allTokens.count <= 20_000 else { throw DictionaryError.invalid("transcript has too many tokens") }
+        guard allTokens.count <= maxTokens else { throw DictionaryError.invalid("transcript has too many tokens") }
         let protected = try protectedRanges(text, length: ns.length)
         let protectedTokens = allTokens.map { intersects($0.start..<$0.end, protected) }
         let ruleIndex = try RuleIndex(document.entries.filter(\.enabled))

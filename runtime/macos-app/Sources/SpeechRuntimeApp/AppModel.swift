@@ -232,7 +232,6 @@ final class AppModel: ObservableObject {
             (.daemon, status.memory?.pid),
             (.worker, status.worker?.pid),
             (.tts, status.tts?.pid),
-            (.enhancement, status.enhancement?.pid),
         ]
         let corePIDs = candidates.prefix(3).compactMap { $0.1 }.filter { $0 > 0 }
         let corePIDsKnown = corePIDs.count == 3 && Set(corePIDs).count == 3
@@ -270,6 +269,30 @@ final class AppModel: ObservableObject {
             }
             disable()
         } else { enable() }
+    }
+
+    /// Persist listener settings without replacing model or inference settings.
+    /// A running listener keeps its current settings; changes are stored pending.
+    func updateConnectionSettings(bindAddress: String, port: UInt16, basePath: String,
+                                  corsAllowedOrigins: [String], routeAliases: [String: String]) throws {
+        guard !busy else { throw AppFailure(L("connection.error.busy")) }
+        let updated = try ConnectionSettingsConfiguration.updating(
+            AppPaths.readConfiguration(),
+            bindAddress: bindAddress,
+            port: port,
+            basePath: basePath,
+            corsAllowedOrigins: corsAllowedOrigins,
+            routeAliases: routeAliases,
+            deferUntilNextStart: running
+        )
+        try AppPaths.writeConfigObject(updated)
+    }
+
+    private func promotePendingServerSettings() throws {
+        let current = try AppPaths.readConfiguration()
+        guard current["pendingServer"] as? [String: Any] != nil else { return }
+        let updated = try ConnectionSettingsConfiguration.promotingPending(current)
+        try AppPaths.writeConfigObject(updated)
     }
 
     // MARK: - ASR model files
@@ -434,7 +457,10 @@ final class AppModel: ObservableObject {
                     guard let ownedPID = await agent.processID(), existing.memory?.pid == ownedPID else {
                         throw AppFailure(L("error.port"))
                     }
+                    throw AppFailure(L("error.port"))
                 }
+                guard await agent.processID() == nil else { throw AppFailure(L("error.port")) }
+                try promotePendingServerSettings()
                 guard let selected = AppPaths.selectedModelID else {
                     throw AppFailure(L("asr.error.selectFirst"))
                 }
@@ -471,6 +497,7 @@ final class AppModel: ObservableObject {
                 try AppPaths.writeConfiguration(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm), includeParakeet: models.isVerifiedInstalled)
                 phase = .starting
                 try await agent.start(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
+                await api.activateConfiguredEndpoint()
                 // Child readiness is distinct from launchctl bootstrap success.
                 var ready = false
                 for _ in 0..<40 {

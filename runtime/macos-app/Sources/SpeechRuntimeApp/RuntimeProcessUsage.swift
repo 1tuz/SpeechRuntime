@@ -3,7 +3,7 @@ import Foundation
 
 /// These are process-accounting estimates, not system-wide memory usage.
 enum RuntimeProcessRole: String, Sendable {
-    case ui, daemon, worker, tts, enhancement
+    case ui, daemon, worker, tts
     var localizationKey: String { "metric.process." + rawValue }
 }
 

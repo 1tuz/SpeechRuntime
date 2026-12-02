@@ -12,7 +12,6 @@ public struct Router: Sendable {
     public let idle: IdlePolicy
     public let tts: TtsHost
     public let voices: VoiceStore
-    public let enhance: EnhanceHost
     public let diarization = DiarizationHost()
     public let startedAt = Date()
     public let log: @Sendable (String) -> Void
@@ -27,7 +26,6 @@ public struct Router: Sendable {
         idle: IdlePolicy,
         tts: TtsHost = TtsHost(binaryPath: "", log: { _ in }),
         voices: VoiceStore = VoiceStore(),
-        enhance: EnhanceHost = EnhanceHost(binaryPath: "", log: { _ in }),
         configURL: URL? = nil,
         dictionaryStore: DictionaryStore = DictionaryStore(),
         log: @escaping @Sendable (String) -> Void
@@ -38,14 +36,127 @@ public struct Router: Sendable {
         self.idle = idle
         self.tts = tts
         self.voices = voices
-        self.enhance = enhance
         self.selection = ModelSelection(model: config().defaultModel, configURL: configURL)
         self.dictionaryStore = dictionaryStore
         self.log = log
     }
 
     public func handle(_ request: HTTPRequest) async -> HTTPResponse {
-        guard request.path == "/health" || token.matches(request.headers["authorization"]) else {
+        let settings = config()
+        let origin = request.headers["origin"]
+        if request.method == "OPTIONS" {
+            guard let origin, settings.corsAllowedOrigins.contains(origin),
+                  let requestedMethod = request.headers["access-control-request-method"],
+                  ["GET", "POST", "DELETE"].contains(requestedMethod.uppercased()) else {
+                return .error("CORS origin is not allowed", status: 403)
+            }
+            let allowedHeaders: Set<String> = ["authorization", "content-type", "x-sample-format", "x-sample-rate", "x-channel-count"]
+            let requestedHeaders = (request.headers["access-control-request-headers"] ?? "")
+                .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            guard requestedHeaders.allSatisfy(allowedHeaders.contains) else {
+                return .error("CORS request headers are not allowed", status: 403)
+            }
+            return cors(.json(["ok": true]), origin: origin, settings: settings, preflight: true)
+        }
+        let path = request.pathIsCanonical
+            ? request.path
+            : canonicalPath(method: request.method, path: request.path, settings: settings)
+        var routed = HTTPRequest(method: request.method, path: path, query: request.query,
+                                 headers: request.headers, body: request.body, pathIsCanonical: true,
+                                 originalPath: request.originalPath)
+        let profilePath = strippedBasePath(request.originalPath, method: request.method, settings: settings)
+        let profileMapping = settings.protocolProfiles.values
+            .compactMap { $0["\(request.method) \(profilePath)"] }.first
+        if let profileMapping {
+            guard token.matches(request.headers["authorization"]) || (settings.bindIsLoopback && path == "/health") else {
+                return .error("missing or invalid bearer token", status: 401)
+            }
+            do { routed = try mappedRequest(routed, mapping: profileMapping) }
+            catch let error as RuntimeError { return .error(error.description, status: 400) }
+            catch { return .error("request field mapping failed", status: 400) }
+        }
+        var response = await dispatch(routed, settings: settings)
+        if let profileMapping { response = mappedResponse(response, mapping: profileMapping) }
+        return origin.map { cors(response, origin: $0, settings: settings, preflight: false) } ?? response
+    }
+
+    /// Canonical route used by HTTP framing before body limits, admission lanes
+    /// and route timeouts are selected. Legacy unprefixed routes remain valid.
+    public func canonicalPath(method: String, path: String) -> String {
+        canonicalPath(method: method, path: path, settings: config())
+    }
+
+    private func canonicalPath(method: String, path rawPath: String, settings: RuntimeConfig) -> String {
+        var path = rawPath
+        if !settings.basePath.isEmpty,
+           !RuntimeConfig.isCanonicalRoute(method: method, path: path),
+           (path == settings.basePath || path.hasPrefix(settings.basePath + "/")) {
+            path = String(path.dropFirst(settings.basePath.count))
+            if path.isEmpty { path = "/" }
+        }
+        var visited = Set<String>()
+        while let target = settings.routeAliases["\(method) \(path)"] {
+            guard visited.insert(path).inserted else { return rawPath }
+            path = target
+        }
+        if let mapping = settings.protocolProfiles.values.compactMap({ $0["\(method) \(path)"] }).first {
+            path = mapping.target
+        }
+        return path
+    }
+
+    private func strippedBasePath(_ rawPath: String, method: String, settings: RuntimeConfig) -> String {
+        var path = rawPath
+        if !settings.basePath.isEmpty,
+           !RuntimeConfig.isCanonicalRoute(method: method, path: path),
+           (path == settings.basePath || path.hasPrefix(settings.basePath + "/")) {
+            path = String(path.dropFirst(settings.basePath.count))
+            if path.isEmpty { path = "/" }
+        }
+        return path
+    }
+
+    private func mappedRequest(_ request: HTTPRequest, mapping: APIProtocolRoute) throws -> HTTPRequest {
+        var query = request.query
+        for (external, canonical) in mapping.requestFields {
+            if let value = query.removeValue(forKey: external) {
+                guard query[canonical] == nil else { throw RuntimeError.message("conflicting mapped query fields") }
+                query[canonical] = value
+            }
+        }
+        var body = request.body
+        if !mapping.requestFields.isEmpty, !body.isEmpty {
+            guard request.headers["content-type"]?.lowercased().contains("json") == true,
+                  var object = try JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+                throw RuntimeError.message("declared field mappings require a JSON request body")
+            }
+            for (external, canonical) in mapping.requestFields {
+                if let value = object.removeValue(forKey: external) {
+                    guard object[canonical] == nil else { throw RuntimeError.message("conflicting mapped JSON fields") }
+                    object[canonical] = value
+                }
+            }
+            body = try JSONSerialization.data(withJSONObject: object)
+        }
+        return HTTPRequest(method: request.method, path: request.path, query: query,
+                           headers: request.headers, body: body, pathIsCanonical: true,
+                           originalPath: request.originalPath)
+    }
+
+    private func mappedResponse(_ response: HTTPResponse, mapping: APIProtocolRoute) -> HTTPResponse {
+        guard !mapping.responseFields.isEmpty, response.status / 100 == 2,
+              var object = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any] else { return response }
+        for (canonical, external) in mapping.responseFields {
+            if let value = object.removeValue(forKey: canonical) { object[external] = value }
+        }
+        return HTTPResponse(status: response.status, headers: response.headers,
+                            body: (try? JSONSerialization.data(withJSONObject: object,
+                                                              options: [.withoutEscapingSlashes])) ?? response.body)
+    }
+
+    private func dispatch(_ request: HTTPRequest, settings: RuntimeConfig) async -> HTTPResponse {
+        let loopback = settings.bindIsLoopback
+        guard (loopback && request.path == "/health") || token.matches(request.headers["authorization"]) else {
             return .error("missing or invalid bearer token", status: 401)
         }
         do {
@@ -60,11 +171,10 @@ public struct Router: Sendable {
             case ("POST", "/v1/audio/turn"): return try await turn(request)
             case ("GET", "/v1/audio/features"): return await audioFeatures()
             case ("POST", "/v1/audio/diarization"): return try await diarize(request)
-            case ("POST", "/v1/audio/enhance"): return try await enhance(request)
-            case ("POST", "/v1/enhance/streams"): return try await enhanceStreamOpen(request)
-            case ("POST", "/v1/enhance/streams/audio"): return try await enhanceStreamAudio(request)
-            case ("POST", "/v1/enhance/streams/end"): return try await enhanceStreamEnd(request)
-            case ("DELETE", "/v1/enhance/streams"): return try await enhanceStreamCancel(request)
+            case ("POST", "/v1/audio/enhance"), ("POST", "/v1/enhance/streams"),
+                 ("POST", "/v1/enhance/streams/audio"), ("POST", "/v1/enhance/streams/end"),
+                 ("DELETE", "/v1/enhance/streams"):
+                return .error("LocalVQE speech enhancement was removed; this endpoint is no longer available", status: 410)
             case ("POST", "/v1/streams"): return try await openStream(request)
             case ("POST", "/v1/streams/audio"): return try await streamAudio(request)
             case ("POST", "/v1/streams/end"): return try await endStream(request)
@@ -80,6 +190,7 @@ public struct Router: Sendable {
             case ("POST", "/v1/tts/cancel"): return try await ttsCancel(request)
             case ("POST", "/v1/text/postprocess"): return try await textPostProcess(request)
             case ("POST", "/v1/text/normalize"): return await normalizeText(request)
+            case ("POST", "/v1/text/format"): return await formatText(request)
             default: return .error("no route for \(request.method) \(request.path)", status: 404)
             }
         } catch let error as ResourceLimitError {
@@ -91,6 +202,20 @@ public struct Router: Sendable {
         } catch {
             return .error("\(error)", status: 500)
         }
+    }
+
+    private func cors(_ response: HTTPResponse, origin: String, settings: RuntimeConfig,
+                      preflight: Bool) -> HTTPResponse {
+        guard settings.corsAllowedOrigins.contains(origin) else { return response }
+        var result = response
+        result.headers["Access-Control-Allow-Origin"] = origin
+        result.headers["Vary"] = "Origin"
+        if preflight {
+            result.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
+            result.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Sample-Format, X-Sample-Rate, X-Channel-Count"
+            result.headers["Access-Control-Max-Age"] = "600"
+        }
+        return result
     }
 
     // MARK: - Models
@@ -134,9 +259,22 @@ public struct Router: Sendable {
         for id in janitor.ended { await idle.streamClosed(id) }
         for id in janitor.abandoned { await reapAbandoned(id) }
         await worker.cleanup()
+        let serverConfig = config()
+        let endpointHost = serverConfig.bindAddress.contains(":") ? "[\(serverConfig.bindAddress)]" : serverConfig.bindAddress
+        let loopback = serverConfig.bindIsLoopback
         return .json([
             "ok": true,
             "version": "0.1.0",
+            "server": [
+                "bind_address": serverConfig.bindAddress,
+                "port": serverConfig.port,
+                "base_path": serverConfig.basePath,
+                "endpoint": "http://\(endpointHost):\(serverConfig.port)\(serverConfig.basePath)",
+                "auth_required": true,
+                "health_auth_required": !loopback,
+                "auth_configured": !token.value.isEmpty,
+                "cors_allowed_origins": serverConfig.corsAllowedOrigins,
+            ] as [String: Any],
             "uptime_s": Int(Date().timeIntervalSince(startedAt)),
             "memory": MemoryReport.capture().json,
             "worker": workerState,
@@ -147,7 +285,7 @@ public struct Router: Sendable {
             "stream_limit": SessionTable.maxOpenSessions,
             "stream_table_limit": SessionTable.maxEntries,
             "tts": (try? await tts.stats()) ?? ["loaded": false],
-            "enhancement": await enhance.stats(),
+            "enhancement": ["available": false, "removed": true],
         ])
     }
 
@@ -176,13 +314,9 @@ public struct Router: Sendable {
         return result
     }
 
-    /// Per-route caps for the audio-carrying optional routes. A one-shot
-    /// enhancement, a stream push and a meeting WAV are sent as base64 inside
-    /// JSON, so 4/3 expansion applies: 128 MiB of raw body allows ~96 MiB of
-    /// audio, which covers the 600 s one-shot limit with headroom. The global 256 MiB body
-    /// cap and the timeouts of every other route stay untouched.
+    /// Per-route cap for meeting WAV diarization. The global body cap remains
+    /// 256 MiB for all other requests.
     static let diarizationBodyBytes = 128 * 1024 * 1024
-    static let enhanceBodyBytes = 128 * 1024 * 1024
 
     /// The body cap a route's `Content-Length` is checked against at parse time,
     /// before the body even arrives.
@@ -190,10 +324,10 @@ public struct Router: Sendable {
         switch (method, path) {
         case ("POST", "/v1/text/normalize"):
             return 1_048_576
+        case ("POST", "/v1/text/format"):
+            return 4_194_304
         case ("POST", "/v1/audio/diarization"):
             return diarizationBodyBytes
-        case ("POST", "/v1/audio/enhance"), ("POST", "/v1/enhance/streams/audio"):
-            return enhanceBodyBytes
         default:
             return HTTPServer.Limits.bodyBytes
         }
@@ -314,9 +448,7 @@ public struct Router: Sendable {
         }
         // Optional resident models are unloadable by name even though they are
         // not declared in `models`; anything else must still fail explicitly.
-        if model == EnhanceHost.modelName {
-            return .json(["model": model, "result": try await enhance.unload()])
-        }
+        if model == "local-vqe" { return .error("LocalVQE model support was removed", status: 410) }
         if model == "smart-turn" {
             do {
                 return .json(["model": model, "result": try await worker.unload(model: model)])
@@ -335,6 +467,10 @@ public struct Router: Sendable {
 
     private func transcribe(_ request: HTTPRequest) async throws -> HTTPResponse {
         let form = try transcriptionForm(request)
+        let openAIResponseFormat = form.isMultipart ? (form.fields["response_format"] ?? "json") : nil
+        if let openAIResponseFormat, openAIResponseFormat != "json" {
+            throw RuntimeError.message("OpenAI response_format \(openAIResponseFormat) is not supported; use json")
+        }
         let requested = request.query["model"] ?? form.fields["model"] ?? ((try? Self.body(request))?["model"] as? String)
         guard let requested else { throw RuntimeError.message("query parameter \"model\" is required") }
         let model = try await selection.resolve(requested)
@@ -385,6 +521,23 @@ public struct Router: Sendable {
         var payload = result
         payload["wall_ms"] = Int(Date().timeIntervalSince(started) * 1000)
         payload["audio_ms"] = audio.samples.count * 1000 / 16_000
+        let formatRequested = try optionalBoolean(request.query["format"] ?? form.fields["format"], name: "format") ?? false
+        if formatRequested {
+            guard let rawText = payload["text"] as? String else {
+                throw RuntimeError.message("transcription result did not contain text")
+            }
+            let options = try formattingOptions(query: request.query, fields: form.fields)
+            let formatted = try await formattedTranscript(rawText: rawText, options: options)
+            payload["raw_text"] = formatted.rawText
+            payload["formatted_text"] = formatted.formattedText
+            payload["formatting_segments"] = try Self.formattingJSON(formatted.segments)
+            payload["formatting_warnings"] = formatted.warnings
+        }
+        if openAIResponseFormat != nil {
+            // Keep the native response fields for existing clients. OpenAI clients
+            // consume its required `text` member and ignore runtime extensions.
+            return .json(payload)
+        }
         return .json(payload)
     }
 
@@ -423,23 +576,12 @@ public struct Router: Sendable {
             optional.first { $0["model"] as? String == model }?["loaded"] as? Bool ?? false
         }
         let turnModel = "smart-turn"
-        let bundle = enhancementBundle()
         return .json([
             "turn_detection": [
                 "available": FileManager.default.fileExists(atPath: Paths.smartTurnModel.path),
                 "loaded": loaded(turnModel),
                 "model": "smart-turn-v3.2",
                 "window_ms": 8000,
-            ] as [String: Any],
-            "enhancement": [
-                "available": FileManager.default.isExecutableFile(atPath: enhance.binaryPath)
-                    && EnhanceHost.isModelAvailable(bundle),
-                "loaded": (await enhance.stats()["loaded"] as? Bool) ?? false,
-                "model": EnhanceHost.modelName,
-                "engine": EnhanceHost.engine,
-                "sample_rate": 16000,
-                "max_audio_ms": 600_000,
-                "streaming": true,
             ] as [String: Any],
         ])
     }
@@ -467,69 +609,6 @@ public struct Router: Sendable {
         payload["wall_ms"] = Int(Date().timeIntervalSince(started) * 1000)
         log("turn audio_ms=\(audio.samples.count * 1000 / 16_000) complete=\(payload["is_turn_complete"] ?? "?")")
         return .json(payload)
-    }
-
-    // MARK: - Speech enhancement (explicit optional operation, never on the ASR path)
-
-    /// Resolves the LocalVQE bundle: an explicit `enhancement.model` config wins,
-    /// otherwise the managed optional component.
-    private func enhancementBundle() -> URL {
-        let configured = config().enhancementModel
-        return configured.isEmpty
-            ? Paths.localVqeModel
-            : URL(fileURLWithPath: configured, isDirectory: true)
-    }
-
-    /// Availability guards shared by the one-shot and streaming enhancement
-    /// routes, always before any IPC: the sidecar binary and the pinned bundle
-    /// are optional components, so their absence is an explicit 400.
-    private func guardEnhancementAvailable(_ bundle: URL) throws {
-        guard FileManager.default.isExecutableFile(atPath: enhance.binaryPath) else {
-            throw RuntimeError.message(
-                "speech enhancement sidecar not found at \(enhance.binaryPath); reinstall the application or set enhancement.binary")
-        }
-        guard EnhanceHost.isModelAvailable(bundle) else {
-            throw RuntimeError.message("LocalVQE model is not installed; install the optional component")
-        }
-    }
-
-    /// True when a JSON `Content-Type` selects the base64 fields inside the body;
-    /// otherwise the raw body itself is the audio.
-    private static func isJSONBody(_ request: HTTPRequest) -> Bool {
-        request.headers["content-type"]?.lowercased().contains("json") ?? false
-    }
-
-    /// Decodes the audio field of the enhancement routes. Raw bodies pass through
-    /// even when empty, so the shared decoder produces the usual "empty audio".
-    private func audioData(_ request: HTTPRequest, body: [String: Any], field: String) throws -> Data {
-        if Self.isJSONBody(request) {
-            guard let encoded = body[field] as? String, let data = Data(base64Encoded: encoded) else {
-                throw RuntimeError.message("field \"\(field)\" is required")
-            }
-            return data
-        }
-        return request.body
-    }
-
-    /// Optional counterpart: absent in a raw body, and a JSON `null` counts as absent.
-    /// A present but undecodable field is an error, never a silent "no reference":
-    /// dropping it would quietly turn echo cancellation into plain denoising.
-    private func optionalAudioData(_ request: HTTPRequest, body: [String: Any], field: String) throws -> Data? {
-        guard Self.isJSONBody(request) else { return nil }
-        guard let value = body[field], !(value is NSNull) else { return nil }
-        guard let encoded = value as? String, let data = Data(base64Encoded: encoded) else {
-            throw RuntimeError.message("field \"\(field)\" is not valid base64")
-        }
-        return data
-    }
-
-    /// Sample format follows the audio form: a JSON `sample_format` field for the
-    /// base64 form, the `X-Sample-Format` header for a raw body.
-    private func sampleFormat(_ request: HTTPRequest, body: [String: Any]) -> String? {
-        if Self.isJSONBody(request) {
-            return body["sample_format"] as? String
-        }
-        return request.headers["x-sample-format"]
     }
 
     private func inputSampleRate(_ request: HTTPRequest, body: [String: Any]?, audio: Data? = nil) throws -> Double? {
@@ -564,138 +643,6 @@ public struct Router: Sendable {
         return count
     }
 
-    /// The sidecar requires matching lengths: a short reference is zero-padded, a
-    /// long one truncated, so a client never has to.
-    static func alignedReference(_ reference: [Float]?, to mic: [Float]) -> [Float]? {
-        guard let reference else { return nil }
-        if reference.count == mic.count { return reference }
-        if reference.count > mic.count { return Array(reference.prefix(mic.count)) }
-        return reference + [Float](repeating: 0, count: mic.count - reference.count)
-    }
-
-    private func enhance(_ request: HTTPRequest) async throws -> HTTPResponse {
-        // A JSON Content-Type selects the base64 form; otherwise the raw body
-        // *is* the audio and there is no JSON to parse.
-        let body = Self.isJSONBody(request) ? try Self.body(request, limit: Self.enhanceBodyBytes) : [:]
-        let model = body["model"] as? String ?? EnhanceHost.modelName
-        guard model == EnhanceHost.modelName else {
-            throw RuntimeError.message("unknown enhancement model \(model); use local-vqe")
-        }
-        let micBytes = try audioData(request, body: body, field: "mic_base64")
-        let mic = try Audio.normalize(
-            body: micBytes,
-            rawFormat: sampleFormat(request, body: body),
-            sampleRate: try inputSampleRate(request, body: body, audio: micBytes),
-            channelCount: try inputChannelCount(request, body: body, audio: micBytes)
-        )
-        guard !mic.samples.isEmpty else { throw RuntimeError.message("empty audio") }
-        let audioMs = mic.samples.count * 1000 / 16_000
-        guard mic.samples.count <= EnhanceHost.maxOneShotSamples else {
-            throw RuntimeError.message("audio is \(audioMs) ms; the limit is 600000 ms")
-        }
-        var reference: [Float]?
-        if let referenceBytes = try optionalAudioData(request, body: body, field: "reference_base64") {
-            let decoded = try Audio.normalize(
-                body: referenceBytes,
-                rawFormat: sampleFormat(request, body: body),
-                sampleRate: try inputSampleRate(request, body: body, audio: referenceBytes),
-                channelCount: try inputChannelCount(request, body: body, audio: referenceBytes)
-            )
-            reference = Self.alignedReference(decoded.samples, to: mic.samples)
-        }
-        let bundle = enhancementBundle()
-        try guardEnhancementAvailable(bundle)
-        let started = Date()
-        let result = try await enhance.enhance(mic: mic.samples, reference: reference, bundle: bundle)
-        let wav = Audio.wav16(samples: result.samples, sampleRate: 16_000)
-        log("enhance audio_ms=\(audioMs) reference=\(reference != nil) inference_ms=\(result.inferenceMs)")
-        return .json([
-            "model": model,
-            "engine": EnhanceHost.engine,
-            "audio_base64": wav.base64EncodedString(),
-            "sample_rate": 16000,
-            "sample_format": "wav",
-            "audio_ms": audioMs,
-            "inference_ms": result.inferenceMs,
-            "wall_ms": Int(Date().timeIntervalSince(started) * 1000),
-            "echo_cancellation": reference != nil,
-        ])
-    }
-
-    private func enhanceStreamOpen(_ request: HTTPRequest) async throws -> HTTPResponse {
-        let body = try Self.body(request)
-        let model = body["model"] as? String ?? EnhanceHost.modelName
-        guard model == EnhanceHost.modelName else {
-            throw RuntimeError.message("unknown enhancement model \(model); use local-vqe")
-        }
-        let bundle = enhancementBundle()
-        try guardEnhancementAvailable(bundle)
-        let id = try await enhance.streamOpen(bundle: bundle)
-        return .json(["stream": id, "model": model])
-    }
-
-    private func enhanceStreamAudio(_ request: HTTPRequest) async throws -> HTTPResponse {
-        let id = try streamID(request)
-        let body = Self.isJSONBody(request) ? try Self.body(request, limit: Self.enhanceBodyBytes) : [:]
-        let micBytes = try audioData(request, body: body, field: "mic_base64")
-        // Keep source PCM intact until the host can apply the stream-scoped
-        // normalizer; converting each HTTP push independently resets resampler
-        // phase and drops delayed output between chunks.
-        let mic = try Audio.decodeBuffer(
-            body: micBytes,
-            rawFormat: sampleFormat(request, body: body),
-            sampleRate: try inputSampleRate(request, body: body, audio: micBytes),
-            channelCount: try inputChannelCount(request, body: body, audio: micBytes)
-        )
-        guard mic.frameLength > 0 else { throw RuntimeError.message("empty audio") }
-        let micFrames = Int(mic.frameLength)
-        let audioMs = Int(Double(micFrames) * 1000 / mic.format.sampleRate)
-        guard Double(micFrames) * Audio.sampleRate / mic.format.sampleRate <= Double(EnhanceHost.maxPushSamples) else {
-            throw RuntimeError.message("audio is \(audioMs) ms; the limit is 60000 ms")
-        }
-        var reference: AVAudioPCMBuffer?
-        if let referenceBytes = try optionalAudioData(request, body: body, field: "reference_base64") {
-            let decoded = try Audio.decodeBuffer(
-                body: referenceBytes,
-                rawFormat: sampleFormat(request, body: body),
-                sampleRate: try inputSampleRate(request, body: body, audio: referenceBytes),
-                channelCount: try inputChannelCount(request, body: body, audio: referenceBytes)
-            )
-            guard decoded.frameLength > 0 else { throw RuntimeError.message("empty reference audio") }
-            guard Double(decoded.frameLength) * Audio.sampleRate / decoded.format.sampleRate <= Double(EnhanceHost.maxPushSamples) else {
-                let referenceMs = Int(Double(decoded.frameLength) * 1000 / decoded.format.sampleRate)
-                throw RuntimeError.message("reference audio is \(referenceMs) ms; the limit is 60000 ms")
-            }
-            reference = decoded
-        }
-        let result = try await enhance.streamAudio(id: id, mic: mic, reference: reference)
-        return .json([
-            "stream": id,
-            "samples_base64": Audio.encodeF32LE(result.samples),
-            "sample_format": "f32le",
-            "samples": result.samples.count,
-            "audio_ms": audioMs,
-            "inference_ms": result.inferenceMs,
-        ])
-    }
-
-    private func enhanceStreamEnd(_ request: HTTPRequest) async throws -> HTTPResponse {
-        let id = try streamID(request)
-        let samples = try await enhance.streamEnd(id: id)
-        return .json([
-            "stream": id,
-            "samples_base64": Audio.encodeF32LE(samples),
-            "sample_format": "f32le",
-            "samples": samples.count,
-            "ended": true,
-        ])
-    }
-
-    private func enhanceStreamCancel(_ request: HTTPRequest) async throws -> HTTPResponse {
-        let id = try streamID(request)
-        await enhance.streamCancel(id: id)
-        return .json(["stream": id, "cancelled": true])
-    }
 
     // MARK: - Post-transcription diarization (never on the ASR/streaming path)
 

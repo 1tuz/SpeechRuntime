@@ -2,9 +2,10 @@
 import AppKit
 import SwiftUI
 import RuntimeUIModel
+import SpeechRuntimeCore
 
 enum RuntimeSettingsTab: String, CaseIterable {
-    case general, recognition, models, diagnostics
+    case general, recognition, models, connection, diagnostics
     static let preferenceKey = "runtimeSettingsTab"
     var title: String { L("settings.tab." + rawValue) }
     var symbol: String {
@@ -12,6 +13,7 @@ enum RuntimeSettingsTab: String, CaseIterable {
         case .general: "gearshape"
         case .recognition: "waveform"
         case .models: "cpu"
+        case .connection: "network"
         case .diagnostics: "chart.bar.xaxis"
         }
     }
@@ -38,8 +40,8 @@ final class RuntimeSettingsWindowController: NSObject, NSWindowDelegate {
         let window = NSWindow(contentViewController: hosting)
         window.title = L("settings")
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        window.setContentSize(NSSize(width: 620, height: 480))
-        window.contentMinSize = NSSize(width: 540, height: 380)
+        window.setContentSize(NSSize(width: 800, height: 560))
+        window.contentMinSize = NSSize(width: 680, height: 440)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
@@ -70,24 +72,69 @@ private struct RuntimeSettingsView: View {
     @AppStorage("animationsEnabled") private var animationsEnabled = false
     @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
     @AppStorage("finderNormalizeWithDictionary") private var finderNormalize = false
+    @AppStorage("transcriptCleanupEnabled") private var transcriptCleanupEnabled = true
+    @AppStorage("transcriptParagraphPauseThresholdMs") private var transcriptParagraphPauseThresholdMs = 2_000
     @State private var languageSelection: AppLanguage = .storedValue()
     @State private var languageVersion = 0
+    @State private var connectionBindAddress = "127.0.0.1"
+    @State private var connectionPort = "8477"
+    @State private var connectionBasePath = ""
+    @State private var connectionCorsOrigins = ""
+    @State private var connectionRouteAliases = "{}"
+    @State private var connectionMessage: String?
+    @State private var connectionError: String?
+    @State private var connectionTesting = false
+    @State private var connectionPending = false
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            general.tabItem { Label(RuntimeSettingsTab.general.title, systemImage: RuntimeSettingsTab.general.symbol) }.tag(RuntimeSettingsTab.general.rawValue)
-            recognition.tabItem { Label(RuntimeSettingsTab.recognition.title, systemImage: RuntimeSettingsTab.recognition.symbol) }.tag(RuntimeSettingsTab.recognition.rawValue)
-            models.tabItem { Label(RuntimeSettingsTab.models.title, systemImage: RuntimeSettingsTab.models.symbol) }.tag(RuntimeSettingsTab.models.rawValue)
-            diagnostics.tabItem { Label(RuntimeSettingsTab.diagnostics.title, systemImage: RuntimeSettingsTab.diagnostics.symbol) }.tag(RuntimeSettingsTab.diagnostics.rawValue)
+        NavigationSplitView {
+            List(selection: Binding<String?>(get: { selectedTab }, set: { selectedTab = $0 ?? RuntimeSettingsTab.general.rawValue })) {
+                ForEach(RuntimeSettingsTab.allCases, id: \.rawValue) { tab in
+                    Label(tab.title, systemImage: tab.symbol)
+                        .tag(tab.rawValue as String?)
+                }
+            }
+            .listStyle(.sidebar)
+            .navigationTitle(L("settings"))
+            .frame(minWidth: 180, idealWidth: 205)
+        } detail: {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(currentTab.title)
+                    .font(.title2.weight(.semibold))
+                    .padding(.horizontal, 24)
+                    .padding(.top, 22)
+                    .padding(.bottom, 12)
+                ScrollView {
+                    selectedContent
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 20)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(12)
         .runtimeMotionScope()
         .id(languageVersion)
+        .onAppear(perform: loadConnectionSettings)
         .onReceive(NotificationCenter.default.publisher(for: .appLanguageChanged)) { _ in languageVersion += 1 }
         .onChange(of: selectedTab, initial: true) { _, value in
             let tab = RuntimeSettingsTab(rawValue: value) ?? .general
             if value != tab.rawValue { selectedTab = tab.rawValue }
             onTabChanged(tab)
+        }
+    }
+
+    private var currentTab: RuntimeSettingsTab {
+        RuntimeSettingsTab(rawValue: selectedTab) ?? .general
+    }
+
+    @ViewBuilder
+    private var selectedContent: some View {
+        switch currentTab {
+        case .general: general
+        case .recognition: recognition
+        case .models: models
+        case .connection: connection
+        case .diagnostics: diagnostics
         }
     }
 
@@ -137,7 +184,6 @@ private struct RuntimeSettingsView: View {
                 Picker(L("live.mic-processing.title"), selection: $liveModel.micProcessing) {
                     Text(L("live.mic-processing.none")).tag(MicrophoneProcessingMode.none)
                     Text(L("live.mic-processing.apple")).tag(MicrophoneProcessingMode.appleVoice)
-                    Text(L("live.local-vqe.toggle")).tag(MicrophoneProcessingMode.localVQE)
                 }
                 .help(L("live.mic-processing.note"))
                 Toggle(L("live.smart-turn.toggle"), isOn: $liveModel.smartTurnEnabled)
@@ -146,6 +192,17 @@ private struct RuntimeSettingsView: View {
             Section(L("settings.group.text")) {
                 Toggle(L("finder.normalize.title"), isOn: $finderNormalize)
                 Text(L("finder.normalize.note")).font(.caption).foregroundStyle(.secondary)
+                Toggle(L("transcript.cleanup.title"), isOn: $transcriptCleanupEnabled)
+                    .disabled(!finderNormalize)
+                    .help(L("transcript.cleanup.help"))
+                Picker(L("transcript.paragraphPause.title"), selection: $transcriptParagraphPauseThresholdMs) {
+                    ForEach([1_000, 1_500, 2_000, 3_000], id: \.self) { milliseconds in
+                        Text(String(format: L("transcript.paragraphPause.seconds"), Double(milliseconds) / 1_000))
+                            .tag(milliseconds)
+                    }
+                }
+                Text(L("transcript.paragraphPause.note"))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }.formStyle(.grouped)
     }
@@ -206,12 +263,237 @@ private struct RuntimeSettingsView: View {
                 Text(L("metric.scopeNote")).font(.caption).foregroundStyle(.secondary)
             }
             Section(L("settings.group.service")) {
-                LabeledContent("API", value: "127.0.0.1:8477 · v1").textSelection(.enabled)
+                LabeledContent("API", value: configuredConnectionEndpoint).textSelection(.enabled)
                 LabeledContent(L("capability.timestamps"), value: RuntimeCapabilities.timestamps ? L("capability.value.true") : L("capability.value.false"))
                 Button(action: model.revealFiles) { Label(L("files.open"), systemImage: "folder") }
                 Button(action: model.showLog) { Label(L("log"), systemImage: "doc.text.magnifyingglass") }
             }
         }.formStyle(.grouped)
+    }
+
+    private var connection: some View {
+        Form {
+            Section(L("settings.group.connection")) {
+                TextField(L("connection.bindAddress"), text: $connectionBindAddress)
+                    .help(L("connection.bindAddress.help"))
+                TextField(L("connection.port"), text: $connectionPort)
+                    .help(L("connection.port.help"))
+                TextField(L("connection.basePath"), text: $connectionBasePath)
+                    .help(L("connection.basePath.help"))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L("connection.corsOrigins"))
+                    TextField(L("connection.corsOrigins.placeholder"), text: $connectionCorsOrigins)
+                        .help(L("connection.corsOrigins.help"))
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L("connection.routeAliases"))
+                    TextEditor(text: $connectionRouteAliases)
+                        .font(.system(.body, design: .monospaced))
+                        .frame(minHeight: 72, maxHeight: 110)
+                        .accessibilityLabel(L("connection.routeAliases"))
+                    Text(L("connection.routeAliases.help"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                LabeledContent(L(connectionPending ? "connection.pendingEndpoint" : "connection.endpoint"), value: connectionEndpoint)
+                    .textSelection(.enabled)
+                if model.running && connectionPending {
+                    LabeledContent(L("connection.effectiveEndpoint"), value: configuredConnectionEndpoint)
+                        .textSelection(.enabled)
+                    Text(L("connection.pendingNote"))
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                LabeledContent(L("connection.auth"), value: L(tokenIsConfigured ? "connection.bearerConfigured" : "connection.bearerMissing"))
+                LabeledContent(L("connection.healthAuth"), value: L(healthRequiresAuthentication ? "connection.healthAuthRequired" : "connection.healthAuthLoopback"))
+                if !tokenIsConfigured {
+                    Label(L("connection.tokenMissing"), systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text(L("connection.description"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !isLoopbackBind {
+                    Label(L("connection.externalWarning"), systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Button(L("connection.save"), action: saveConnectionSettings)
+                        .disabled(model.busy || !connectionPortIsValid || !tokenIsConfigured)
+                    Button(L("connection.test"), action: testConnection)
+                        .disabled(connectionTesting || model.busy)
+                    Button(L("connection.copy"), action: copyEndpoint)
+                    Button(L("connection.reset"), action: resetConnectionFields)
+                }
+                Text(L("connection.capabilities"))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let connectionError {
+                    Text(connectionError).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                } else if let connectionMessage {
+                    Text(connectionMessage).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var connectionPortIsValid: Bool {
+        guard let port = UInt16(connectionPort) else { return false }
+        return port > 0
+    }
+
+    private var connectionEndpoint: String {
+        Self.endpoint(bindAddress: connectionBindAddress, port: connectionPort, basePath: connectionBasePath, apiVersion: true)
+    }
+
+    private var configuredConnectionEndpoint: String {
+        if model.running, let endpoint = model.snapshot?.server?.endpoint,
+           let apiEndpoint = Self.apiEndpoint(endpoint) {
+            return apiEndpoint
+        }
+        guard let config = try? AppPaths.readConfiguration() else {
+            return Self.endpoint(bindAddress: "127.0.0.1", port: "8477", basePath: "", apiVersion: true)
+        }
+        let server = config["server"] as? [String: Any] ?? [:]
+        let bind = server["bindAddress"] as? String ?? "127.0.0.1"
+        let port = (server["port"] as? NSNumber)?.stringValue ?? (config["port"] as? NSNumber)?.stringValue ?? "8477"
+        return Self.endpoint(bindAddress: bind, port: port, basePath: server["basePath"] as? String ?? "", apiVersion: true)
+    }
+
+    private static func apiEndpoint(_ baseEndpoint: String) -> String? {
+        guard var components = URLComponents(string: baseEndpoint) else { return nil }
+        components.path = components.path.isEmpty ? "/v1" : components.path + "/v1"
+        return components.string
+    }
+
+    private var isLoopbackBind: Bool {
+        RuntimeConfig.isLoopbackAddress(connectionBindAddress)
+    }
+
+    private var connectionBaseURL: URL? {
+        guard let port = UInt16(connectionPort), port > 0 else { return nil }
+        var host = connectionBindAddress
+        switch host {
+        case "0.0.0.0", "*": host = "127.0.0.1"
+        case "::": host = "::1"
+        default: break
+        }
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = host
+        components.port = Int(port)
+        components.path = connectionBasePath
+        return components.url
+    }
+
+    private static func endpoint(bindAddress: String, port: String, basePath: String, apiVersion: Bool) -> String {
+        guard let port = UInt16(port), port > 0 else { return "—" }
+        var host = bindAddress
+        switch host {
+        case "0.0.0.0", "*": host = "127.0.0.1"
+        case "::": host = "::1"
+        default: break
+        }
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = host
+        components.port = Int(port)
+        components.path = basePath + (apiVersion ? "/v1" : "")
+        return components.string ?? "—"
+    }
+
+    private var tokenIsConfigured: Bool {
+        guard let token = try? String(contentsOf: AppPaths.token, encoding: .utf8) else { return false }
+        return !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var healthRequiresAuthentication: Bool {
+        if model.running, let required = model.snapshot?.server?.healthAuthRequired { return required }
+        let config = (try? AppPaths.readConfiguration()) ?? [:]
+        let server = config["server"] as? [String: Any] ?? [:]
+        let activeBind = server["bindAddress"] as? String ?? "127.0.0.1"
+        return !RuntimeConfig.isLoopbackAddress(activeBind)
+    }
+
+    private func loadConnectionSettings() {
+        guard let config = try? AppPaths.readConfiguration() else { return }
+        let server = config["server"] as? [String: Any] ?? [:]
+        let pending = config["pendingServer"] as? [String: Any]
+        connectionPending = pending != nil
+        let values = pending ?? server
+        connectionBindAddress = values["bindAddress"] as? String ?? "127.0.0.1"
+        let port = (values["port"] as? NSNumber)?.intValue ?? (config["port"] as? NSNumber)?.intValue ?? 8477
+        connectionPort = String(port)
+        connectionBasePath = values["basePath"] as? String ?? ""
+        let cors = values["cors"] as? [String: Any]
+        connectionCorsOrigins = (cors?["allowedOrigins"] as? [String] ?? []).joined(separator: ", ")
+        if let aliases = values["routes"] as? [String: String],
+           let data = try? JSONSerialization.data(withJSONObject: aliases, options: [.prettyPrinted, .sortedKeys]),
+           let text = String(data: data, encoding: .utf8) {
+            connectionRouteAliases = text
+        }
+    }
+
+    private func saveConnectionSettings() {
+        guard let port = UInt16(connectionPort), port > 0 else { return }
+        connectionError = nil
+        connectionMessage = nil
+        do {
+            guard let data = connectionRouteAliases.data(using: .utf8),
+                  let routeAliases = try JSONSerialization.jsonObject(with: data) as? [String: String] else {
+                throw AppFailure(L("connection.error.aliases"))
+            }
+            let origins = connectionCorsOrigins
+                .components(separatedBy: CharacterSet(charactersIn: ",\n"))
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            try model.updateConnectionSettings(bindAddress: connectionBindAddress,
+                                               port: port,
+                                               basePath: connectionBasePath,
+                                               corsAllowedOrigins: origins,
+                                               routeAliases: routeAliases)
+            connectionPending = model.running
+            connectionMessage = L(model.running ? "connection.savedPending" : "connection.savedNextStart")
+        } catch {
+            connectionError = error.localizedDescription
+        }
+    }
+
+    private func testConnection() {
+        guard let endpoint = connectionBaseURL else {
+            connectionError = L("connection.error.invalid")
+            return
+        }
+        connectionTesting = true
+        connectionError = nil
+        Task { @MainActor in
+            defer { connectionTesting = false }
+            do {
+                let testAPI = RuntimeAPI(endpoint: endpoint)
+                let status = try await testAPI.health()
+                connectionMessage = String(format: L("connection.test.success"), status.version ?? "—")
+            } catch {
+                connectionError = error.localizedDescription
+            }
+        }
+    }
+
+    private func copyEndpoint() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(connectionEndpoint, forType: .string)
+        connectionMessage = L("connection.copied")
+    }
+
+    private func resetConnectionFields() {
+        connectionBindAddress = "127.0.0.1"
+        connectionPort = "8477"
+        connectionBasePath = ""
+        connectionCorsOrigins = ""
+        connectionRouteAliases = "{}"
+        connectionError = nil
+        connectionMessage = L("connection.resetReady")
     }
 }
 

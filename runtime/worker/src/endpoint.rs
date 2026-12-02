@@ -12,6 +12,8 @@ pub enum Event {
     Utterance {
         pcm: Vec<f32>,
         start_ms: u64,
+        /// Start position of the first VAD-positive frame (not the pre-roll crop start).
+        speech_start_ms: u64,
         end_ms: u64,
         /// Absolute time of the last speech frame, for endpoint latency.
         last_voice_ms: u64,
@@ -28,6 +30,7 @@ pub struct Endpointer {
     utt: Vec<f32>,
     speaking: bool,
     utt_start: i64,
+    speech_start: i64,
     last_voice: i64,
     total: i64,
 }
@@ -39,6 +42,7 @@ impl Endpointer {
             utt: Vec::new(),
             speaking: false,
             utt_start: 0,
+            speech_start: 0,
             last_voice: 0,
             total: 0,
             cfg,
@@ -70,6 +74,7 @@ impl Endpointer {
                 self.utt.clear();
                 self.utt.extend_from_slice(&self.pre);
                 self.utt_start = self.total - self.pre.len() as i64;
+                self.speech_start = self.total - FRAME as i64;
                 self.last_voice = self.total;
                 return Some(Event::SpeechStart { at_ms: (self.utt_start / 16) as u64 });
             }
@@ -127,6 +132,7 @@ impl Endpointer {
         let pcm = std::mem::take(&mut self.utt);
         Event::Utterance {
             start_ms: (self.utt_start / 16) as u64,
+            speech_start_ms: (self.speech_start / 16) as u64,
             end_ms: ((self.utt_start + keep as i64) / 16) as u64,
             last_voice_ms: (self.last_voice / 16) as u64,
             detected_ms: (self.total / 16) as u64,
@@ -164,8 +170,9 @@ mod tests {
         assert_eq!(events.len(), 1);
         feed_ms(&mut ep, 1000, 0.0, &mut events); // trailing silence
         match &events[1] {
-            Event::Utterance { pcm, start_ms, end_ms, last_voice_ms, .. } => {
+            Event::Utterance { pcm, start_ms, speech_start_ms, end_ms, last_voice_ms, .. } => {
                 assert!((700..=720).contains(start_ms), "start {start_ms}");
+                assert_eq!(*speech_start_ms, 992, "speech starts at the first positive frame, not the pre-roll region");
                 // Pre-roll + speech + post-roll, with no silence tail after the last voice frame.
                 assert_eq!(*end_ms, last_voice_ms + 300);
                 assert_eq!(pcm.len() as u64, (end_ms - start_ms) * 16);
@@ -185,9 +192,10 @@ mod tests {
         feed_ms(&mut ep, 500, 0.0, &mut events);
         assert_eq!(events.len(), 2, "one start and one utterance");
         match &events[1] {
-            Event::Utterance { pcm, start_ms, end_ms, last_voice_ms, .. } => {
+            Event::Utterance { pcm, start_ms, speech_start_ms, end_ms, last_voice_ms, .. } => {
                 // Speech started at the stream head, so there is no pre-roll to keep.
                 assert_eq!(*start_ms, 0);
+                assert_eq!(*speech_start_ms, 0, "start is the beginning of the first VAD-positive frame");
                 assert_eq!(pcm.len() as u64, (end_ms - start_ms) * 16);
                 assert_eq!(*end_ms, last_voice_ms + 300);
                 assert!(*last_voice_ms > 500, "the pause must not end the utterance");

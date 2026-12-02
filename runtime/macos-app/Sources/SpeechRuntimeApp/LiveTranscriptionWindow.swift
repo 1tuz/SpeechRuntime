@@ -160,11 +160,13 @@ private struct LiveTranscriptView: View {
                      : L("live.dictionary.off"))
                     .font(.caption).foregroundStyle(.secondary)
                     .help(L("live.dictionary.help"))
-                Toggle(L("live.smart-turn.toggle"), isOn: $model.smartTurnEnabled)
-                    .toggleStyle(.checkbox)
-                    .font(.caption)
-                    .help(L("live.smart-turn.help"))
-                    .disabled(model.isRecording || model.isStarting || model.isStopping || model.audioSource != .microphone)
+                if model.audioSource == .microphone {
+                    Toggle(L("live.smart-turn.toggle"), isOn: $model.smartTurnEnabled)
+                        .toggleStyle(.checkbox)
+                        .font(.caption)
+                        .help(L("live.smart-turn.help"))
+                        .disabled(model.isRecording || model.isStarting || model.isStopping)
+                }
                 Spacer()
                 Button(model.isRecording || model.isStarting ? L("live.stop") : L("live.start")) {
                     if model.isRecording || model.isStarting { model.stop() } else { start() }

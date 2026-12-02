@@ -58,4 +58,28 @@ final class TextNormalizationAPITests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("dictionary.json").path))
         XCTAssertEqual(Router.bodyLimit(for: "POST", path: "/v1/text/normalize"), 1_048_576)
     }
+
+    @MainActor
+    func testFormatEndpointPreservesRawTextAndOptInDictionaryOutput() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = DictionaryStore(url: directory.appendingPathComponent("dictionary.json"))
+        _ = try await store.save(.init(entries: [
+            .init(id: "helm", canonical: "Helm", aliases: ["хельм"]),
+        ]), expected: nil)
+        let sut = router(store)
+        let raw = "Хельм ждёт"
+        let response = await sut.handle(try request([
+            "text": raw,
+            "segments": [["raw_text": "Хельм", "source": "mic", "stream_id": "s1"],
+                          ["raw_text": "ждёт", "source": "mic", "stream_id": "s1"]],
+            "apply_dictionary": true,
+        ], path: "/v1/text/format"))
+        XCTAssertEqual(response.status, 200)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+        XCTAssertEqual(object["raw_text"] as? String, raw)
+        XCTAssertEqual(object["formatted_text"] as? String, "Helm ждёт")
+        XCTAssertNotNil(object["segments"] as? [[String: Any]])
+        XCTAssertEqual(Router.bodyLimit(for: "POST", path: "/v1/text/format"), 4_194_304)
+    }
 }

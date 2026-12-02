@@ -278,35 +278,6 @@ final class AudioTests: XCTestCase {
         XCTAssertEqual(decoded.samples, [0, 0, 0, 0.25])
     }
 
-    func testEnhanceJSONRejectsBooleanRateAndOutOfRangeChannelCount() async throws {
-        let router = Router(
-            token: AuthToken(value: "test"),
-            worker: WorkerClient(workerPath: "/nonexistent/worker") { _ in },
-            config: { RuntimeConfig(jsonObject: ["models": [:]]) },
-            idle: IdlePolicy(),
-            log: { _ in }
-        )
-        let sample = Data([0, 0, 0, 0]).base64EncodedString()
-        func send(_ fields: [String: Any]) async throws -> HTTPResponse {
-            var body = fields
-            body["mic_base64"] = sample
-            body["sample_format"] = "f32le"
-            return await router.handle(HTTPRequest(
-                method: "POST", path: "/v1/audio/enhance", query: [:],
-                headers: ["authorization": "Bearer test", "content-type": "application/json"],
-                body: try JSONSerialization.data(withJSONObject: body)
-            ))
-        }
-
-        let booleanRate = try await send(["sample_rate": true])
-        let hugeChannelCount = try await send(["sample_rate": 16_000, "channel_count": 4_294_967_296])
-
-        XCTAssertEqual(booleanRate.status, 400)
-        XCTAssertTrue(String(data: booleanRate.body, encoding: .utf8)?.contains("sample_rate must be a number") == true)
-        XCTAssertEqual(hugeChannelCount.status, 400)
-        XCTAssertTrue(String(data: hugeChannelCount.body, encoding: .utf8)?.contains("channel_count must be an integer") == true)
-    }
-
     private func makeWAV(samples: [Int16], channels: UInt16, rate: UInt32, bits: UInt16) -> Data {
         var payload = Data()
         for value in samples { payload.append(contentsOf: withUnsafeBytes(of: value.littleEndian) { Array($0) }) }

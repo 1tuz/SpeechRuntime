@@ -9,10 +9,10 @@ public struct RuntimeSnapshot: Decodable, Sendable {
     public let memory: Memory?
     public let worker: Worker?
     public let tts: Sidecar?
-    public let enhancement: Sidecar?
+    public let server: Server?
     public let defaultModel: String?
     enum CodingKeys: String, CodingKey {
-        case ok, version, streams, memory, worker, tts, enhancement
+        case ok, version, streams, memory, worker, tts, server
         case uptime = "uptime_s"
         case defaultModel = "default_model"
     }
@@ -26,19 +26,40 @@ public struct RuntimeSnapshot: Decodable, Sendable {
         worker = try values.decodeIfPresent(Worker.self, forKey: .worker)
         // Sidecar fields are additive; missing data must not prevent health decoding.
         tts = try? values.decode(Sidecar.self, forKey: .tts)
-        enhancement = try? values.decode(Sidecar.self, forKey: .enhancement)
-        // Legacy daemons have no selection field. Preserve their historical
-        // Parakeet default; explicit null in the new contract stays unselected.
+        server = try? values.decode(Server.self, forKey: .server)
+        // Legacy daemons have no selection field; use the current app default.
+        // Explicit null in the new contract stays unselected.
         if values.contains(.defaultModel) {
             defaultModel = try values.decodeIfPresent(String.self, forKey: .defaultModel)
         } else {
-            defaultModel = ModelSpec.id
+            defaultModel = ASRModelDescriptor.defaultID
         }
     }
 
     public struct Sidecar: Decodable, Sendable {
         public let pid: Int32?
         public let loaded: Bool?
+    }
+
+    public struct Server: Decodable, Sendable {
+        public let bindAddress: String?
+        public let port: Int?
+        public let basePath: String?
+        public let endpoint: String?
+        public let authRequired: Bool?
+        public let healthAuthRequired: Bool?
+        public let authConfigured: Bool?
+        public let corsAllowedOrigins: [String]?
+
+        enum CodingKeys: String, CodingKey {
+            case bindAddress = "bind_address"
+            case port, endpoint
+            case basePath = "base_path"
+            case authRequired = "auth_required"
+            case healthAuthRequired = "health_auth_required"
+            case authConfigured = "auth_configured"
+            case corsAllowedOrigins = "cors_allowed_origins"
+        }
     }
 
     public struct Memory: Decodable, Sendable {
@@ -90,6 +111,32 @@ public enum ModelSpec {
     public static let expectedBytes: Int64 = 740_363_168
     public static let fileURL = URL(string: "https://huggingface.co/\(repository)/resolve/\(revision)/\(filename)")!
     public static let metadataURL = URL(string: "https://huggingface.co/api/models/\(repository)/tree/\(revision)")!
+}
+
+/// Shared catalog metadata for the models the app can install and select.
+/// Runtime state and available actions are supplied by the app from installed
+/// files and the current service snapshot.
+public struct ASRModelDescriptor: Sendable, Identifiable, Hashable {
+    public let id: String
+    public let name: String
+    public let purposeKey: String
+    public let expectedBytes: Int64
+    public let filename: String
+    public let defaultBackend: String
+    public let isDefault: Bool
+
+    public static let all: [ASRModelDescriptor] = [
+        ASRModelDescriptor(id: GigaamModelSpec.id, name: "GigaAM v4 RNN-T Q8",
+                           purposeKey: "asr.purpose.gigaam", expectedBytes: GigaamModelSpec.expectedBytes,
+                           filename: GigaamModelSpec.filename, defaultBackend: "gpu", isDefault: true),
+        ASRModelDescriptor(id: ModelSpec.id, name: "Parakeet Ultra Q8",
+                           purposeKey: "asr.purpose.parakeet", expectedBytes: ModelSpec.expectedBytes,
+                           filename: ModelSpec.filename, defaultBackend: "ane", isDefault: false),
+    ]
+
+    public static let defaultID = GigaamModelSpec.id
+
+    public static func model(id: String) -> ASRModelDescriptor? { all.first { $0.id == id } }
 }
 
 /// The published Q8 artifact is pinned by URL, size and SHA-256.

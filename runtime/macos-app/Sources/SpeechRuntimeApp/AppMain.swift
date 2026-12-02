@@ -89,6 +89,8 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         finderQueue = FinderTranscriptionQueue(
             normalizeWithDictionary: UserDefaults.standard.bool(forKey: "finderNormalizeWithDictionary"),
+            cleanupWhitespace: UserDefaults.standard.object(forKey: "transcriptCleanupEnabled") as? Bool ?? true,
+            paragraphPauseMs: UInt64(max(0, UserDefaults.standard.object(forKey: "transcriptParagraphPauseThresholdMs") as? Int ?? 2_000)),
             ensureRuntimeReady: { [weak model] in
                 guard let model else { throw AppFailure(L("finder.error.serviceOff")) }
                 // Readiness probe only: an implicit Finder request must never
@@ -215,7 +217,10 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         popover.performClose(nil)
         let start = { [weak self] in
             guard let self, let selected = self.model.selectedASRModelID else { return }
-            self.liveModel.start(model: selected, normalize: UserDefaults.standard.bool(forKey: "finderNormalizeWithDictionary"))
+            self.liveModel.start(model: selected,
+                                 normalize: UserDefaults.standard.bool(forKey: "finderNormalizeWithDictionary"),
+                                 cleanup: UserDefaults.standard.object(forKey: "transcriptCleanupEnabled") as? Bool ?? true,
+                                 paragraphPauseMs: UInt64(max(0, UserDefaults.standard.object(forKey: "transcriptParagraphPauseThresholdMs") as? Int ?? 2_000)))
         }
         // Let the transient popover finish dismissing before presenting a
         // separate key panel; otherwise its dismissal can hide the new window.

@@ -5,7 +5,6 @@ import Foundation
 public enum OptionalComponent: String, CaseIterable, Hashable, Identifiable, Sendable {
     case smartTurn = "smart-turn"
     case weSpeaker = "we-speaker"
-    case localVQE = "local-vqe"
     case lsEEND = "ls-eend"
     case nemotronDiarization = "nemotron-diarization"
 
@@ -17,15 +16,13 @@ public enum OptionalComponent: String, CaseIterable, Hashable, Identifiable, Sen
         switch self {
         case .smartTurn: "brain.head.profile"
         case .weSpeaker: "person.2.wave.2"
-        case .localVQE: "waveform.path"
         case .lsEEND: "person.3.sequence"
         case .nemotronDiarization: "person.2"
         }
     }
 
     /// Single-file weight assets only. `nemotronDiarization` is a managed
-    /// two-asset install (Wavo binary + GGUF) handled by its own spec below,
-    /// `localVQE` is a managed Core ML bundle handled by `LocalVqeSpec`.
+    /// two-asset install (Wavo binary + GGUF) handled by its own spec below.
     public var asset: OptionalAssetSpec? {
         switch self {
         case .smartTurn:
@@ -38,8 +35,7 @@ public enum OptionalComponent: String, CaseIterable, Hashable, Identifiable, Sen
                 fileName: "voxceleb_resnet34_LM.onnx", bytes: 26_530_309,
                 sha256: "7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068",
                 urlString: "https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/resolve/main/voxceleb_resnet34_LM.onnx")
-        case .localVQE, .lsEEND:
-            // LocalVQE is a managed Core ML bundle (LocalVqeSpec/LocalVqeManagedInstall);
+        case .lsEEND:
             // LS-EEND still has no driver.
             return nil
         case .nemotronDiarization:
@@ -52,7 +48,6 @@ public enum OptionalComponent: String, CaseIterable, Hashable, Identifiable, Sen
     public var residentModel: String? {
         switch self {
         case .smartTurn: "smart-turn"
-        case .localVQE: "local-vqe"
         case .weSpeaker, .lsEEND, .nemotronDiarization: nil
         }
     }
@@ -110,60 +105,6 @@ public enum NemotronDiarizationSpec {
             && modelURL.host == "huggingface.co"
             && modelURL.path.contains("/resolve/\(modelRevision)/")
             && !modelURL.path.contains("/resolve/main/")
-    }
-}
-
-/// Managed install of the optional LocalVQE speech enhancement engine:
-/// one pinned four-file Core ML bundle consumed by the bundled sr-enhance
-/// sidecar. The daemon consumes it directly as local files; it never fetches it.
-public enum LocalVqeSpec {
-    /// Canonical installed layout:
-    /// `<support>/OptionalModels/local-vqe/localvqe-v1.3-4.8M-16ms.mlmodelc/…`
-    /// with sibling `local-vqe.lock` for the install/lock lifecycle.
-    /// The daemon holds the same lock while the bundle is loaded.
-    public static let repository = "FluidInference/localvqe-coreml"
-    /// Trusted upstream revision pinned by exact commit, never a moving tag.
-    public static let revision = "4205430781c240397073d6f7bf676fb4c732fc12"
-    public static let directoryName = "local-vqe"
-    public static let bundleName = "localvqe-v1.3-4.8M-16ms.mlmodelc"
-    public static let lockFileName = "local-vqe.lock"
-    public static let engine = "localvqe-v1.3-4.8M-16ms"
-
-    public struct File: Sendable {
-        public let path: String
-        public let bytes: Int64
-        public let sha256: String
-    }
-
-    /// Bundle members relative to `bundleName`, pinned by exact size and SHA-256.
-    public static let files: [File] = [
-        File(path: "analytics/coremldata.bin", bytes: 243,
-             sha256: "b38b26719f7fdb1d37d0ea66e2a72c0cb2f111105b606636d733b958ea3d7892"),
-        File(path: "coremldata.bin", bytes: 3528,
-             sha256: "795709e1ad528f94a7d76226e0e408d1897ee0a6603d32fdfad9ffb5b668fd22"),
-        File(path: "model.mil", bytes: 311_978,
-             sha256: "8dddf32c801cdb90329e43748a46e9321ef2b14c8d41d6515c541c81a43cbbf4"),
-        File(path: "weights/weight.bin", bytes: 19_281_728,
-             sha256: "fc5f290cbfb497718d9d9568ee965c352bfe4663bab49b30a10e91f8fcfff826"),
-    ]
-
-    /// Combined byte count shown in the UI before install.
-    public static var totalBytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
-
-    public static func fileURL(for file: File) -> URL {
-        URL(string: "https://huggingface.co/\(repository)/resolve/\(revision)/\(bundleName)/\(file.path)")!
-    }
-
-    public static var isPinned: Bool {
-        revision.count == 40
-            && revision.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
-            && files.count == 4
-            && totalBytes > 0
-            && files.allSatisfy { file in
-                file.bytes > 0 && file.sha256.count == 64 && file.sha256.utf8.allSatisfy {
-                    ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102)
-                }
-            }
     }
 }
 

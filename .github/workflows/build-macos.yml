@@ -57,13 +57,6 @@ jobs:
           key: swift-daemon-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtime/daemon/Package.swift') }}
           restore-keys: swift-daemon-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Swift cache (enhance sidecar)
-        uses: actions/cache@v6
-        with:
-          path: runtime/enhance/.build
-          key: swift-enhance-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtime/enhance/Package.resolved') }}
-          restore-keys: swift-enhance-
-
       - name: Swift cache (macOS app)
         uses: actions/cache@v6
         with:
@@ -95,11 +88,6 @@ jobs:
         working-directory: runtime/daemon
         run: bash "$GITHUB_WORKSPACE/scripts/ci-swift-test.sh"
 
-      - name: Swift tests (enhance sidecar)
-        if: github.ref != 'refs/tags/v1.12' && github.ref != 'refs/tags/v1.13' && github.ref != 'refs/tags/v1.14' && github.ref != 'refs/tags/v1.15'
-        working-directory: runtime/enhance
-        run: swift test -q
-
       - name: Swift tests (macOS app)
         if: github.ref != 'refs/tags/v1.12' && github.ref != 'refs/tags/v1.13' && github.ref != 'refs/tags/v1.14' && github.ref != 'refs/tags/v1.15'
         working-directory: runtime/macos-app
@@ -115,10 +103,6 @@ jobs:
 
       - name: Build daemon (release)
         working-directory: runtime/daemon
-        run: swift build -c release
-
-      - name: Build enhancement sidecar (release)
-        working-directory: runtime/enhance
         run: swift build -c release
 
       - name: Build macOS app (release)

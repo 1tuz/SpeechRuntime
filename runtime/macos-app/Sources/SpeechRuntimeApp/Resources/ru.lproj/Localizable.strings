@@ -48,15 +48,16 @@
 "metric.details" = "Подробности по процессам";
 "metric.rss" = "Резидентная память (RSS)";
 "metric.modelDisk" = "Размер модели на диске";
-"metric.scopeNote" = "Интерфейс, демон, ASR-воркер и известные PID TTS / LocalVQE. Неучтённые и краткоживущие процессы могут отсутствовать. Общая память может пересекаться. Прочерк — нет данных.";
+"metric.scopeNote" = "Интерфейс, демон, ASR-воркер и известный процесс TTS. Неучтённые и краткоживущие процессы могут отсутствовать. Общая память может пересекаться. Прочерк — нет данных.";
 "metric.process.ui" = "Интерфейс";
 "metric.process.daemon" = "Демон";
 "metric.process.worker" = "ASR-воркер";
 "metric.process.tts" = "Синтез речи";
-"metric.process.enhancement" = "LocalVQE";
 "appearance.animations" = "Анимации интерфейса";
 "appearance.animations.note" = "Короткие переходы состояний с учётом системного уменьшения движения. По умолчанию выключены.";
 "asr.quick.model" = "Модель";
+"asr.purpose.gigaam" = "Распознавание русской речи с английскими техническими терминами.";
+"asr.purpose.parakeet" = "Многоязычное распознавание речи, включая русский и английский.";
 "asr.quick.none" = "Не выбрана";
 "asr.quick.stop" = "Остановите службу для изменения параметров.";
 "asr.quick.backendHelp" = "CPU · Metal GPU · Apple Neural Engine. Для смены устройства остановите службу.";
@@ -65,6 +66,8 @@
 "settings.tab.general" = "Общие";
 "settings.tab.recognition" = "Распознавание";
 "settings.tab.models" = "Модели";
+"settings.tab.connection" = "Подключение";
+"settings.group.connection" = "Слушатель";
 "settings.tab.diagnostics" = "Диагностика";
 "settings.group.appearance" = "Оформление";
 "settings.group.launch" = "Запуск и обновления";
@@ -73,6 +76,44 @@
 "settings.group.retention" = "Хранение модели в памяти";
 "settings.group.resources" = "Ресурсы";
 "settings.group.service" = "Служба";
+"connection.endpoint" = "Адрес API";
+"connection.bindAddress" = "Адрес привязки";
+"connection.bindAddress.help" = "Адрес 127.0.0.1 принимает подключения только с этого Mac.";
+"connection.port" = "Порт";
+"connection.port.help" = "Служба перезапустится для применения настроек подключения.";
+"connection.basePath" = "Префикс пути";
+"connection.basePath.help" = "Необязательный префикс, например /speech-runtime.";
+"connection.auth" = "Аутентификация";
+"connection.healthAuth" = "Аутентификация health-запроса";
+"connection.bearerConfigured" = "Bearer-токен настроен";
+"connection.bearerMissing" = "Bearer-токен отсутствует";
+"connection.healthAuthRequired" = "Требуется Bearer-токен";
+"connection.healthAuthLoopback" = "Не требуется для loopback";
+"connection.tokenMissing" = "Перед сохранением настроек подключения создайте токен службы.";
+"connection.description" = "API использует локальный токен из папки Application Support. Настройки сохраняются в конфигурации службы.";
+"connection.externalWarning" = "Внешний адрес привязки открывает HTTP без TLS. Используйте его только в доверенной сети: Bearer-токен передаётся без шифрования.";
+"connection.save" = "Сохранить и применить";
+"connection.savedPending" = "Настройки сохранены для следующего запуска службы. Текущая служба продолжает работать по прежнему адресу.";
+"connection.savedNextStart" = "Настройки сохранены и применятся при следующем запуске службы.";
+"connection.error.busy" = "Дождитесь завершения текущей операции службы.";
+"connection.error.invalid" = "Укажите корректные адрес привязки и префикс пути.";
+"connection.error.aliases" = "Укажите псевдонимы маршрутов как JSON-объект: \"МЕТОД /псевдоним\": \"/существующий/путь\".";
+"connection.error.invalidMapping" = "Псевдонимы должны вести на существующий маршрут. Wildcard origins для CORS не поддерживаются.";
+"connection.corsOrigins" = "Разрешённые CORS origins";
+"connection.corsOrigins.placeholder" = "https://example.com, http://localhost:3000";
+"connection.corsOrigins.help" = "Точные origins через запятую. Wildcard запрещён.";
+"connection.routeAliases" = "Псевдонимы маршрутов";
+"connection.routeAliases.help" = "JSON-объект псевдонимов method/path, ведущих на существующие пути. Новые обработчики так не создаются.";
+"connection.test" = "Проверить подключение";
+"connection.test.success" = "Подключение работает (версия runtime %@).";
+"connection.copy" = "Скопировать адрес";
+"connection.copied" = "Адрес скопирован.";
+"connection.reset" = "Сбросить поля";
+"connection.resetReady" = "Восстановлены значения по умолчанию. Сохраните изменения для применения.";
+"connection.capabilities" = "Ограниченные профили сопоставления JSON-полей задаются в файле конфигурации. Потоковая передача использует сессии Speech Runtime и long polling; SSE, WebSocket и потоковый OpenAI API отсутствуют.";
+"connection.effectiveEndpoint" = "Адрес работающей службы";
+"connection.pendingEndpoint" = "Новый адрес API";
+"connection.pendingNote" = "Настройки слушателя применятся только после остановки и повторного запуска службы.";
 "metric.sessions" = "Активные сессии";
 "metric.queue" = "Очередь диктовки";
 
@@ -180,19 +221,11 @@
 "optional.smart-turn.detail" = "Определение окончания мысли по аудио.";
 "optional.we-speaker.title" = "WeSpeaker ResNet34-LM";
 "optional.we-speaker.detail" = "Голосовые отпечатки для разделения говорящих. Диаризация пока не подключена.";
-"optional.local-vqe.title" = "LocalVQE";
-"optional.local-vqe.detail" = "Подавление шума, реверберации и эха.";
-"optional.local-vqe.size" = "≈19,6 МБ весов";
-"optional.local-vqe.error.busy" = "Движок используется запущенной службой. Повторите после завершения текущего запроса.";
-"live.local-vqe.toggle" = "LocalVQE";
-"live.local-vqe.help" = "Обрабатывать микрофон перед распознаванием. Нужен дополнительный компонент LocalVQE; системный звук не меняется.";
 "live.mic-processing.title" = "Обработка входа";
 "live.mic-processing.none" = "Выключена";
 "live.mic-processing.apple" = "Обработка голоса macOS";
-"live.mic-processing.note" = "Один режим за раз. Обработка голоса macOS добавляет эхоподавление; LocalVQE требует дополнительный компонент. Изменение применяется к следующей записи.";
+"live.mic-processing.note" = "Один режим за раз. Обработка голоса macOS добавляет эхоподавление. Изменение применяется к следующей записи.";
 "live.mic-processing.apple-unavailable" = "Обработка голоса macOS недоступна; используется исходный сигнал микрофона.";
-"live.local-vqe.unavailable" = "LocalVQE недоступен. Используется исходный звук микрофона.";
-"live.local-vqe.lengthMismatch" = "LocalVQE вернул не весь аудиопоток. Распознавание остановлено, чтобы не потерять звук микрофона.";
 "live.smart-turn.toggle" = "Smart Turn";
 "live.smart-turn.help" = "Завершать диктовку по оценке Smart Turn после паузы, найденной по уровню звука. Энергетическое обнаружение и качество не проверены. Только микрофон.";
 "live.smart-turn.unavailable" = "Smart Turn недоступен; диктовка продолжена.";
@@ -266,6 +299,11 @@
 "finder.notification.summaryDone" = "Распознавание завершено · обработано: %d";
 "finder.notification.summaryFailed" = "Распознавание завершено с ошибками · ошибок: %d, готово: %d";
 "finder.normalize.note" = "Для диктовки и распознавания файлов: заменяет написание терминов общим словарём.";
+"transcript.cleanup.title" = "Убирать повторные пробелы";
+"transcript.cleanup.help" = "Применяется при нормализации словарём для диктовки и распознавания файлов. Удаляет только повторные пробелы, не меняет пунктуацию.";
+"transcript.paragraphPause.title" = "Новый абзац после паузы";
+"transcript.paragraphPause.seconds" = "%.1f с";
+"transcript.paragraphPause.note" = "Используются временные метки реплик VAD, если они доступны. В пакетной транскрибации без меток сохраняются обычные пробелы, паузы не угадываются.";
 
 /* Floating transcription pill */
 "finder.pill.collapsed" = "Распознавание · файлов: %d · %.0f%%";
@@ -277,6 +315,7 @@
 
 /* Shared dictionary editor */
 "dictionary.title" = "Словарь";
+"dictionary.resizeSidebar" = "Изменить ширину списка словаря";
 "dictionary.subtitle" = "Ваши термины — в нужном написании.";
 "dictionary.loading" = "Загрузка словаря…";
 "dictionary.unavailable" = "Словарь недоступен.";

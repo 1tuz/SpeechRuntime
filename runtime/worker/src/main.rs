@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Instant;
 
 use earshot::Detector;
 use serde_json::json;
@@ -177,7 +176,7 @@ impl Worker {
                     })
                     .collect();
                 let ending = self.sessions.values().filter(|s| s.jobs.is_ending()).count();
-                let mut optional_models: Vec<_> = self
+                let optional_models: Vec<_> = self
                     .turn_models
                     .keys()
                     .map(|name| json!({"model": name, "loaded": true, "device": null, "queued": 0}))
@@ -474,7 +473,7 @@ impl Worker {
                     event: "speech_start".into(),
                     data: json!({"at_ms": at_ms}),
                 }),
-                Event::Utterance { pcm, start_ms, end_ms, last_voice_ms, detected_ms, end_reason } => {
+                Event::Utterance { pcm, start_ms, speech_start_ms, end_ms, last_voice_ms, detected_ms, end_reason } => {
                     let audio_ms = pcm.len() as u64 * 1000 / 16_000;
                     let submitted = match self.models.get(&model) {
                         Some(handle) => handle.submit(
@@ -485,6 +484,7 @@ impl Worker {
                                 utterance,
                                 last_voice_ms,
                                 start_ms,
+                                speech_start_ms,
                                 end_ms,
                                 detected_ms,
                                 audio_ms,
@@ -517,6 +517,7 @@ impl Worker {
                         data: json!({
                             "utterance": utterance,
                             "start_ms": start_ms,
+                            "speech_start_ms": speech_start_ms,
                             "end_ms": end_ms,
                             "last_voice_ms": last_voice_ms,
                             "detected_ms": detected_ms,
@@ -577,7 +578,7 @@ impl Worker {
         // through the error reply below and must not also receive the success ack.
         let mut submit_failed = false;
         for event in events {
-            let Event::Utterance { pcm, start_ms, end_ms, last_voice_ms, detected_ms, end_reason } = event else {
+            let Event::Utterance { pcm, start_ms, speech_start_ms, end_ms, last_voice_ms, detected_ms, end_reason } = event else {
                 continue; // feed_tail/flush only produce utterances
             };
             let audio_ms = pcm.len() as u64 * 1000 / 16_000;
@@ -590,6 +591,7 @@ impl Worker {
                         utterance,
                         last_voice_ms,
                         start_ms,
+                        speech_start_ms,
                         end_ms,
                         detected_ms,
                         audio_ms,
@@ -754,7 +756,7 @@ fn main() {
                             }
                         }
                     }
-                    Meta::Session { session, utterance, last_voice_ms, start_ms, end_ms, detected_ms, audio_ms, end_reason, source } => {
+                    Meta::Session { session, utterance, last_voice_ms, start_ms, speech_start_ms, end_ms, detected_ms, audio_ms, end_reason, source } => {
                         // A job whose session was cancelled/removed, or that
                         // is no longer tracked, must not produce a late final.
                         let job_tracked = w
@@ -770,6 +772,7 @@ fn main() {
                             utterance,
                             last_voice_ms,
                             start_ms,
+                            speech_start_ms,
                             end_ms,
                             detected_ms,
                             audio_ms,
@@ -826,6 +829,7 @@ fn session_replies(
     utterance: u64,
     last_voice_ms: u64,
     start_ms: u64,
+    speech_start_ms: u64,
     end_ms: u64,
     detected_ms: u64,
     audio_ms: u64,
@@ -849,6 +853,7 @@ fn session_replies(
                 "queue_ms": queue_ms,
                 "audio_ms": audio_ms,
                 "start_ms": start_ms,
+                "speech_start_ms": speech_start_ms,
                 "end_ms": end_ms,
                 "last_voice_ms": last_voice_ms,
                 "detected_ms": detected_ms,
@@ -900,7 +905,7 @@ mod tests {
     #[test]
     fn untracked_job_produces_no_replies() {
         let replies = session_replies(
-            true, false, "s", 1, 100, 0, 100, 100, 100, "silence", &None, text_response(),
+            true, false, "s", 1, 100, 0, 50, 100, 100, 100, "silence", &None, text_response(),
         );
         assert!(replies.is_empty(), "no late final for an untracked job");
     }
@@ -908,7 +913,7 @@ mod tests {
     #[test]
     fn removed_session_produces_no_replies() {
         let replies = session_replies(
-            false, true, "s", 1, 100, 0, 100, 100, 100, "silence", &None, text_response(),
+            false, true, "s", 1, 100, 0, 50, 100, 100, 100, "silence", &None, text_response(),
         );
         assert!(replies.is_empty(), "no late final for a removed session");
     }
@@ -916,7 +921,7 @@ mod tests {
     #[test]
     fn tracked_job_gets_final_with_end_reason() {
         let replies = session_replies(
-            true, true, "s", 1, 100, 0, 100, 100, 100, "silence", &None, text_response(),
+            true, true, "s", 1, 100, 0, 50, 100, 100, 100, "silence", &None, text_response(),
         );
         assert_eq!(replies.len(), 1);
         match &replies[0] {
@@ -933,7 +938,7 @@ mod tests {
     fn final_carries_source_and_null_confidence_fields() {
         let source = mic();
         let replies = session_replies(
-            true, true, "s", 1, 100, 0, 100, 100, 100, "silence", &source, text_response(),
+            true, true, "s", 1, 100, 0, 50, 100, 100, 100, "silence", &source, text_response(),
         );
         match &replies[0] {
             Reply::Event { event, data, .. } => {
@@ -950,7 +955,7 @@ mod tests {
     #[test]
     fn final_without_source_serializes_null_source() {
         let replies = session_replies(
-            true, true, "s", 1, 100, 0, 100, 100, 100, "silence", &None, text_response(),
+            true, true, "s", 1, 100, 0, 50, 100, 100, 100, "silence", &None, text_response(),
         );
         match &replies[0] {
             Reply::Event { event, data, .. } => {
@@ -965,7 +970,7 @@ mod tests {
     fn cancelled_and_error_carry_source() {
         let source = mic();
         let cancelled = session_replies(
-            true, true, "s", 2, 100, 0, 100, 100, 100, "silence", &source, Response::Cancelled,
+            true, true, "s", 2, 100, 0, 50, 100, 100, 100, "silence", &source, Response::Cancelled,
         );
         match &cancelled[0] {
             Reply::Event { event, data, .. } => {
@@ -976,7 +981,7 @@ mod tests {
         }
 
         let failed = session_replies(
-            true, true, "s", 3, 100, 0, 100, 100, 100, "silence", &source,
+            true, true, "s", 3, 100, 0, 50, 100, 100, 100, "silence", &source,
             Response::Failed { message: "boom".into() },
         );
         match &failed[0] {
@@ -991,7 +996,7 @@ mod tests {
     #[test]
     fn cancelled_and_failed_report_only_when_tracked() {
         let cancelled = session_replies(
-            true, true, "s", 2, 100, 0, 100, 100, 100, "silence", &None, Response::Cancelled,
+            true, true, "s", 2, 100, 0, 50, 100, 100, 100, "silence", &None, Response::Cancelled,
         );
         assert_eq!(cancelled.len(), 1);
         assert!(matches!(
@@ -1000,7 +1005,7 @@ mod tests {
         ));
 
         let failed = session_replies(
-            true, true, "s", 3, 100, 0, 100, 100, 100, "silence", &None,
+            true, true, "s", 3, 100, 0, 50, 100, 100, 100, "silence", &None,
             Response::Failed { message: "boom".into() },
         );
         assert_eq!(failed.len(), 1);
@@ -1010,7 +1015,7 @@ mod tests {
         ));
 
         let dead = session_replies(
-            true, false, "s", 4, 100, 0, 100, 100, 100, "silence", &None,
+            true, false, "s", 4, 100, 0, 50, 100, 100, 100, "silence", &None,
             Response::Failed { message: "boom".into() },
         );
         assert!(dead.is_empty(), "untracked failures are silent");

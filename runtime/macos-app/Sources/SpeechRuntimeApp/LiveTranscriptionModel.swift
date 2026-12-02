@@ -3,6 +3,7 @@ import AVFoundation
 import Combine
 import Foundation
 import SpeechRuntimeCore
+import SpeechTextTools
 
 /// Where the dictation audio comes from.
 enum AudioSource: String, CaseIterable, Identifiable {
@@ -64,10 +65,9 @@ final class LiveTranscriptionModel: ObservableObject {
     }
     @Published private(set) var errorMessage: String?
     @Published private(set) var warningMessage: String?
-    /// One exclusive microphone input mode: raw signal, macOS Voice Processing,
-    /// or the optional LocalVQE sidecar. Apple Voice Processing and LocalVQE
-    /// must never run together; "none" stays the safe default until the Apple
-    /// path is validated on real call audio.
+    /// One exclusive microphone input mode: raw signal or macOS Voice Processing.
+    /// "none" stays the safe default until the Apple path is validated on real
+    /// call audio.
     @Published var micProcessing: MicrophoneProcessingMode {
         didSet { UserDefaults.standard.set(micProcessing.rawValue, forKey: "liveMicProcessing") }
     }
@@ -85,14 +85,11 @@ final class LiveTranscriptionModel: ObservableObject {
     private var engine: AVAudioEngine?
     private var capture: LiveAudioCapture?
     private var systemCapture: SystemAudioCapture?
-    private let audioReference = LiveAudioReference()
     private var streamAPI: RuntimeClient?
     private var streamModel: String?
+    private var paragraphPauseMs: UInt64 = 2_000
     private var streamIDs: [AudioTrack: String] = [:]
     private var streamCursors: [AudioTrack: Int] = [:]
-    private var enhancementStreamID: String?
-    private var enhancementInputSamples = 0
-    private var enhancementOutputSamples = 0
     private var transcriptSources: Set<AudioTrack> = []
     /// Per-track ends of the last inserted final and of the most recently pushed
     /// audio, on the shared capture timeline. A broken converter timeline
@@ -115,19 +112,16 @@ final class LiveTranscriptionModel: ObservableObject {
 
     init() {
         audioSource = AudioSource(rawValue: UserDefaults.standard.string(forKey: "liveAudioSource") ?? "") ?? .microphone
-        // One-time migration: the old LocalVQE toggle maps onto the exclusive mode.
         if let raw = UserDefaults.standard.string(forKey: "liveMicProcessing"),
            let mode = MicrophoneProcessingMode(rawValue: raw) {
             micProcessing = mode
-        } else if UserDefaults.standard.bool(forKey: "liveLocalVQEEnabled") {
-            micProcessing = .localVQE
         } else {
             micProcessing = .none
         }
         smartTurnEnabled = UserDefaults.standard.bool(forKey: "liveSmartTurnEnabled")
     }
 
-    func start(model: String, normalize: Bool) {
+    func start(model: String, normalize: Bool, cleanup: Bool = true, paragraphPauseMs: UInt64 = 2_000) {
         guard !isStarting, !isRecording, !isStopping else { return }
         isStarting = true
         text = ""
@@ -137,6 +131,7 @@ final class LiveTranscriptionModel: ObservableObject {
         trackHead = [:]
         trackTimelineBroken = []
         dictionaryEnabled = normalize
+        self.paragraphPauseMs = paragraphPauseMs
         replacementCount = 0
         errorMessage = nil
         sourceSwitchError = false
@@ -147,10 +142,6 @@ final class LiveTranscriptionModel: ObservableObject {
         transcriptSources = []
         streamIDs = [:]
         streamCursors = [:]
-        enhancementStreamID = nil
-        enhancementInputSamples = 0
-        enhancementOutputSamples = 0
-        audioReference.reset()
         streamModel = model
         generation += 1
         let currentGeneration = generation
@@ -171,14 +162,12 @@ final class LiveTranscriptionModel: ObservableObject {
                 self.awaitingPermission = false
                 let opener = try RuntimeClient.local(requestTimeout: 120, resourceTimeout: 120)
                 let api = try RuntimeClient.local(requestTimeout: 30, resourceTimeout: 45)
+                let formattingAPI = RuntimeAPI()
                 client = api
                 self.streamAPI = opener
                 try await self.ensureStreams(for: self.audioSource)
-                try await self.ensureEnhancementStream(for: self.audioSource)
                 try Task.checkCancellation()
-                let capture = LiveAudioCapture(
-                    mode: audioSource,
-                    delayMicrophoneForReference: micProcessing == .localVQE && audioSource == .microphoneAndSystem)
+                let capture = LiveAudioCapture(mode: audioSource)
                 self.capture = capture
                 try await self.startAudioSources(capture)
                 try Task.checkCancellation()
@@ -199,23 +188,33 @@ final class LiveTranscriptionModel: ObservableObject {
                         var result = raw
                         if normalize {
                             do {
-                                let response = try await api.normalizeText(raw)
-                                if let warnings = response["warnings"] as? [String], !warnings.isEmpty {
-                                    self.warningMessage = warnings.joined(separator: "\n")
+                                let formatting = try await formattingAPI.formatText(raw, segments: [
+                                    TranscriptFormattingSegment(rawText: raw,
+                                        source: track.sourceTag, streamID: id,
+                                        speechStartMs: data["speech_start_ms"] as? UInt64,
+                                        lastVoiceMs: data["last_voice_ms"] as? UInt64,
+                                        endReason: data["end_reason"] as? String,
+                                        speakerID: data["speaker_id"] as? String)
+                                ], cleanup: cleanup, paragraphPauseMs: paragraphPauseMs,
+                                   applyDictionary: true)
+                                if !formatting.warnings.isEmpty {
+                                    self.warningMessage = formatting.warnings.joined(separator: "\n")
                                 }
-                                guard response["raw_text"] as? String == raw,
-                                      let normalized = response["text"] as? String else {
+                                guard formatting.rawText == raw else {
                                     throw LiveCaptureError.message("Dictionary normalization returned an invalid response.")
                                 }
-                                result = normalized
-                                let edits = response["edits"] as? [[String: Any]] ?? []
-                                replacementCount += edits.filter { ($0["reason"] as? String) == "dictionary alias" }.count
+                                result = formatting.formattedText
+                                replacementCount += formatting.edits.filter { $0.reason == "dictionary alias" }.count
                             } catch {
                                 try Task.checkCancellation()
                                 self.warningMessage = error.localizedDescription
                             }
                         }
-                        self.append(result, from: track, end: end)
+                        self.append(result, rawText: raw, from: track, end: end, streamID: id,
+                                    speechStartMs: data["speech_start_ms"] as? UInt64,
+                                    lastVoiceMs: data["last_voice_ms"] as? UInt64,
+                                    endReason: data["end_reason"] as? String,
+                                    speakerID: data["speaker_id"] as? String)
                     }
                     return response["ended"] as? Bool == true
                 }
@@ -223,26 +222,8 @@ final class LiveTranscriptionModel: ObservableObject {
                 for await packet in capture.samples {
                     try Task.checkCancellation()
                     guard let id = self.streamIDs[packet.track] else { continue }
-                    var samplesForTurn = packet.samples
                     if !packet.samples.isEmpty {
-                        if packet.track == .microphone, let enhancementID = self.enhancementStreamID {
-                            // A failed push may have advanced the stateful enhancement stream.
-                            // Retrying raw audio could duplicate or omit samples, so fail the
-                            // session instead of silently switching a partially enhanced track.
-                            let reference = self.audioSource == .microphoneAndSystem
-                                ? self.audioReference.samples(start: packet.captureTime, count: packet.samples.count)
-                                : nil
-                            let response = try await api.enhanceStreamAudio(
-                                stream: enhancementID, mic: LocalPCM.encode(packet.samples),
-                                reference: reference.map(LocalPCM.encode))
-                            let enhanced = try Self.enhancedSamples(response)
-                            samplesForTurn = enhanced
-                            self.enhancementInputSamples += packet.samples.count
-                            self.enhancementOutputSamples += enhanced.count
-                            if !enhanced.isEmpty { _ = try await api.streamAudio(stream: id, pcm: enhanced) }
-                        } else {
-                            _ = try await api.streamAudio(stream: id, pcm: packet.samples)
-                        }
+                        _ = try await api.streamAudio(stream: id, pcm: packet.samples)
                     }
                     // Advance the track's head on the shared capture timeline so a
                     // final drained right after this push is placed where it was
@@ -258,7 +239,7 @@ final class LiveTranscriptionModel: ObservableObject {
                     // in a meeting or system-audio track must not stop the whole session.
                     if self.smartTurnEnabled, self.audioSource == .microphone,
                        packet.track == .microphone, !self.smartTurnFailed {
-                        switch pauseDetector.append(samplesForTurn) {
+                        switch pauseDetector.append(packet.samples) {
                         case .some(.speech):
                             self.smartTurnAudioGeneration += 1
                         case .some(.pause(let candidate)):
@@ -304,18 +285,6 @@ final class LiveTranscriptionModel: ObservableObject {
                     }
                 }
                 if let failure = capture.failure { throw failure }
-                if let enhancementID = self.enhancementStreamID {
-                    let response = try await api.enhanceStreamEnd(enhancementID)
-                    let tail = try Self.enhancedSamples(response)
-                    self.enhancementOutputSamples += tail.count
-                    if !tail.isEmpty, let micStream = self.streamIDs[.microphone] {
-                        _ = try await api.streamAudio(stream: micStream, pcm: tail)
-                    }
-                    guard self.enhancementOutputSamples == self.enhancementInputSamples else {
-                        throw LiveCaptureError.message(L("live.local-vqe.lengthMismatch"))
-                    }
-                    self.enhancementStreamID = nil
-                }
                 for id in self.streamIDs.values { _ = try await api.endStream(id) }
                 let deadline = Date().addingTimeInterval(120)
                 var ended = Set<AudioTrack>()
@@ -342,12 +311,8 @@ final class LiveTranscriptionModel: ObservableObject {
             self.capture = nil
             self.appliedSource = nil
             if !streamsEnded, let client {
-                if let enhancementID = self.enhancementStreamID {
-                    _ = try? await client.enhanceStreamCancel(enhancementID)
-                }
                 for id in self.streamIDs.values { _ = try? await client.cancelStream(id) }
             }
-            self.enhancementStreamID = nil
             self.streamIDs = [:]
             self.streamCursors = [:]
             self.streamAPI = nil
@@ -415,17 +380,13 @@ final class LiveTranscriptionModel: ObservableObject {
             self.engine = engine
         }
         if audioSource.usesSystem, systemCapture == nil {
-            let reference = audioReference
             let system = SystemAudioCapture(handler: { samples, captureTime in
-                reference.append(samples, at: captureTime)
                 capture.appendSystem(samples, captureTime: captureTime)
             }, failure: { capture.fail($0) })
             try await system.start()
             systemCapture = system
         }
-        capture.setMode(
-            audioSource,
-            delayMicrophoneForReference: micProcessing == .localVQE && audioSource == .microphoneAndSystem)
+        capture.setMode(audioSource)
         if !audioSource.usesMicrophone { stopMicrophone() }
         if !audioSource.usesSystem { systemCapture?.stop(); systemCapture = nil }
         appliedSource = audioSource
@@ -451,7 +412,6 @@ final class LiveTranscriptionModel: ObservableObject {
                     }
                 }
                 try await self.ensureStreams(for: self.audioSource)
-                try await self.ensureEnhancementStream(for: self.audioSource)
                 try await self.startAudioSources(capture)
                 if self.sourceSwitchError {
                     self.errorMessage = nil
@@ -476,13 +436,17 @@ final class LiveTranscriptionModel: ObservableObject {
     /// audio when the answer was drained. Segments without a timeline keep
     /// arrival order at the end; accepted corrections live inside their own
     /// segment, so a late insertion never overwrites them.
-    private func append(_ value: String, from track: AudioTrack, end: TimeInterval?) {
+    private func append(_ value: String, rawText: String, from track: AudioTrack, end: TimeInterval?, streamID: String,
+                        speechStartMs: UInt64?, lastVoiceMs: UInt64?, endReason: String?, speakerID: String?) {
         guard !value.isEmpty else { return }
         transcriptSources.insert(track)
         // A track's first timed final anchors at its end: the start on this track
         // is unknown, but the end still orders it against other tracks.
         let start = end == nil ? nil : (trackFinalEnd[track] ?? end)
-        let segment = TranscriptSegment(id: segmentCounter, track: track, start: start, end: end, text: value)
+        let segment = TranscriptSegment(id: segmentCounter, track: track, start: start, end: end,
+                                        streamID: streamID, speechStartMs: speechStartMs,
+                                        lastVoiceMs: lastVoiceMs, endReason: endReason,
+                                        speakerID: speakerID, rawText: rawText, text: value)
         segmentCounter += 1
         segments.append(segment)
         segments.sort {
@@ -492,10 +456,6 @@ final class LiveTranscriptionModel: ObservableObject {
         trackFinalEnd[track] = end
         rebuildText()
     }
-
-    /// Pause that starts a new paragraph; a threshold not yet tuned on real
-    /// recordings. Source changes and multi-source sessions always break.
-    private static let paragraphGap: TimeInterval = 2.0
 
     private func label(for track: AudioTrack) -> String {
         track == .microphone ? L("live.track.microphone") : L("live.track.system")
@@ -508,11 +468,14 @@ final class LiveTranscriptionModel: ObservableObject {
 
     private func separatorBetween(_ first: Int, _ second: Int) -> String {
         let a = segments[first], b = segments[second]
-        if transcriptSources.count > 1 || a.track != b.track { return "\n\n" }
-        // Same track: a measured pause becomes a paragraph break. Without a
-        // timeline the finals stay joined like consecutive dictation.
-        guard let end = a.end, let start = b.start, start - end >= Self.paragraphGap else { return " " }
-        return "\n\n"
+        let previous = TranscriptFormattingSegment(rawText: a.rawText, source: a.track.sourceTag,
+            streamID: a.streamID, speechStartMs: a.speechStartMs, lastVoiceMs: a.lastVoiceMs,
+            endReason: a.endReason, speakerID: a.speakerID)
+        let current = TranscriptFormattingSegment(rawText: b.rawText, source: b.track.sourceTag,
+            streamID: b.streamID, speechStartMs: b.speechStartMs, lastVoiceMs: b.lastVoiceMs,
+            endReason: b.endReason, speakerID: b.speakerID)
+        return TranscriptFormatter.separatorBefore(previous: previous, current: current,
+            originalSeparator: " ", paragraphPauseMs: paragraphPauseMs).text
     }
 
     private func rebuildText() {
@@ -542,47 +505,6 @@ final class LiveTranscriptionModel: ObservableObject {
         }
     }
 
-    private func ensureEnhancementStream(for source: AudioSource) async throws {
-        guard micProcessing == .localVQE, source.usesMicrophone, enhancementStreamID == nil,
-              let api = streamAPI else { return }
-        do {
-            let response = try await api.enhanceStreamOpen(model: "local-vqe")
-            guard let id = response["stream"] as? String, !id.isEmpty else {
-                throw LiveCaptureError.message(L("error.response"))
-            }
-            enhancementStreamID = id
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            // No microphone samples have been sent to LocalVQE yet, so raw ASR is
-            // a complete and safe fallback when the optional component is absent.
-            warningMessage = L("live.local-vqe.unavailable")
-            enhancementStreamID = nil
-        }
-    }
-
-    private static func enhancedSamples(_ response: [String: Any]) throws -> [Float] {
-        guard response["sample_format"] as? String == "f32le",
-              let encoded = response["samples_base64"] as? String,
-              let data = Data(base64Encoded: encoded), data.count.isMultiple(of: 4),
-              let expectedCount = response["samples"] as? Int,
-              expectedCount == data.count / 4 else {
-            throw LiveCaptureError.message(L("error.response"))
-        }
-        var samples: [Float] = []
-        samples.reserveCapacity(expectedCount)
-        for offset in stride(from: 0, to: data.count, by: 4) {
-            let bits = UInt32(data[offset])
-                | (UInt32(data[offset + 1]) << 8)
-                | (UInt32(data[offset + 2]) << 16)
-                | (UInt32(data[offset + 3]) << 24)
-            let sample = Float(bitPattern: bits)
-            guard sample.isFinite else { throw LiveCaptureError.message(L("error.response")) }
-            samples.append(sample)
-        }
-        return samples
-    }
-
     private static func tracks(for source: AudioSource) -> [AudioTrack] {
         switch source {
         case .microphone: [.microphone]
@@ -601,7 +523,6 @@ enum LiveCaptureError: LocalizedError {
 enum MicrophoneProcessingMode: String, CaseIterable {
     case none
     case appleVoice
-    case localVQE
 }
 
 /// One final utterance with its approximate place on the shared capture
@@ -613,6 +534,12 @@ struct TranscriptSegment: Identifiable, Equatable {
     let track: AudioTrack
     let start: TimeInterval?
     let end: TimeInterval?
+    let streamID: String?
+    let speechStartMs: UInt64?
+    let lastVoiceMs: UInt64?
+    let endReason: String?
+    let speakerID: String?
+    let rawText: String
     var text: String
 }
 
@@ -640,8 +567,6 @@ final class LiveAudioCapture: @unchecked Sendable {
     private var storedFailure: Error?
     private var mode: AudioSource
     private var voicePacketSequence = 0
-    private var delayMicrophoneForReference: Bool
-    private var pendingMicrophone: (samples: [Float], captureTime: TimeInterval?, voiceSequence: Int)?
     private var microphoneTimelineStart: TimeInterval?
     private var microphoneOutputSampleCount = 0
     private var microphoneInputEndTime: TimeInterval?
@@ -650,9 +575,8 @@ final class LiveAudioCapture: @unchecked Sendable {
     var failure: Error? { lock.lock(); defer { lock.unlock() }; return storedFailure }
     var latestVoicePacketSequence: Int { lock.lock(); defer { lock.unlock() }; return voicePacketSequence }
 
-    init(mode: AudioSource, delayMicrophoneForReference: Bool = false) {
+    init(mode: AudioSource) {
         self.mode = mode
-        self.delayMicrophoneForReference = delayMicrophoneForReference
         var saved: AsyncStream<LiveAudioPacket>.Continuation!
         samples = AsyncStream(bufferingPolicy: .bufferingOldest(128)) { saved = $0 }
         continuation = saved
@@ -675,17 +599,9 @@ final class LiveAudioCapture: @unchecked Sendable {
         microphoneTimelineValid = true
     }
 
-    func setMode(_ value: AudioSource, delayMicrophoneForReference: Bool? = nil) {
+    func setMode(_ value: AudioSource) {
         lock.lock(); defer { lock.unlock() }
-        let nextDelay = delayMicrophoneForReference ?? self.delayMicrophoneForReference
-        if let pendingMicrophone,
-           (mode != .microphoneAndSystem || value != .microphoneAndSystem || !nextDelay) {
-            yield(.microphone, pendingMicrophone.samples, at: pendingMicrophone.captureTime,
-                  voiceSequence: pendingMicrophone.voiceSequence)
-            self.pendingMicrophone = nil
-        }
         mode = value
-        self.delayMicrophoneForReference = nextDelay
     }
 
     func append(_ buffer: AVAudioPCMBuffer, captureTime: TimeInterval? = nil) {
@@ -705,15 +621,7 @@ final class LiveAudioCapture: @unchecked Sendable {
             switch mode {
             case .microphone: yield(.microphone, microphone, at: packetTime, voiceSequence: voiceSequence)
             case .microphoneAndSystem:
-                if delayMicrophoneForReference {
-                    if let pendingMicrophone {
-                        yield(.microphone, pendingMicrophone.samples, at: pendingMicrophone.captureTime,
-                              voiceSequence: pendingMicrophone.voiceSequence)
-                    }
-                    pendingMicrophone = (microphone, packetTime, voiceSequence)
-                } else {
-                    yield(.microphone, microphone, at: packetTime, voiceSequence: voiceSequence)
-                }
+                yield(.microphone, microphone, at: packetTime, voiceSequence: voiceSequence)
             case .system: break
             }
         } catch { storedFailure = error; continuation.finish() }
@@ -740,11 +648,7 @@ final class LiveAudioCapture: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         do {
             let tail = try normalizer?.finish() ?? []
-            if let pendingMicrophone {
-                yield(.microphone, pendingMicrophone.samples + tail, at: pendingMicrophone.captureTime,
-                      voiceSequence: pendingMicrophone.voiceSequence)
-                self.pendingMicrophone = nil
-            } else if !tail.isEmpty {
+            if !tail.isEmpty {
                 yield(.microphone, tail, at: nextMicrophoneOutputTime,
                       voiceSequence: recordMicrophoneVoice(tail))
             }

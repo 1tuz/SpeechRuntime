@@ -96,7 +96,7 @@ final class HTTPAdmissionTests: XCTestCase {
         server.start()
         defer { server.stop() }
 
-        let url = URL(string: "http://127.0.0.1:\(port)/v1/audio/enhance")!
+        let url = URL(string: "http://127.0.0.1:\(port)/v1/audio/diarization")!
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpMaximumConnectionsPerHost = 16
         let session = URLSession(configuration: configuration)

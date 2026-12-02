@@ -3,17 +3,21 @@ import Foundation
 import Darwin
 import ProcessMetrics
 import RuntimeUIModel
+import SpeechRuntimeCore
+import SpeechTextTools
 
 actor RuntimeAPI {
     static let endpoint = URL(string: "http://127.0.0.1:8477")!
     typealias RequestSender = (URLRequest) async throws -> (Data, URLResponse)
-    private let endpoint: URL
+    private let endpointOverride: URL?
     private let tokenURL: URL
     private let sendRequest: RequestSender
+    private var activeEndpoint: URL
 
-    init(endpoint: URL = URL(string: "http://127.0.0.1:8477")!, tokenURL: URL = AppPaths.token, sender: RequestSender? = nil) {
-        self.endpoint = endpoint
+    init(endpoint: URL? = nil, tokenURL: URL = AppPaths.token, sender: RequestSender? = nil) {
+        self.endpointOverride = endpoint
         self.tokenURL = tokenURL
+        self.activeEndpoint = endpoint ?? Self.activeEndpointFromSnapshot() ?? Self.endpoint
         if let sender {
             sendRequest = sender
         } else {
@@ -26,8 +30,55 @@ actor RuntimeAPI {
             sendRequest = { request in try await session.data(for: request) }
         }
     }
+
+    private var endpoint: URL { activeEndpoint }
+
+    /// Activate settings only after the daemon has been started or restarted.
+    /// Saving pending values never redirects requests to a listener that is not running.
+    func activateConfiguredEndpoint() {
+        guard endpointOverride == nil else { return }
+        activeEndpoint = Self.configuredEndpoint()
+    }
+
+    private static func activeEndpointFromSnapshot() -> URL? {
+        guard let data = try? Data(contentsOf: AppPaths.support.appendingPathComponent("active-server.json")),
+              let active = try? JSONDecoder().decode(ActiveServerEndpoint.self, from: data),
+              kill(active.processID, 0) == 0 else { return nil }
+        return active.url
+    }
+
+    /// Resolve the current listener on every request so a settings change and
+    /// daemon restart are picked up by the already running menu bar app.
+    private static func configuredEndpoint() -> URL {
+        guard let config = try? AppPaths.readConfiguration() else { return endpoint }
+        let server = config["server"] as? [String: Any] ?? [:]
+        let address = server["bindAddress"] as? String ?? "127.0.0.1"
+        let port = (server["port"] as? NSNumber)?.intValue ?? (config["port"] as? NSNumber)?.intValue ?? 8477
+        let basePath = server["basePath"] as? String ?? ""
+        let cors = server["cors"] as? [String: Any] ?? [:]
+        let origins = cors["allowedOrigins"] as? [String] ?? []
+        let routes = server["routes"] as? [String: String] ?? [:]
+        guard (try? RuntimeConfig.validateServerSettings(bindAddress: address, port: port,
+                                                         basePath: basePath,
+                                                         corsAllowedOrigins: origins,
+                                                         routeAliases: routes)) != nil else {
+            return endpoint
+        }
+        let host: String
+        switch address.lowercased() {
+        case "0.0.0.0", "*": host = "127.0.0.1"
+        case "::": host = "[::1]"
+        default: host = address.contains(":") && !address.hasPrefix("[") ? "[\(address)]" : address
+        }
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = host
+        components.port = port
+        components.path = basePath
+        return components.url ?? endpoint
+    }
     func health() async throws -> RuntimeSnapshot {
-        try JSONDecoder().decode(RuntimeSnapshot.self, from: await send("/health", authenticated: false))
+        try JSONDecoder().decode(RuntimeSnapshot.self, from: await send("/health"))
     }
     func selectModel(_ model: String) async throws {
         _ = try await send("/v1/models/select", body: ["model": model], timeout: 180)
@@ -77,10 +128,10 @@ actor RuntimeAPI {
         }
         throw AppFailure(L("error.response"))
     }
-    func normalizeText(_ rawText: String) async throws -> FinderNormalizationResponse {
+    func normalizeText(_ rawText: String, cleanup: Bool = true) async throws -> FinderNormalizationResponse {
         let data = try await send("/v1/text/normalize", body: [
             "text": rawText,
-            "cleanup": true,
+            "cleanup": cleanup,
             "suggest_similar": false,
             "suggest_repairs": false,
         ])
@@ -97,6 +148,26 @@ actor RuntimeAPI {
         let edits = object["edits"] as? [[String: Any]] ?? []
         return FinderNormalizationResponse(text: text, warnings: warnings,
                                            editCount: edits.filter { ($0["reason"] as? String) == "dictionary alias" }.count)
+    }
+
+    func formatText(_ rawText: String, segments: [TranscriptFormattingSegment] = [],
+                    cleanup: Bool = true, paragraphPauseMs: UInt64 = 2_000,
+                    applyDictionary: Bool = false) async throws -> TranscriptFormattingResult {
+        let segmentObjects: [[String: Any]] = segments.map { segment in
+            var value: [String: Any] = ["raw_text": segment.rawText]
+            if let source = segment.source { value["source"] = source }
+            if let streamID = segment.streamID { value["stream_id"] = streamID }
+            if let speechStartMs = segment.speechStartMs { value["speech_start_ms"] = speechStartMs }
+            if let lastVoiceMs = segment.lastVoiceMs { value["last_voice_ms"] = lastVoiceMs }
+            if let endReason = segment.endReason { value["end_reason"] = endReason }
+            if let speakerID = segment.speakerID { value["speaker_id"] = speakerID }
+            return value
+        }
+        let data = try await send("/v1/text/format", body: [
+            "text": rawText, "segments": segmentObjects, "cleanup": cleanup,
+            "paragraph_pause_ms": paragraphPauseMs, "apply_dictionary": applyDictionary,
+        ])
+        return try JSONDecoder().decode(TranscriptFormattingResult.self, from: data)
     }
     private func send(_ path: String, body: [String: Any]? = nil,
                       authenticated: Bool = true, timeout: TimeInterval = 8) async throws -> Data {

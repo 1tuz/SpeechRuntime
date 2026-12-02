@@ -48,15 +48,16 @@
 "metric.details" = "Process details";
 "metric.rss" = "Resident memory (RSS)";
 "metric.modelDisk" = "Model size on disk";
-"metric.scopeNote" = "Includes the UI, daemon, ASR worker and reported TTS / enhancement PIDs. Unreported or short-lived helpers may be absent. Shared memory may overlap. A dash means unavailable.";
+"metric.scopeNote" = "Includes the UI, daemon, ASR worker and reported TTS process. Unreported or short-lived helpers may be absent. Shared memory may overlap. A dash means unavailable.";
 "metric.process.ui" = "Interface";
 "metric.process.daemon" = "Daemon";
 "metric.process.worker" = "ASR worker";
 "metric.process.tts" = "Speech synthesis";
-"metric.process.enhancement" = "LocalVQE";
 "appearance.animations" = "Interface animations";
 "appearance.animations.note" = "Short state transitions only; respects Reduce Motion. Off by default.";
 "asr.quick.model" = "Model";
+"asr.purpose.gigaam" = "Russian speech recognition with English technical terms.";
+"asr.purpose.parakeet" = "Multilingual speech recognition, including Russian and English.";
 "asr.quick.none" = "Not selected";
 "asr.quick.stop" = "Stop the service to change these settings.";
 "asr.quick.backendHelp" = "CPU · Metal GPU · Apple Neural Engine. Stop the service before changing compute.";
@@ -65,6 +66,8 @@
 "settings.tab.general" = "General";
 "settings.tab.recognition" = "Recognition";
 "settings.tab.models" = "Models";
+"settings.tab.connection" = "Connection";
+"settings.group.connection" = "Listener";
 "settings.tab.diagnostics" = "Diagnostics";
 "settings.group.appearance" = "Appearance";
 "settings.group.launch" = "Launch and updates";
@@ -73,6 +76,44 @@
 "settings.group.retention" = "Model retention";
 "settings.group.resources" = "Resources";
 "settings.group.service" = "Service";
+"connection.endpoint" = "API endpoint";
+"connection.bindAddress" = "Bind address";
+"connection.bindAddress.help" = "Use 127.0.0.1 to accept connections only from this Mac.";
+"connection.port" = "Port";
+"connection.port.help" = "The service restarts to apply listener changes.";
+"connection.basePath" = "Base path";
+"connection.basePath.help" = "Optional path prefix, for example /speech-runtime.";
+"connection.auth" = "Authentication";
+"connection.healthAuth" = "Health authentication";
+"connection.bearerConfigured" = "Bearer token configured";
+"connection.bearerMissing" = "Bearer token is missing";
+"connection.healthAuthRequired" = "Bearer token required";
+"connection.healthAuthLoopback" = "Not required on loopback";
+"connection.tokenMissing" = "Create the service token before saving connection settings.";
+"connection.description" = "API requests use the local token stored in Application Support. Settings are saved to the service configuration.";
+"connection.externalWarning" = "External bind addresses expose HTTP without TLS. Use only on a trusted network; the bearer token is not encrypted in transit.";
+"connection.save" = "Save and apply";
+"connection.savedPending" = "Settings saved for the next service start. The current service keeps its existing connection.";
+"connection.savedNextStart" = "Settings saved. They will apply the next time the service starts.";
+"connection.error.busy" = "Wait for the current service operation to finish.";
+"connection.error.invalid" = "Enter a valid bind address and base path.";
+"connection.error.aliases" = "Enter route aliases as a JSON object mapping \"METHOD /alias\" to \"/existing/path\".";
+"connection.error.invalidMapping" = "Route aliases must target an existing canonical route. Wildcard CORS origins are not allowed.";
+"connection.corsOrigins" = "CORS allowed origins";
+"connection.corsOrigins.placeholder" = "https://example.com, http://localhost:3000";
+"connection.corsOrigins.help" = "Comma-separated exact origins. Wildcard origins are rejected.";
+"connection.routeAliases" = "Route aliases";
+"connection.routeAliases.help" = "JSON object of method/path aliases to existing paths. This does not define new handlers.";
+"connection.test" = "Test connection";
+"connection.test.success" = "Connection succeeded (runtime %@).";
+"connection.copy" = "Copy endpoint";
+"connection.copied" = "Endpoint copied.";
+"connection.reset" = "Reset fields";
+"connection.resetReady" = "Default listener values restored. Save to apply them.";
+"connection.capabilities" = "Limited JSON field-mapping profiles are configured in the configuration file. Streaming uses Speech Runtime sessions and long polling; SSE, WebSocket and OpenAI streaming are not provided.";
+"connection.effectiveEndpoint" = "Current service endpoint";
+"connection.pendingEndpoint" = "Pending API endpoint";
+"connection.pendingNote" = "The listener settings are pending and will apply only after the service is stopped and started again.";
 "metric.sessions" = "Active sessions";
 "metric.queue" = "Interactive queue";
 
@@ -180,19 +221,11 @@
 "optional.smart-turn.detail" = "End-of-turn prediction from audio.";
 "optional.we-speaker.title" = "WeSpeaker ResNet34-LM";
 "optional.we-speaker.detail" = "Voice embeddings for speaker matching. Diarization driver is not connected yet.";
-"optional.local-vqe.title" = "LocalVQE";
-"optional.local-vqe.detail" = "Noise, reverb and echo reduction.";
-"optional.local-vqe.size" = "~19.6 MB weights";
-"optional.local-vqe.error.busy" = "The engine is in use by the running service. Try again after the current enhancement request finishes.";
-"live.local-vqe.toggle" = "LocalVQE";
-"live.local-vqe.help" = "Enhance microphone audio before recognition. Requires the optional LocalVQE component; system audio stays unchanged.";
 "live.mic-processing.title" = "Input processing";
 "live.mic-processing.none" = "Off";
 "live.mic-processing.apple" = "macOS Voice Processing";
-"live.mic-processing.note" = "One mode at a time. macOS Voice Processing adds echo cancellation; LocalVQE needs the optional component. Changes apply to the next recording.";
+"live.mic-processing.note" = "One mode at a time. macOS Voice Processing adds echo cancellation. Changes apply to the next recording.";
 "live.mic-processing.apple-unavailable" = "macOS Voice Processing is unavailable; using the raw microphone signal.";
-"live.local-vqe.unavailable" = "LocalVQE is unavailable. Using the original microphone audio.";
-"live.local-vqe.lengthMismatch" = "LocalVQE returned an incomplete audio stream; recognition stopped to avoid losing microphone audio.";
 "live.smart-turn.toggle" = "Smart Turn";
 "live.smart-turn.help" = "End dictation when Smart Turn confirms a turn after an energy-detected pause. Energy detection and quality are unverified. Microphone only.";
 "live.smart-turn.unavailable" = "Smart Turn is unavailable; dictation continues.";
@@ -266,6 +299,11 @@
 "finder.notification.summaryDone" = "Transcription complete · processed: %d";
 "finder.notification.summaryFailed" = "Transcription finished with problems · failed: %d, complete: %d";
 "finder.normalize.note" = "For dictation and file transcription: replaces terms using the shared dictionary.";
+"transcript.cleanup.title" = "Collapse repeated spaces";
+"transcript.cleanup.help" = "Applies during dictionary normalization in dictation and file transcription. It only collapses repeated horizontal spaces; it does not change punctuation.";
+"transcript.paragraphPause.title" = "Start a new paragraph after";
+"transcript.paragraphPause.seconds" = "%.1f seconds";
+"transcript.paragraphPause.note" = "Uses VAD utterance timestamps when available. Batch transcripts without timing metadata keep ordinary spacing; pauses are never guessed.";
 
 /* Floating transcription pill */
 "finder.pill.collapsed" = "Transcribing · files: %d · %.0f%%";
@@ -277,6 +315,7 @@
 
 /* Shared dictionary editor */
 "dictionary.title" = "Dictionary";
+"dictionary.resizeSidebar" = "Resize dictionary list";
 "dictionary.subtitle" = "Your terms, written consistently.";
 "dictionary.loading" = "Loading dictionary…";
 "dictionary.unavailable" = "The dictionary is unavailable.";

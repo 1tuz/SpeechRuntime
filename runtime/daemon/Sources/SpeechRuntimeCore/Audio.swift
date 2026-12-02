@@ -141,16 +141,6 @@ public enum Audio {
         return wav
     }
 
-    /// Base64 of little-endian float32 samples: the wire form of enhancement output.
-    public static func encodeF32LE(_ samples: [Float]) -> String {
-        var data = Data(capacity: samples.count * 4)
-        for sample in samples {
-            var bits = (sample.isFinite ? sample : 0).bitPattern.littleEndian
-            withUnsafeBytes(of: &bits) { data.append(contentsOf: $0) }
-        }
-        return data.base64EncodedString()
-    }
-
     static func isWAV(_ data: Data) -> Bool {
         data.count >= 12 && data.prefix(4) == Data("RIFF".utf8) && data[8..<12] == Data("WAVE".utf8)
     }

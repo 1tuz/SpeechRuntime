@@ -104,7 +104,7 @@ enum AppPaths {
     static var selectedModelID: String? {
         guard let object = try? readConfiguration() else { return nil }
         if object.keys.contains("defaultModel") { return object["defaultModel"] as? String }
-        return GigaamModelSpec.id
+        return ASRModelDescriptor.defaultID
     }
     static func modelBackend(_ model: String) -> String {
         let models = (try? readConfiguration())?["models"] as? [String: [String: Any]]
@@ -144,8 +144,8 @@ enum AppPaths {
         try writeConfigObject(object)
     }
     static func defaultModelAfterGigaamInstall(_ current: String?) -> String? {
-        guard let current else { return GigaamModelSpec.id }
-        if current == ModelSpec.id || current == "gigaam" { return GigaamModelSpec.id }
+        guard let current else { return ASRModelDescriptor.defaultID }
+        if current == ModelSpec.id || current == "gigaam" { return ASRModelDescriptor.defaultID }
         return current
     }
     static func selectModel(_ model: String) throws {

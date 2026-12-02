@@ -8,36 +8,13 @@ enum ASRModelChoice: String, CaseIterable, Identifiable, Hashable {
     case parakeetUltra = "parakeet-ultra"
 
     var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .parakeetUltra: "NVIDIA Parakeet Ultra"
-        case .gigaam: "GigaAM v4 E2E RNN-T"
-        }
-    }
+    var descriptor: ASRModelDescriptor { ASRModelDescriptor.model(id: id)! }
+    var title: String { descriptor.name }
     var detail: String {
-        switch self {
-        case .parakeetUltra:
-            return ByteCountFormatter.string(fromByteCount: ModelSpec.expectedBytes, countStyle: .file)
-        case .gigaam:
-            return Self.gigaamDetail()
-        }
-    }
-
-    /// Cached GigaAM summary; re-read only when the file's (size, modification)
-    /// changes, so SwiftUI body calls stay cheap.
-    private static var gigaamDetailCache: (size: Int64, modified: Double, text: String)?
-
-    /// Actual installed GigaAM file size; the pinned size when nothing is installed.
-    static func gigaamDetail() -> String {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: AppPaths.gigaamModel.path)
-        guard let size = (attributes?[.size] as? NSNumber)?.int64Value else {
-            return ByteCountFormatter.string(fromByteCount: GigaamModelSpec.expectedBytes, countStyle: .file)
-        }
-        let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        if let cached = gigaamDetailCache, cached.size == size, cached.modified == modified { return cached.text }
-        let sizeText = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
-        gigaamDetailCache = (size, modified, sizeText)
-        return sizeText
+        let url = self == .parakeetUltra ? AppPaths.model : AppPaths.gigaamModel
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let size = (attributes?[.size] as? NSNumber)?.int64Value ?? descriptor.expectedBytes
+        return ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
     }
 }
 
@@ -70,11 +47,12 @@ struct ASRModelsSection: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(choice.title).font(.system(size: 12, weight: .medium))
                 Text(choice.detail).font(.system(size: 10)).foregroundStyle(.secondary)
+                Text(L(choice.descriptor.purposeKey)).font(.system(size: 10)).foregroundStyle(.secondary)
                 Text(status(choice)).font(.system(size: 10)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if allowsSelectionControls, model.isInstalled(choice) {
                     Picker(L("asr.backend"), selection: Binding(
-                        get: { model.asrBackends[choice.id] ?? (choice == .parakeetUltra ? "ane" : "gpu") },
+                        get: { model.asrBackends[choice.id] ?? choice.descriptor.defaultBackend },
                         set: { model.setASRBackend($0, for: choice) }
                     )) {
                         Text("CPU").tag("cpu")

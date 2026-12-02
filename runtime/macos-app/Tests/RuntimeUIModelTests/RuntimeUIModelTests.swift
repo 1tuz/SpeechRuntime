@@ -33,7 +33,7 @@ final class RuntimeUIModelTests: XCTestCase {
     }
     func testHealthContract() throws {
         let data = Data("""
-        {"ok":true,"streams":2,"memory":{"pid":7,"resident_bytes":3000},
+        {"ok":true,"default_model":"parakeet-ultra","streams":2,"memory":{"pid":7,"resident_bytes":3000},
          "worker":{"pid":8,"models":[{"model":"parakeet-ultra","loaded":true,"inflight":1}],
                    "memory":{"neural_bytes":700000000}}}
         """.utf8)
@@ -99,10 +99,10 @@ final class RuntimeUIModelTests: XCTestCase {
         XCTAssertNil(none.selectedModel)
     }
 
-    func testLegacyHealthWithoutDefaultKeepsLegacyParakeetDefault() throws {
-        let snapshot = try JSONDecoder().decode(RuntimeSnapshot.self, from: Data(#"{"ok":true,"worker":{"models":[{"model":"gigaam","loaded":true}]}}"#.utf8))
-        XCTAssertEqual(snapshot.defaultModel, ModelSpec.id)
-        XCTAssertNil(snapshot.selectedModel)
+    func testLegacyHealthWithoutDefaultUsesGigaamDefault() throws {
+        let snapshot = try JSONDecoder().decode(RuntimeSnapshot.self, from: Data(#"{"ok":true,"worker":{"models":[{"model":"gigaam-v4-rnnt","loaded":true}]}}"#.utf8))
+        XCTAssertEqual(snapshot.defaultModel, GigaamModelSpec.id)
+        XCTAssertTrue(snapshot.modelLoaded)
     }
 }
 
@@ -175,8 +175,8 @@ final class SetupWizardTests: XCTestCase {
         XCTAssertEqual(NemotronDiarizationSpec.modelFileName, "model.gguf")
         XCTAssertEqual(NemotronDiarizationSpec.totalBytes, 17_422_551 + 108_674_112)
     }
-    func testOptionalComponentCountIsSixWithNemotronLast() {
-        XCTAssertEqual(OptionalComponent.allCases.count, 5)
+    func testOptionalComponentCountWithNemotronLast() {
+        XCTAssertEqual(OptionalComponent.allCases.count, 4)
         XCTAssertEqual(OptionalComponent.allCases.last, .nemotronDiarization)
     }
     func testOptionalAssetsHavePinnedIntegrityMetadata() throws {
@@ -187,44 +187,18 @@ final class SetupWizardTests: XCTestCase {
         }
         XCTAssertEqual(OptionalComponent.smartTurn.asset?.bytes, 8_679_182)
         XCTAssertEqual(OptionalComponent.weSpeaker.asset?.bytes, 26_530_309)
-        XCTAssertNil(OptionalComponent.localVQE.asset)
         XCTAssertNil(OptionalComponent.lsEEND.asset)
-    }
-    func testLocalVqeSpecPinsTheVerifiedBundle() throws {
-        XCTAssertEqual(LocalVqeSpec.files.count, 4)
-        XCTAssertEqual(LocalVqeSpec.totalBytes, 19_597_477)
-        XCTAssertTrue(LocalVqeSpec.isPinned)
-        for file in LocalVqeSpec.files {
-            XCTAssertTrue(LocalVqeSpec.fileURL(for: file).absoluteString.contains("/resolve/\(LocalVqeSpec.revision)/"))
-            XCTAssertFalse(LocalVqeSpec.fileURL(for: file).absoluteString.contains("/resolve/main/"))
-        }
-        // Cross-check against the experimental lock file: the pins must stay identical.
-        // Five directory steps up from the test file reaches the repository root,
-        // where experiments/localvqe/MODEL_LOCK.json lives.
-        let lockURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("experiments/localvqe/MODEL_LOCK.json")
-        let lock = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: lockURL)) as? [String: Any])
-        XCTAssertEqual(lock["repository"] as? String, LocalVqeSpec.repository)
-        XCTAssertEqual(lock["revision"] as? String, LocalVqeSpec.revision)
-        XCTAssertEqual(lock["model"] as? String, LocalVqeSpec.bundleName)
-        XCTAssertEqual((lock["model_bytes"] as? NSNumber)?.int64Value, LocalVqeSpec.totalBytes)
-        let entries = try XCTUnwrap(lock["files"] as? [[String: Any]])
-        XCTAssertEqual(entries.count, LocalVqeSpec.files.count)
-        for (entry, file) in zip(entries, LocalVqeSpec.files) {
-            XCTAssertEqual(entry["path"] as? String, LocalVqeSpec.bundleName + "/" + file.path)
-            XCTAssertEqual((entry["bytes"] as? NSNumber)?.int64Value, file.bytes)
-            XCTAssertEqual(entry["sha256"] as? String, file.sha256)
-        }
     }
     func testResidentOptionalModelsNameTheirDaemonModel() {
         XCTAssertEqual(OptionalComponent.smartTurn.residentModel, "smart-turn")
-        XCTAssertEqual(OptionalComponent.localVQE.residentModel, "local-vqe")
         XCTAssertNil(OptionalComponent.weSpeaker.residentModel)
         XCTAssertNil(OptionalComponent.lsEEND.residentModel)
         XCTAssertNil(OptionalComponent.nemotronDiarization.residentModel)
+    }
+    func testASRModelCatalogHasGigaamFirstAndPinnedSizes() {
+        XCTAssertEqual(ASRModelDescriptor.all.map(\.id), [GigaamModelSpec.id, ModelSpec.id])
+        XCTAssertEqual(ASRModelDescriptor.model(id: GigaamModelSpec.id)?.expectedBytes, 277_161_120)
+        XCTAssertEqual(ASRModelDescriptor.model(id: ModelSpec.id)?.expectedBytes, 740_363_168)
     }
     func testWizardDefaultsMatchExistingPreferences() {
         let state = SetupWizardState()

@@ -10,7 +10,7 @@ The existing Swift daemon, Rust worker, endpoints and inference implementation r
 - A large **Turn on / Turn off** button, explicit progress and error states.
 - Native Liquid Glass for the main control on **macOS 26+**, with system material on macOS 15.
 - System light/dark appearance, Reduce Transparency/Reduce Motion, English and Russian strings.
-- CPU and summed physical footprint for UI + daemon + worker and reported TTS/LocalVQE sidecars; RSS and the ANE ledger live in Settings → Diagnostics. Model size on disk is read from the installed artifact, not from pinned metadata.
+- CPU and summed physical footprint for UI + daemon + worker and reported TTS sidecar; RSS and the ANE ledger live in Settings → Diagnostics. Model size on disk is read from the installed artifact, not from pinned metadata.
 - Active **sessions**, not an invented count of unique applications; interactive queue and model state.
 - Two-second resource updates while visible; ten-second state checks while hidden. No continuous animation.
 - User-session `launchd` service independent from UI lifetime; no root or privileged helper.
@@ -18,8 +18,6 @@ The existing Swift daemon, Rust worker, endpoints and inference implementation r
 - GigaAM v4 E2E RNN-T Q8 as the primary model; Parakeet Ultra Q8_0 remains available.
 - Pinned model download, streaming progress, publisher LFS SHA-256 verification, cached receipt,
   reuse of an existing matching Hugging Face cache, and a bundled wavo preparation helper.
-- Bundled **sr-enhance** sidecar: the LocalVQE enhancement backend (noise, reverb
-  and echo reduction) served by the daemon at `POST /v1/audio/enhance`.
 - `.app` and `.dmg` build, optional Developer ID signing, local installation script.
 
 ## Build and install
@@ -83,7 +81,6 @@ Speech Runtime.app/Contents/MacOS/
   speech-runtime       # existing daemon
   sr-worker            # existing worker
   sr-model-prepare     # one-shot setup helper, same wavo/Cargo.lock
-  sr-enhance           # enhancement sidecar (LocalVQE backend)
   sr                   # CLI; dictionary subcommands are not in the currently released build
 
 ~/Library/Application Support/SpeechRuntime/
@@ -92,7 +89,6 @@ Speech Runtime.app/Contents/MacOS/
   Models/parakeet-ultra-Q8_0.gguf
   Models/gigaam-v4-rnnt-e2e-q8.gguf
   parakeet-receipt.json
-  OptionalModels/local-vqe/localvqe-v1.3-4.8M-16ms.mlmodelc/
   com.speechruntime.agent.plist
   daemon.log
 ```
@@ -396,20 +392,16 @@ See `SOURCES.md` for the ready-made APIs/components evaluated. No Keepresso sour
 
 ## Optional components
 
-The optional-models step and Settings section manage Smart Turn, LocalVQE,
-and Nemotron 3 Diarization; all three install pinned assets
+The optional-models step and Settings section manage Smart Turn and Nemotron 3 Diarization; both install pinned assets
 and have a working backend. Experimental WeSpeaker weights remain on disk but
 are not managed through these screens, and LS-EEND stays unavailable.
 
 - Smart Turn v3.2 is served by `POST /v1/audio/turn` from its pinned CPU ONNX
   weights (8,679,182 bytes, SHA-256 `2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f`).
-- LocalVQE is served by `POST /v1/audio/enhance` through the bundled `sr-enhance`
-  sidecar, reading the managed four-file Core ML bundle installed under
-  `OptionalModels/local-vqe/` with its sibling `local-vqe.lock`.
 
 WeSpeaker and LS-EEND remain without an inference backend; downloading their
 weights still does not enable them. Removing a component with a resident model
-(Smart Turn, LocalVQE) first asks the daemon to unload that
+(Smart Turn) first asks the daemon to unload that
 model, best effort: a stopped daemon or an unknown model name never blocks removal.
 After an app update the running daemon is still the previous version until the
 service is turned off and on again; until then the new endpoints answer 404 and
@@ -427,7 +419,8 @@ modify the ASR worker or its idle-unload policy.
 
 ### Live microphone enhancement
 
-The transcription window can optionally send microphone audio through LocalVQE before ASR. The option is off by default. System audio stays on its own unprocessed track. If the component cannot be opened, the app warns and uses the original microphone signal. An error after processing starts stops the session. This integration does not send a playback reference and does not provide echo cancellation. Real-audio behavior and performance remain unverified.
+The transcription window offers optional native macOS Voice Processing for the
+microphone. Previously downloaded LocalVQE files are left untouched.
 
 ### Automatic end of dictation
 

@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// Thin client used by `sr` and by tests. It only speaks the loopback HTTP API, exactly like any
 /// third-party app would, so a passing CLI run is evidence about the API and not about internals.
@@ -18,7 +19,22 @@ public struct RuntimeClient: Sendable {
 
     public static func local(requestTimeout: TimeInterval = 600, resourceTimeout: TimeInterval = 900) throws -> RuntimeClient {
         let token = try String(contentsOf: Paths.token, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-        return RuntimeClient(baseURL: URL(string: "http://127.0.0.1:8477")!, token: token, requestTimeout: requestTimeout, resourceTimeout: resourceTimeout)
+        let endpoint = localEndpoint()
+        return RuntimeClient(baseURL: endpoint, token: token, requestTimeout: requestTimeout, resourceTimeout: resourceTimeout)
+    }
+
+    private static func localEndpoint() -> URL {
+        if let data = try? Data(contentsOf: Paths.activeServer),
+           let active = try? JSONDecoder().decode(ActiveServerEndpoint.self, from: data),
+           kill(active.processID, 0) == 0, let url = active.url {
+            return url
+        }
+        if let config = try? RuntimeConfig.load(at: Paths.config),
+           let url = ActiveServerEndpoint(bindAddress: config.bindAddress, port: config.port,
+                                          basePath: config.basePath, processID: -1).url {
+            return url
+        }
+        return URL(string: "http://127.0.0.1:8477")!
     }
 
     public enum Failure: Error, CustomStringConvertible {

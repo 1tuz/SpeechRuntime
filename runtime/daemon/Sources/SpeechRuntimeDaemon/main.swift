@@ -83,21 +83,21 @@ struct Daemon {
             let ttsBinary = ProcessInfo.processInfo.environment["SPEECH_RUNTIME_TTS_BINARY"]
                 ?? config.ttsBinary
             let tts = TtsHost(binaryPath: ttsBinary, log: logger)
-            let envEnhanceBinary = ProcessInfo.processInfo.environment["SPEECH_RUNTIME_ENHANCE_BINARY"]
-            let enhanceBinary = envEnhanceBinary ?? (config.enhancementBinary.isEmpty
-                ? Paths.enhanceBinary() : config.enhancementBinary)
-            let enhancement = EnhanceHost(binaryPath: enhanceBinary, log: logger)
             let voices = VoiceStore()
             let snapshot = config
             let router = Router(
                 token: token, worker: worker, config: { snapshot }, idle: idle,
-                tts: tts, voices: voices, enhance: enhancement,
+                tts: tts, voices: voices,
                 configURL: URL(fileURLWithPath: configPath), log: logger)
-            let server = try HTTPServer(port: port) { request in
+            let server = try HTTPServer(bindAddress: config.bindAddress, port: port,
+                                        canonicalPath: { method, path in router.canonicalPath(method: method, path: path) }) { request in
                 await router.handle(request)
             }
             server.start()
-            logger("listening on http://127.0.0.1:\(port) token-file=\(tokenPath)")
+            try Paths.writeActiveServer(ActiveServerEndpoint(bindAddress: config.bindAddress, port: port,
+                                                             basePath: config.basePath,
+                                                             processID: Int32(getpid())))
+            logger("listening on http://\(config.bindAddress):\(port)\(config.basePath) token-file=\(tokenPath)")
 
             let monitor = Task {
                 while !Task.isCancelled {
@@ -110,10 +110,6 @@ struct Daemon {
                     // never while one is in flight.
                     if await tts.ttsIdleSeconds >= TimeInterval(idleSeconds) {
                         await tts.unloadIdleTTS()
-                    }
-                    // And for the resident enhancement model, on its own activity clock.
-                    if await enhancement.idleSeconds >= TimeInterval(idleSeconds) {
-                        await enhancement.unloadIdle()
                     }
                 }
             }
@@ -135,8 +131,12 @@ struct Daemon {
             }
             monitor.cancel()
             server.stop()
+            if let activeData = try? Data(contentsOf: Paths.activeServer),
+               let active = try? JSONDecoder().decode(ActiveServerEndpoint.self, from: activeData),
+               active.processID == Int32(getpid()) {
+                try? FileManager.default.removeItem(at: Paths.activeServer)
+            }
             await worker.stop()
-            await enhancement.stop()
             logger("stopped")
         } catch {
             logger("fatal: \(error)")

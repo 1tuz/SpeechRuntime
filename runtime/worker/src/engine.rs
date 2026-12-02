@@ -29,6 +29,7 @@ pub enum Meta {
         source: Option<String>,
         last_voice_ms: u64,
         start_ms: u64,
+        speech_start_ms: u64,
         end_ms: u64,
         detected_ms: u64,
         audio_ms: u64,

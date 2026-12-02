@@ -5,6 +5,7 @@ import Combine
 import Darwin
 import Foundation
 import SpeechRuntimeCore
+import SpeechTextTools
 import UserNotifications
 
 struct FinderJob: Identifiable {
@@ -29,8 +30,16 @@ struct FinderJob: Identifiable {
 
 struct FinderNormalizationOptions: Equatable, Sendable {
     let enabled: Bool
+    let cleanup: Bool
+    let paragraphPauseMs: UInt64
 
-    static let disabled = Self(enabled: false)
+    init(enabled: Bool, cleanup: Bool = true, paragraphPauseMs: UInt64 = 2_000) {
+        self.enabled = enabled
+        self.cleanup = enabled && cleanup
+        self.paragraphPauseMs = paragraphPauseMs
+    }
+
+    static let disabled = Self(enabled: false, cleanup: false, paragraphPauseMs: 2_000)
 }
 
 /// Pure summary math behind the HUD panel; kept static so tests cover it
@@ -79,6 +88,18 @@ struct FinderNormalizationResponse: Sendable {
     let warnings: [String]
     /// Replacements made by dictionary rules; whitespace cleanup is not counted.
     var editCount: Int = 0
+
+    init(text: String, warnings: [String], editCount: Int = 0) {
+        self.text = text
+        self.warnings = warnings
+        self.editCount = editCount
+    }
+
+    init(_ result: TranscriptFormattingResult) {
+        self.text = result.formattedText
+        self.warnings = result.warnings
+        self.editCount = result.edits.filter { $0.reason == "dictionary alias" }.count
+    }
 }
 
 struct FinderOutputFailure: LocalizedError {
@@ -154,6 +175,8 @@ final class FinderTranscriptionQueue: ObservableObject {
     /// Fixed for one service invocation: the queue is created with the settings
     /// the caller already chose, so the HUD has no toggle of its own.
     let normalizeWithDictionary: Bool
+    let cleanupWhitespace: Bool
+    let paragraphPauseMs: UInt64
     private let api: RuntimeAPI
     private let ensureRuntimeReady: @MainActor () async throws -> Void
     private let validateModel: (String) throws -> Void
@@ -169,11 +192,15 @@ final class FinderTranscriptionQueue: ObservableObject {
     init(
         api: RuntimeAPI = RuntimeAPI(),
         normalizeWithDictionary: Bool = false,
+        cleanupWhitespace: Bool = true,
+        paragraphPauseMs: UInt64 = 2_000,
         ensureRuntimeReady: (@MainActor () async throws -> Void)? = nil,
         validateModel: ((String) throws -> Void)? = nil
     ) {
         self.api = api
         self.normalizeWithDictionary = normalizeWithDictionary
+        self.cleanupWhitespace = cleanupWhitespace
+        self.paragraphPauseMs = paragraphPauseMs
         // Production passes a real probe from AppMain; the no-op default keeps
         // the queue usable in tests without any service dependency.
         self.ensureRuntimeReady = ensureRuntimeReady ?? { }
@@ -221,7 +248,9 @@ final class FinderTranscriptionQueue: ObservableObject {
         // Kick the permission ask off before any processing can race it: a fast
         // first file would otherwise finish before the prompt was even opened.
         Task { await requestNotificationPermission() }
-        let options = FinderNormalizationOptions(enabled: normalizeWithDictionary)
+        let options = FinderNormalizationOptions(enabled: normalizeWithDictionary,
+                                                 cleanup: normalizeWithDictionary && cleanupWhitespace,
+                                                 paragraphPauseMs: paragraphPauseMs)
         for index in jobs.indices where jobs[index].state == .queued && jobs[index].normalizationOptions == nil {
             jobs[index].snapshotNormalizationOptions(options)
         }
@@ -334,7 +363,12 @@ final class FinderTranscriptionQueue: ObservableObject {
                 guard let options = job.normalizationOptions else { throw AppFailure(L("error.response")) }
                 let files = try await Self.persistTranscript(rawText: rawText, for: job.source, options: options) { text in
                     await self.update(id: job.id, progress: 0.99, phase: .normalizing)
-                    do { return try await api.normalizeText(text) }
+                    do {
+                        let result = try await api.formatText(text, cleanup: options.cleanup,
+                            paragraphPauseMs: options.paragraphPauseMs, applyDictionary: true)
+                        guard result.rawText == text else { throw AppFailure(L("error.response")) }
+                        return FinderNormalizationResponse(result)
+                    }
                     catch { throw Self.mapTransportError(error) }
                 }
                 let warningDetail = files.warnings.isEmpty ? "" : files.warnings.joined(separator: "\n") + "\n"

@@ -96,19 +96,40 @@ private struct DictionaryWindowView: View {
     @ObservedObject var model: DictionaryWindowModel
     @State private var confirmation: DictionaryConfirmation?
     @State private var languageVersion = 0
+    @AppStorage("dictionarySidebarWidth") private var sidebarWidth = 230.0
+    @State private var sidebarDragOrigin: Double?
     @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
             notices
-            HSplitView {
-                sidebar.frame(minWidth: 200, idealWidth: 230, maxWidth: 300)
+            HStack(spacing: 0) {
+                sidebar.frame(width: sidebarWidth)
+                Rectangle()
+                    .fill(.clear)
+                    .frame(width: 8)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 1)
+                        .onChanged { value in
+                            if sidebarDragOrigin == nil { sidebarDragOrigin = sidebarWidth }
+                            guard let origin = sidebarDragOrigin else { return }
+                            sidebarWidth = min(300, max(200, origin + value.translation.width))
+                        }
+                        .onEnded { _ in sidebarDragOrigin = nil })
+                    .accessibilityLabel(L("dictionary.resizeSidebar"))
+                    .accessibilityValue(String(format: "%.0f pt", sidebarWidth))
+                    .accessibilityAdjustableAction { direction in
+                        switch direction {
+                        case .increment: sidebarWidth = min(300, sidebarWidth + 10)
+                        case .decrement: sidebarWidth = max(200, sidebarWidth - 10)
+                        @unknown default: break
+                        }
+                    }
+                    .help(L("dictionary.resizeSidebar"))
                 detail.frame(minWidth: 430, maxWidth: .infinity, maxHeight: .infinity)
             }
-            Divider()
             footer
         }
         .background {

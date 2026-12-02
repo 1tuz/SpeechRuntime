@@ -7,6 +7,20 @@ public struct HTTPRequest: Sendable {
     public let query: [String: String]
     public let headers: [String: String]
     public let body: Data
+    /// Set only by the HTTP parser after route normalization for admission.
+    public let pathIsCanonical: Bool
+    public let originalPath: String
+
+    public init(method: String, path: String, query: [String: String], headers: [String: String],
+                body: Data, pathIsCanonical: Bool = false, originalPath: String? = nil) {
+        self.method = method
+        self.path = path
+        self.query = query
+        self.headers = headers
+        self.body = body
+        self.pathIsCanonical = pathIsCanonical
+        self.originalPath = originalPath ?? path
+    }
 }
 
 public struct HTTPResponse: Sendable {
@@ -174,6 +188,7 @@ final class HTTPBodyLeaseHolder: @unchecked Sendable {
 public final class HTTPServer: @unchecked Sendable {
     private let listener: NWListener
     private let handler: @Sendable (HTTPRequest) async -> HTTPResponse
+    private let canonicalPath: @Sendable (String, String) -> String
     private let responseTimeoutOverride: TimeInterval?
     private let queue = DispatchQueue(label: "speech-runtime.http", attributes: .concurrent)
     // Audio requests can contain large bodies. Keep a small, process-wide number of them alive;
@@ -202,15 +217,33 @@ public final class HTTPServer: @unchecked Sendable {
     }
 
     public convenience init(port: UInt16, handler: @escaping @Sendable (HTTPRequest) async -> HTTPResponse) throws {
-        try self.init(port: port, responseTimeoutOverride: nil, handler: handler)
+        try self.init(bindAddress: "127.0.0.1", port: port, canonicalPath: { _, path in path }, handler: handler)
     }
 
-    init(port: UInt16, responseTimeoutOverride: TimeInterval?,
+    public convenience init(bindAddress: String, port: UInt16,
+                            canonicalPath: @escaping @Sendable (String, String) -> String = { _, path in path },
+                            handler: @escaping @Sendable (HTTPRequest) async -> HTTPResponse) throws {
+        try self.init(bindAddress: bindAddress, port: port, canonicalPath: canonicalPath,
+                      responseTimeoutOverride: nil, handler: handler)
+    }
+
+    convenience init(port: UInt16, responseTimeoutOverride: TimeInterval?,
+         handler: @escaping @Sendable (HTTPRequest) async -> HTTPResponse) throws {
+        try self.init(bindAddress: "127.0.0.1", port: port, canonicalPath: { _, path in path },
+                      responseTimeoutOverride: responseTimeoutOverride, handler: handler)
+    }
+
+    init(bindAddress: String, port: UInt16, canonicalPath: @escaping @Sendable (String, String) -> String,
+         responseTimeoutOverride: TimeInterval?,
          handler: @escaping @Sendable (HTTPRequest) async -> HTTPResponse) throws {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
-        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+            throw RuntimeError.message("invalid listener port \(port)")
+        }
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(bindAddress), port: nwPort)
         self.listener = try NWListener(using: params)
+        self.canonicalPath = canonicalPath
         self.responseTimeoutOverride = responseTimeoutOverride
         self.handler = handler
     }
@@ -243,22 +276,17 @@ public final class HTTPServer: @unchecked Sendable {
                 return WorkerClient.transcribeBudget + 5
             case ("POST", "/v1/audio/diarization"):
                 return DiarizationHost.timeoutSeconds + 5
-            case ("POST", "/v1/audio/enhance"):
-                return EnhanceHost.loadTimeout + EnhanceHost.requestTimeout + 5
-            case ("POST", "/v1/enhance/streams"), ("POST", "/v1/enhance/streams/audio"),
-                 ("POST", "/v1/enhance/streams/end"):
-                return EnhanceHost.requestTimeout + 5
             default:
                 return nil
             }
         }
 
-        /// Only the long-pending diarization and one-shot enhancement routes get
+        /// Only the long-pending diarization route gets
         /// handler-task cancellation on timeout/peer-close; every other request
         /// keeps the existing behavior.
         static func cancelsHandlerTask(_ request: HTTPRequest) -> Bool {
             switch (request.method, request.path) {
-            case ("POST", "/v1/audio/diarization"), ("POST", "/v1/audio/enhance"),
+            case ("POST", "/v1/audio/diarization"),
                  ("POST", "/v1/tts/models/load"), ("POST", "/v1/tts/synthesize"):
                 return true
             default:
@@ -309,7 +337,7 @@ public final class HTTPServer: @unchecked Sendable {
             var buffer = buffer
             if let data { buffer.append(data) }
 
-            switch Self.parse(buffer) {
+            switch Self.parse(buffer, canonicalPath: self.canonicalPath) {
             case .ready(let parsed):
                 if !bodyLeaseHolder.hasLease {
                     guard let reservation = self.bodyAdmission.acquire(bytes: parsed.contentLength) else {
@@ -344,7 +372,7 @@ public final class HTTPServer: @unchecked Sendable {
                 // connection/upload slot so long polls and uploads do not reserve both lanes.
                 connectionLease.release()
                 let resourceLease = HTTPAdmissionLease.combining([requestLease, bodyLease])
-                // Only the diarization and one-shot enhancement routes get a cancellable
+                // Only the long-running diarization route gets a cancellable
                 // handler task. The response timeout cancels both the task and the
                 // connection (bounded lifetime: a peer that silently disappears cannot pin
                 // the daemon's work longer than the route's budget; NWConnection state alone
@@ -491,7 +519,8 @@ public final class HTTPServer: @unchecked Sendable {
         var contentLength: Int
     }
 
-    static func parse(_ buffer: Data) -> ParseOutcome {
+    static func parse(_ buffer: Data,
+                      canonicalPath: (String, String) -> String = { _, path in path }) -> ParseOutcome {
         let separator = Data([13, 10, 13, 10])
         guard let range = buffer.range(of: separator) else {
             // No header terminator yet: bounded so a client cannot grow the buffer forever.
@@ -520,7 +549,7 @@ public final class HTTPServer: @unchecked Sendable {
         let method = String(parts[0])
         let target = String(parts[1])
         let split = target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
-        let path = String(split[0])
+        let path = canonicalPath(method, String(split[0]))
         var query: [String: String] = [:]
         if split.count > 1 {
             for pair in split[1].split(separator: "&") {
@@ -564,7 +593,8 @@ public final class HTTPServer: @unchecked Sendable {
         let available = buffer.distance(from: bodyStart, to: buffer.endIndex)
         let body = available >= length ? buffer[bodyStart..<buffer.index(bodyStart, offsetBy: length)] : Data()
         return .ready(Parsed(
-            request: HTTPRequest(method: method, path: path, query: query, headers: headers, body: Data(body)),
+            request: HTTPRequest(method: method, path: path, query: query, headers: headers,
+                                 body: Data(body), pathIsCanonical: true, originalPath: String(split[0])),
             contentLength: length
         ))
     }

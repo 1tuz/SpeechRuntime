@@ -1,4 +1,5 @@
 import CryptoKit
+import CoreFoundation
 import Foundation
 import SpeechTextTools
 
@@ -59,6 +60,124 @@ extension Router {
             // contents are logged here; malformed-file fallback is reported in warnings.
             return .error(error.localizedDescription, status: 500)
         }
+    }
+
+    func formatText(_ request: HTTPRequest) async -> HTTPResponse {
+        guard request.body.count <= Self.bodyLimit(for: request.method, path: request.path) else {
+            return .error("format request exceeds 4 MiB", status: 413)
+        }
+        guard let raw = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
+              let text = raw["text"] as? String else {
+            return .error("text is required; request must be a JSON object", status: 400)
+        }
+        do {
+            let options = try formattingOptions(raw: raw)
+            let segments = try formattingSegments(raw["segments"])
+            let result = try await formattedTranscript(rawText: text, segments: segments, options: options)
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            let payload = try JSONSerialization.jsonObject(with: encoder.encode(result)) as? [String: Any] ?? [:]
+            return .json(payload)
+        } catch DictionaryError.busy {
+            return .error("dictionary is busy; retry the request", status: 503)
+        } catch DictionaryError.invalid(let message) {
+            return .error(message, status: 400)
+        } catch let error as RuntimeError {
+            return .error(error.description, status: 400)
+        } catch {
+            return .error(error.localizedDescription, status: 500)
+        }
+    }
+
+    func formattedTranscript(rawText: String, segments: [TranscriptFormattingSegment] = [],
+                             options: TranscriptFormattingOptions) async throws -> TranscriptFormattingResult {
+        var document: DictionaryDocument?
+        var snapshot: DictionarySnapshot?
+        if options.applyDictionary {
+            let loaded = try await dictionaryStore.load()
+            snapshot = loaded
+            document = loaded.document
+        }
+        var result = try TranscriptFormatter.format(rawText: rawText, segments: segments,
+                                                    document: document, options: options)
+        if let warning = snapshot?.warning {
+            result = TranscriptFormattingResult(rawText: result.rawText, formattedText: result.formattedText,
+                                                segments: result.segments, dictionaryRevision: result.dictionaryRevision,
+                                                edits: result.edits, warnings: result.warnings + [warning])
+        }
+        return result
+    }
+
+    func formattingOptions(query: [String: String], fields: [String: String]) throws -> TranscriptFormattingOptions {
+        var raw: [String: Any] = [:]
+        for key in ["cleanup", "apply_dictionary", "paragraph_pause_ms"] {
+            if let value = fields[key] ?? query[key] { raw[key] = value }
+        }
+        return try formattingOptions(raw: raw)
+    }
+
+    func formattingOptions(raw: [String: Any]) throws -> TranscriptFormattingOptions {
+        let cleanup = try optionalBoolean(raw["cleanup"], name: "cleanup") ?? false
+        let applyDictionary = try optionalBoolean(raw["apply_dictionary"] ?? raw["applyDictionary"], name: "apply_dictionary") ?? false
+        let pauseValue = raw["paragraph_pause_ms"] ?? raw["paragraphPauseMs"]
+        let pause = try optionalUInt64(pauseValue, name: "paragraph_pause_ms") ?? 2_000
+        guard pause <= 600_000 else { throw RuntimeError.message("paragraph_pause_ms must be at most 600000") }
+        return TranscriptFormattingOptions(cleanup: cleanup, paragraphPauseMs: pause,
+                                           applyDictionary: applyDictionary)
+    }
+
+    func formattingSegments(_ value: Any?) throws -> [TranscriptFormattingSegment] {
+        guard let value else { return [] }
+        guard let rawSegments = value as? [[String: Any]], rawSegments.count <= TranscriptFormatter.maximumSegments else {
+            throw RuntimeError.message("segments must be an array of at most \(TranscriptFormatter.maximumSegments) items")
+        }
+        return try rawSegments.enumerated().map { index, item in
+            guard let text = item["raw_text"] as? String ?? item["rawText"] as? String else {
+                throw RuntimeError.message("segment \(index) requires raw_text")
+            }
+            return TranscriptFormattingSegment(
+                rawText: text,
+                source: item["source"] as? String,
+                streamID: item["stream_id"] as? String ?? item["streamID"] as? String,
+                speechStartMs: try optionalUInt64(item["speech_start_ms"] ?? item["speechStartMs"], name: "speech_start_ms"),
+                lastVoiceMs: try optionalUInt64(item["last_voice_ms"] ?? item["lastVoiceMs"], name: "last_voice_ms"),
+                endReason: item["end_reason"] as? String ?? item["endReason"] as? String,
+                speakerID: item["speaker_id"] as? String ?? item["speakerID"] as? String
+            )
+        }
+    }
+
+    func optionalBoolean(_ value: Any?, name: String) throws -> Bool? {
+        guard let value else { return nil }
+        if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue }
+        if let text = value as? String {
+            switch text.lowercased() {
+            case "true", "1": return true
+            case "false", "0": return false
+            default: break
+            }
+        }
+        throw RuntimeError.message("\(name) must be a boolean")
+    }
+
+    func optionalUInt64(_ value: Any?, name: String) throws -> UInt64? {
+        guard let value else { return nil }
+        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+            let double = number.doubleValue
+            guard double.isFinite, double >= 0, double.rounded(.towardZero) == double,
+                  double < 18_446_744_073_709_551_616 else {
+                throw RuntimeError.message("\(name) must be a non-negative integer")
+            }
+            return number.uint64Value
+        }
+        if let text = value as? String, let parsed = UInt64(text) { return parsed }
+        throw RuntimeError.message("\(name) must be a non-negative integer")
+    }
+
+    static func formattingJSON<T: Encodable>(_ value: T) throws -> Any {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        return try JSONSerialization.jsonObject(with: encoder.encode(value))
     }
 }
 

@@ -33,15 +33,10 @@ times; these are not guaranteed word boundaries. GigaAM-v4 RNN-T does not expose
 word timestamps through this runtime.
 
 Optional TTS and Nemotron diarization integrations require separately installed
-components and configuration. Three further optional operations are explicit
-endpoints backed by separately installed, pinned assets: Smart Turn end-of-turn
-detection (`POST /v1/audio/turn`) and speech enhancement with LocalVQE
-(`POST /v1/audio/enhance` and `/v1/enhance/streams`).
-None of them runs on the transcription or streaming path; a client calls them by
-name and `GET /v1/audio/features` reports what is installed. WeSpeaker and LS-EEND
-inference are not implemented; downloading related optional assets does not
-enable those features. The audio quality of the enhancer has not been measured
-on our own recordings yet.
+components and configuration. Smart Turn end-of-turn detection is available as
+an explicit `POST /v1/audio/turn` operation. WeSpeaker and LS-EEND inference are
+not implemented. Microphone voice processing uses the optional native macOS
+facility. Existing LocalVQE assets are not removed automatically.
 
 ## Install
 

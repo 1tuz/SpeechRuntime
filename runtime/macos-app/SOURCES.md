@@ -77,12 +77,6 @@ Local imports must satisfy the app's selected model identity and artifact verifi
 Every optional asset is pinned by immutable revision, exact size and SHA-256, and is
 installed only on an explicit user action; none is bundled with the application.
 
-  `4205430781c240397073d6f7bf676fb4c732fc12`, bundle `localvqe-v1.3-4.8M-16ms.mlmodelc`
-  (four files, 19,597,477 bytes). Apache-2.0. Run by the bundled `sr-enhance` sidecar
-  built on FluidAudio 0.18.4 (Apache-2.0); see `runtime/enhance/THIRD_PARTY_NOTICES.md`.
-  The canonical pin is `experiments/localvqe/MODEL_LOCK.json`; a test cross-checks the
-  application's copy against it.
-
 ## Finder Services decoder
 
 The Finder Services decoder bundles unmodified FFmpeg 8.1.3 from the official
