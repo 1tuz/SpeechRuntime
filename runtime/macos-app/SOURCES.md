@@ -64,18 +64,8 @@ The ASR worker links to the patched Wavo v0.6.0 checkout next to this repository
 `scripts/check-wavo-fork.sh` checks the local Cargo binding. The optional diarization
 CLI keeps its existing separate pinned distribution.
 
-The primary model is the original GigaAM v3 e2e RNNT Q8_0, from
-[`handy-computer/gigaam-v3-e2e-rnnt-gguf`](https://huggingface.co/handy-computer/gigaam-v3-e2e-rnnt-gguf)
-(MIT). The artifact has 273,724,832 bytes and SHA-256
-`78d63b47723b7f8d78c6113a6ef983b5a86e2a86f6c273e1f5cb6967b1c4467a`, matching the original
-runtime evaluation artifact in `experiments/runtime_eval/results/environment.json`.
-The immutable download revision is defined in `GigaamModelSpec`.
-The verified GGUF contains F32, F16 and Q8_0 tensors; its Q8_0 name does not mean every
-tensor is quantized. The app accepts this published tensor profile together with the pinned
-artifact size and SHA-256, rather than requiring an all-Q8 tensor layout.
-
-The worker also retains GigaAM v4 support for explicitly configured clients. The earlier app
-downloaded its Q8 artifact from the `model-gigaam-v4-q8` GitHub release. That artifact was converted
+The primary model is GigaAM v4 E2E RNN-T Q8, downloaded from the
+`model-gigaam-v4-q8` GitHub release. The artifact was converted
 from `ai-sage/GigaAM-v4` revision
 `9fe3ebf50c9e0cce5eed60d546938632238b6a96` (MIT) using the Wavo fork
 converter at `4f98318b2d6ea0b8dc2ffda07e3c4e8a5ad8ff19`. The download is

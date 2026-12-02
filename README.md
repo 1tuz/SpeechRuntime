@@ -21,8 +21,8 @@ loading, worker supervision, and separate streaming sessions.
 
 ## Current support
 
-The app's primary model is GigaAM v3 e2e RNNT Q8_0 (`gigaam`), restored from
-the original model catalog. NVIDIA Parakeet Ultra Q8_0 remains available.
+The app's primary model is GigaAM v4 E2E RNN-T Q8 (`gigaam-v4-rnnt`).
+NVIDIA Parakeet Ultra Q8_0 is also available.
 Downloads are pinned by revision, size and SHA-256. The daemon can also be
 configured with additional models supported by its worker. Model support depends
 on the model artifact and selected compute backend.

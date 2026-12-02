@@ -15,7 +15,7 @@ The existing Swift daemon, Rust worker, endpoints and inference implementation r
 - Two-second resource updates while visible; ten-second state checks while hidden. No continuous animation.
 - User-session `launchd` service independent from UI lifetime; no root or privileged helper.
 - Explicit login opt-in through `SMAppService.mainApp`, reflecting the OS's real approval status.
-- GigaAM v3 e2e RNNT Q8_0 as the primary model; Parakeet Ultra Q8_0 remains available.
+- GigaAM v4 E2E RNN-T Q8 as the primary model; Parakeet Ultra Q8_0 remains available.
 - Pinned model download, streaming progress, publisher LFS SHA-256 verification, cached receipt,
   reuse of an existing matching Hugging Face cache, and a bundled wavo preparation helper.
 - Bundled **sr-enhance** sidecar: the LocalVQE enhancement backend (noise, reverb
@@ -90,7 +90,7 @@ Speech Runtime.app/Contents/MacOS/
   app-config.json      # own config, existing config.json is not overwritten
   token                # existing local API credential, never shown/copied by UI
   Models/parakeet-ultra-Q8_0.gguf
-  Models/gigaam-v3-e2e-rnnt-Q8_0.gguf
+  Models/gigaam-v4-rnnt-e2e-q8.gguf
   parakeet-receipt.json
   OptionalModels/forced-alignment-gigaam-multilingual-large-ctc-Q8_0.gguf
   OptionalModels/local-vqe/localvqe-v1.3-4.8M-16ms.mlmodelc/
@@ -238,17 +238,15 @@ power for as long as the service is on; the setting text says so. Changing the s
 never restarts the service or unloads a model — the shorter timeout returns at the next service
 start, matching how the idle-time picker already behaves.
 
-### GigaAM v3 e2e RNNT Q8
+### GigaAM v4 E2E RNN-T Q8
 
-The app restores the original model ID `gigaam`, architecture `gigaam`, rather than treating
-GigaAM v4 as an upgrade. Its pinned artifact is `gigaam-v3-e2e-rnnt-Q8_0.gguf` from
-`handy-computer/gigaam-v3-e2e-rnnt-gguf`; revision, size and digest are defined in
+The app uses model ID `gigaam-v4-rnnt` and architecture `gigaam_v4`. Its pinned artifact is
+`gigaam-v4-rnnt-e2e-q8.gguf`; download URL, size and digest are defined in
 [`GigaamModelSpec`](Sources/RuntimeUIModel/RuntimeSnapshot.swift). Model provenance is recorded in
 [`SOURCES.md`](SOURCES.md).
 
-The old v4 F16 file and its receipt are separate artifacts and do not verify a v3 installation.
-Installing v3 does not overwrite that file. The native inspector validates the architecture and
-reports the corresponding model ID. Download verification still checks the pinned size and
+The native inspector validates the architecture and reports the corresponding model ID.
+Download verification checks the pinned size and
 SHA-256 before publishing the file. The runtime must be stopped before changing installed models.
 
 ### Restoration checks: 0.4.17, 2026-12-01

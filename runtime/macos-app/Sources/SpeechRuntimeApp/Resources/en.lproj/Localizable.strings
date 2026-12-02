@@ -16,12 +16,12 @@
 "asr.import" = "Import local GGUF";
 "asr.backend" = "Compute";
 "asr.backendHelp" = "Stop Speech Runtime before changing compute. Unsupported modes fail explicitly.";
-"asr.gigaam.localOnly" = "Download the verified GigaAM v3 model or import its pinned Q8_0 file";
+"asr.gigaam.localOnly" = "Download the verified GigaAM v4 model or import its pinned Q8 file";
 "asr.gigaam.quantMixed" = "Mixed quantization";
 "asr.gigaam.header" = "Not a GGUF file";
 "asr.gigaam.imported" = "Local import · native format validated";
-"asr.gigaam.importHelp" = "Choose the pinned GigaAM v3 E2E RNN-T Q8_0 GGUF file. Other models are rejected.";
-"asr.error.import" = "The native engine could not validate this GigaAM v3 Q8_0 GGUF.";
+"asr.gigaam.importHelp" = "Choose the pinned GigaAM v4 E2E RNN-T Q8 GGUF file. Other models are rejected.";
+"asr.error.import" = "The native engine could not validate this GigaAM v4 Q8 GGUF.";
 "asr.error.alreadyInstalled" = "The managed GigaAM model is already installed.";
 "asr.error.config" = "The application configuration is not a JSON object.";
 "asr.error.selectFirst" = "Select an installed recognition model first.";

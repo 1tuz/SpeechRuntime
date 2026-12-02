@@ -55,7 +55,7 @@ final class RuntimeUIModelTests: XCTestCase {
         XCTAssertNil(roundtrip["UserName"])
         XCTAssertEqual((roundtrip["KeepAlive"] as? [String: Bool])?["SuccessfulExit"], false)
     }
-    func testFreshModelConfigDefaultsToGigaamV3() {
+    func testFreshModelConfigDefaultsToGigaamV4() {
         let config = RuntimeFiles.modelConfig(path: "/test/model.gguf")
         let models = config["models"] as? [String: [String: Any]]
         XCTAssertEqual(models?.count, 1)

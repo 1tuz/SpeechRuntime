@@ -16,12 +16,12 @@
 "asr.import" = "Импортировать локальный GGUF";
 "asr.backend" = "Вычисления";
 "asr.backendHelp" = "Остановите Speech Runtime перед сменой режима вычислений. Неподдерживаемый режим вернёт ошибку.";
-"asr.gigaam.localOnly" = "Скачать проверенную GigaAM v3 или импортировать её файл Q8_0";
+"asr.gigaam.localOnly" = "Скачать проверенную GigaAM v4 или импортировать её файл Q8";
 "asr.gigaam.quantMixed" = "Смешанная квантизация";
 "asr.gigaam.header" = "Файл не является GGUF";
 "asr.gigaam.imported" = "Локальный импорт · формат проверен движком";
-"asr.gigaam.importHelp" = "Выберите закреплённый GGUF GigaAM v3 E2E RNN-T Q8_0. Другие модели не принимаются.";
-"asr.error.import" = "Нативный движок не смог проверить этот GGUF GigaAM v3 Q8_0.";
+"asr.gigaam.importHelp" = "Выберите закреплённый GGUF GigaAM v4 E2E RNN-T Q8. Другие модели не принимаются.";
+"asr.error.import" = "Нативный движок не смог проверить этот GGUF GigaAM v4 Q8.";
 "asr.error.alreadyInstalled" = "Модель GigaAM уже установлена.";
 "asr.error.config" = "Конфигурация приложения не является JSON-объектом.";
 "asr.error.selectFirst" = "Сначала выберите установленную модель распознавания.";
