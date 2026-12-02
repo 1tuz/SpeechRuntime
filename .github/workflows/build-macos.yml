@@ -125,10 +125,46 @@ jobs:
         working-directory: runtime/macos-app
         run: swift build -c release
 
-      - name: Package DMG (ad-hoc, no signing identity)
+      - name: Import release certificate (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
-          SIGNING_IDENTITY: ""
-        run: bash runtime/macos-app/scripts/build-app.sh
+          P12_BASE64: ${{ secrets.SIGNING_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ -n "${P12_BASE64:-}" ]] || { echo "::error::tag release requires secret SIGNING_P12_BASE64 (srelens Dev Codesign export)"; exit 1; }
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          printf '%s' "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p temp "$KEYCHAIN"
+          security unlock-keychain -p temp "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr '\n' ' ')
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k temp "$KEYCHAIN"
+          rm -f "$RUNNER_TEMP/cert.p12"
+
+      - name: Package DMG
+        env:
+          MACOS_SIGNING_MODE: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || 'debug' }}
+          SIGNING_IDENTITY: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MACOS_SIGNING_IDENTITY || '' }}
+          MACOS_SIGNING_ALLOW_ADHOC: ${{ startsWith(github.ref, 'refs/tags/v') && '0' || '1' }}
+        run: |
+          set -euo pipefail
+          if [[ "${{ startsWith(github.ref, 'refs/tags/v') }}" == "true" ]]; then
+            [[ -n "${SIGNING_IDENTITY:-}" ]] || { echo "::error::tag release requires secret MACOS_SIGNING_IDENTITY (srelens Dev Codesign)"; exit 1; }
+          fi
+          bash runtime/macos-app/scripts/build-app.sh
+
+      - name: Verify release signature (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          MACOS_SIGNING_POLICY: Config/macos-signing-policy.json
+        run: |
+          set -euo pipefail
+          bash scripts/macos-signing-verify-bundle.sh dist/Speech\ Runtime.app --bundle-id com.speechruntime.app --require-dr
+
+      - name: Remove ephemeral keychain
+        if: always() && startsWith(github.ref, 'refs/tags/v')
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
 
       - name: Compute checksums
         run: |

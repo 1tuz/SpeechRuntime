@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "signing_identity": "srelens Dev Codesign",
+  "certificate_sha1": "7E179049E5BE9EF08A0D385753FB2FA148431598",
+  "certificate_sha256": "028882D480E4DFF5CC05666FD8603F1D2B6958C4A79FE53FE77ADF708262F14F",
+  "forbid_new_certificates_without_explicit_approval": true,
+  "forbid_paid_apple_developer_account": true,
+  "forbid_sip_gatekeeper_disable": true,
+  "forbid_broad_tcc_reset": true,
+  "ad_hoc_allowed_modes": [
+    "debug"
+  ],
+  "ad_hoc_env_flag": "MACOS_SIGNING_ALLOW_ADHOC",
+  "release_mode_env": "MACOS_SIGNING_MODE",
+  "release_mode_value": "release",
+  "bundle_registry": {
+    "com.speechruntime.app": {
+      "label": "Speech Runtime",
+      "designated_requirement_file": "Config/designated-requirements/com.speechruntime.app.txt"
+    }
+  }
+}
