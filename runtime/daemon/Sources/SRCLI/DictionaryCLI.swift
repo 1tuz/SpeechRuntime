@@ -72,6 +72,8 @@ enum DictionaryCLI {
             return try await normalize(remaining, store: store)
         case "validate":
             return try await validate(remaining, store: store)
+        case "lint":
+            return try await lint(remaining, store: store)
         default:
             throw Failure("unknown dictionary command \(command)\n\(rootHelp)")
         }
@@ -136,24 +138,30 @@ enum DictionaryCLI {
     }
 
     private static func alias(_ arguments: [String], store: DictionaryStore) async throws -> String {
-        guard arguments.count == 3, let action = arguments.first, let id = arguments.dropFirst().first,
-              let variant = arguments.last else {
-            throw Failure("usage: sr dictionary alias add|remove <id> <variant>")
+        guard arguments.count >= 3, let action = arguments.first else {
+            throw Failure("usage: sr dictionary alias add|remove <id> <variant>...")
         }
         guard action == "add" || action == "remove" else { throw Failure("alias action must be add or remove") }
+        let id = arguments[1]
+        let variants = Array(arguments.dropFirst(2))
+        guard !variants.contains(where: { $0.hasPrefix("--") }) else { throw Failure("usage: sr dictionary alias add|remove <id> <variant>...") }
         let snapshot = try await loadForEdit(store)
         var document = snapshot.document
         guard let index = document.entries.firstIndex(where: { $0.id == id }) else { throw Failure("dictionary entry not found: \(id)") }
         if action == "add" {
-            guard termKey(document.entries[index].canonical) != termKey(variant),
-                  !document.entries[index].aliases.contains(where: { termKey($0) == termKey(variant) }) else {
-                throw Failure("alias already exists for \(id)")
+            for variant in variants {
+                guard termKey(document.entries[index].canonical) != termKey(variant),
+                      !document.entries[index].aliases.contains(where: { termKey($0) == termKey(variant) }) else {
+                    throw Failure("alias already exists for \(id): \(variant)")
+                }
+                document.entries[index].aliases.append(variant)
             }
-            document.entries[index].aliases.append(variant)
         } else {
-            let oldCount = document.entries[index].aliases.count
-            document.entries[index].aliases.removeAll { termKey($0) == termKey(variant) }
-            guard document.entries[index].aliases.count != oldCount else { throw Failure("alias not found for \(id)") }
+            for variant in variants {
+                let oldCount = document.entries[index].aliases.count
+                document.entries[index].aliases.removeAll { termKey($0) == termKey(variant) }
+                guard document.entries[index].aliases.count != oldCount else { throw Failure("alias not found for \(id): \(variant)") }
+            }
         }
         try document.validate()
         let saved = try await store.save(document, expected: snapshot.sourceData)
@@ -211,7 +219,36 @@ enum DictionaryCLI {
         try rejectWarning(snapshot)
         guard snapshot.sourceData != nil else { throw Failure("dictionary file does not exist at \(store.url.path)") }
         try snapshot.document.validate()
-        return "valid revision=\(snapshot.document.revision) entries=\(snapshot.document.entries.count)"
+        // Lint findings follow the verdict: they are advice, never a validation failure.
+        let lines = ["valid revision=\(snapshot.document.revision) entries=\(snapshot.document.entries.count)"]
+        return (lines + lintLines(DictionaryLint.issues(in: snapshot.document))).joined(separator: "\n")
+    }
+
+    private struct LintJSON: Encodable {
+        let code: DictionaryIssue.Code
+        let severity: DictionaryIssue.Severity
+        let entryIds: [String]
+        let terms: [String]
+        let suggestion: String?
+        let message: String
+    }
+
+    private static func lint(_ arguments: [String], store: DictionaryStore) async throws -> String {
+        let options = try parseOptions(arguments, scalar: [], repeated: [], flags: ["--json"])
+        let snapshot = try await store.load()
+        try rejectWarning(snapshot)
+        guard snapshot.sourceData != nil else { throw Failure("dictionary file does not exist at \(store.url.path)") }
+        let issues = DictionaryLint.issues(in: snapshot.document)
+        if options.flags.contains("--json") {
+            return try encode(issues.map {
+                LintJSON(code: $0.code, severity: $0.severity, entryIds: $0.entryIDs, terms: $0.terms, suggestion: $0.suggestion, message: $0.message)
+            })
+        }
+        return issues.isEmpty ? "no issues" : lintLines(issues).joined(separator: "\n")
+    }
+
+    private static func lintLines(_ issues: [DictionaryIssue]) -> [String] {
+        issues.map { "\($0.severity.rawValue): \($0.message)" }
     }
 
     private static func loadForEdit(_ store: DictionaryStore) async throws -> DictionarySnapshot {
@@ -302,10 +339,11 @@ enum DictionaryCLI {
       list [--json]
       add <canonical> [--id id] [--alias a]...
       update <id> [--canonical s] [--enabled true|false] [--suggest-similar true|false]
-      alias add|remove <id> <variant>
+      alias add|remove <id> <variant>...
       remove <id>
       normalize --text <string> [--suggest-similar] [--suggest-repairs] [--no-cleanup] [--json]
       validate
+      lint [--json]
 
     The dictionary is global. --file must precede the subcommand. Help and reads never create starter entries.
     """
@@ -322,12 +360,13 @@ enum DictionaryCLI {
         case "add": return "usage: sr dictionary [--file <path>] add <canonical> [--id id] [--alias a]..."
         case "update": return "usage: sr dictionary [--file <path>] update <id> [--canonical s] [--enabled true|false] [--suggest-similar true|false]"
         case "alias":
-            if tokens.dropFirst().first == "add" { return "usage: sr dictionary [--file <path>] alias add <id> <variant>" }
-            if tokens.dropFirst().first == "remove" { return "usage: sr dictionary [--file <path>] alias remove <id> <variant>" }
-            return "usage: sr dictionary [--file <path>] alias add|remove <id> <variant>"
+            if tokens.dropFirst().first == "add" { return "usage: sr dictionary [--file <path>] alias add <id> <variant>..." }
+            if tokens.dropFirst().first == "remove" { return "usage: sr dictionary [--file <path>] alias remove <id> <variant>..." }
+            return "usage: sr dictionary [--file <path>] alias add|remove <id> <variant>..."
         case "remove": return "usage: sr dictionary [--file <path>] remove <id>"
         case "normalize": return "usage: sr dictionary [--file <path>] normalize --text <string> [--suggest-similar] [--suggest-repairs] [--no-cleanup] [--json]"
         case "validate": return "usage: sr dictionary [--file <path>] validate"
+        case "lint": return "usage: sr dictionary [--file <path>] lint [--json]"
         default: return rootHelp
         }
     }

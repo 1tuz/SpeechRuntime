@@ -180,7 +180,9 @@ final class TextToolsTests: XCTestCase {
             suggestSimilar: true
         )
 
-        XCTAssertEqual(result.text, "Kubernetes kubernetez хельмн PostgreSQLdatabase")
+        // The glued words are a separator variant of the multi-word canonical, so they
+        // are replaced outright; nothing about them needs a fuzzy proposal.
+        XCTAssertEqual(result.text, "Kubernetes kubernetez хельмн PostgreSQL database")
         XCTAssertTrue(result.suggestions.contains { $0.observed == "kubernetez" })
         XCTAssertFalse(result.suggestions.contains { $0.observed == "хельмн" })
         XCTAssertFalse(result.suggestions.contains { $0.observed == "PostgreSQLdatabase" })

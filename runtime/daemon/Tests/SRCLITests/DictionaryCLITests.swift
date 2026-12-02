@@ -101,4 +101,35 @@ final class DictionaryCLITests: XCTestCase {
         XCTAssertTrue(invalidRejected)
         XCTAssertEqual(try Data(contentsOf: invalidFile), invalidBytes)
     }
+
+    func testLintAdvisesWithoutFailingAndAliasesAreAddedInBulk() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("DictionaryCLILint-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("dictionary.json")
+        func run(_ arguments: [String]) async throws -> String {
+            try await DictionaryCLI.run(["--file", file.path] + arguments)
+        }
+
+        _ = try await run(["add", "StatefullSet", "--id", "sfs", "--alias", "Statful set"])
+        _ = try await run(["add", "Haproxy", "--id", "haproxy"])
+        _ = try await run(["alias", "add", "haproxy", "хапрокси", "ха-прокси", "-хелм-"])
+        _ = try await run(["alias", "remove", "haproxy", "ха-прокси"])
+
+        let validated = try await run(["validate"])
+        XCTAssertTrue(validated.hasPrefix("valid revision=4 entries=2"), validated)
+        XCTAssertTrue(validated.contains("warning: «StatefullSet» may be a misspelling of «StatefulSet»"), validated)
+        XCTAssertTrue(validated.contains("hint: «Haproxy» is usually written «HAProxy»"), validated)
+        XCTAssertTrue(validated.contains("warning: «-хелм-» can never match"), validated)
+
+        let lint = try await run(["lint"])
+        XCTAssertTrue(lint.contains("warning: «-хелм-» can never match"), lint)
+        let json = try await run(["lint", "--json"])
+        let issues = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]])
+        XCTAssertTrue(issues.contains { $0["code"] as? String == "capitalization" && ($0["entry_ids"] as? [String]) == ["haproxy"] }, json)
+
+        let snapshot = try await DictionaryStore(url: file).load()
+        let entry = try XCTUnwrap(snapshot.document.entries.first { $0.id == "haproxy" })
+        XCTAssertEqual(entry.aliases, ["хапрокси", "-хелм-"])
+    }
 }

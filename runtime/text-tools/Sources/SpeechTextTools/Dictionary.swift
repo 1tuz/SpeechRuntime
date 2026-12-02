@@ -35,7 +35,7 @@ public struct DictionaryDocument: Codable, Equatable, Sendable {
         guard revision >= 0 else { throw DictionaryError.invalid("revision must be non-negative") }
         guard entries.count <= 1000 else { throw DictionaryError.invalid("at most 1000 entries are allowed") }
         var ids = Set<String>()
-        var terms: [String: String] = [:]
+        var terms: [String: (id: String, term: String)] = [:]
         var termCount = 0
         for entry in entries {
             guard !entry.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, entry.id.count <= 64, ids.insert(entry.id).inserted else { throw DictionaryError.invalid("entry IDs must be unique, non-blank, and at most 64 characters") }
@@ -50,10 +50,10 @@ public struct DictionaryDocument: Codable, Equatable, Sendable {
                     let key = Self.key(term)
                     guard !key.isEmpty else { throw DictionaryError.invalid("terms must contain a letter or digit") }
                     guard term.unicodeScalars.contains(where: { $0.properties.isAlphabetic || $0.properties.numericType != nil }) else { throw DictionaryError.invalid("terms must contain a letter or digit") }
-                    if let owner = terms[key], owner != entry.id {
-                        throw DictionaryError.invalid("conflicting terms across dictionary entries")
+                    if let owner = terms[key], owner.id != entry.id {
+                        throw DictionaryError.invalid("conflicting terms across dictionary entries: «\(owner.term)» (\(owner.id)) and «\(term)» (\(entry.id))")
                     }
-                    terms[key] = entry.id
+                    terms[key] = (entry.id, term)
                 }
             }
         }

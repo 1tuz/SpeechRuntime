@@ -37,38 +37,136 @@ public struct NormalizationResult: Codable, Sendable {
     }
 }
 
+/// Exact, deterministic replacement of dictionary terms. A candidate phrase is
+/// looked up in this order, and only a whole token sequence is ever replaced:
+/// 1. exact key (`DictionaryDocument.key`: case and whitespace runs ignored);
+/// 2. the same words with different separators: spaces and hyphens are
+///    interchangeable, so «демон-сет», «демон сет» and «демонсет» are one variant;
+/// 3. for a single word that already mixes Latin and Cyrillic letters only, the
+///    same with the Cyrillic letters transliterated, so «Aйдл» equals «Айдл».
+/// Steps 2 and 3 replace nothing when two entries claim the same form.
 public enum TranscriptNormalizer {
     private struct Token { let value: String; let start: Int; let end: Int }
     private struct Rule { let canonical: String; let entryID: String }
     private struct FuzzyTarget { let canonical: String; let entryID: String }
     private struct RepairCandidate { let range: Range<Int>; let replacement: String; let reason: String }
 
+    // Keep common technical spellings (C++, C#, .NET, CI/CD) in one token.
+    // Otherwise an alias such as "C" could be replaced inside "C++".
+    private static let tokenPattern = #"(?:\.[\p{L}\p{M}\p{N}_]+|[\p{L}\p{M}\p{N}_]+)(?:(?:[-./'’][\p{L}\p{M}\p{N}_]+)|[+#]+)*"#
+    private static let tokenRegex: NSRegularExpression = {
+        // The literal pattern is exercised by every tokenizer test.
+        try! NSRegularExpression(pattern: tokenPattern)
+    }()
+
+    private struct RuleIndex {
+        var exact: [String: Rule] = [:]
+        var fuzzy: [String: FuzzyTarget] = [:]
+        var bySeparators: [String: [Rule]] = [:]
+        var byScript: [String: [Rule]] = [:]
+
+        init(_ entries: [DictionaryEntry]) throws {
+            for entry in entries {
+                for source in [entry.canonical] + entry.aliases {
+                    let key = DictionaryDocument.key(source)
+                    let rule = Rule(canonical: entry.canonical, entryID: entry.id)
+                    if let existing = exact[key], existing.entryID != entry.id {
+                        throw DictionaryError.invalid("conflicting terms across dictionary entries")
+                    }
+                    exact[key] = rule
+                    if entry.suggestSimilar && !key.contains(" ") { fuzzy[key] = FuzzyTarget(canonical: entry.canonical, entryID: entry.id) }
+                    bySeparators[TranscriptNormalizer.relaxedKey(source), default: []].append(rule)
+                    byScript[TranscriptNormalizer.scriptKey(source), default: []].append(rule)
+                }
+            }
+        }
+
+        /// `singleToken` marks a phrase that is one word. Only such a word may
+        /// have both scripts inside it; a Russian word next to an English one is
+        /// ordinary speech and is never transliterated.
+        func rule(for phrase: String, singleToken: Bool) -> Rule? {
+            if let rule = exact[DictionaryDocument.key(phrase)] { return rule }
+            if let rule = TranscriptNormalizer.unambiguous(bySeparators[TranscriptNormalizer.relaxedKey(phrase)]) { return rule }
+            if singleToken, TranscriptNormalizer.mixesScripts(phrase) {
+                return TranscriptNormalizer.unambiguous(byScript[TranscriptNormalizer.scriptKey(phrase)])
+            }
+            return nil
+        }
+    }
+
+    /// Several enabled entries claiming one relaxed form make it ambiguous.
+    private static func unambiguous(_ bucket: [Rule]?) -> Rule? {
+        guard let bucket, bucket.allSatisfy({ $0.entryID == bucket[0].entryID }) else { return nil }
+        return bucket.first
+    }
+
+    /// Case-insensitive key that also ignores spaces, hyphens and the ё/е
+    /// distinction inside a term.
+    static func relaxedKey(_ value: String) -> String {
+        var result = String.UnicodeScalarView()
+        for scalar in DictionaryDocument.key(value).unicodeScalars where scalar != " " && scalar != "-" {
+            result.append(scalar == "ё" ? "е" : scalar)
+        }
+        return String(result)
+    }
+
+    private static let transliteration: [Unicode.Scalar: String] = [
+        "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e", "ж": "zh", "з": "z",
+        "и": "i", "й": "j", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r",
+        "с": "s", "т": "t", "у": "u", "ф": "f", "х": "h", "ц": "c", "ч": "ch", "ш": "sh", "щ": "sch",
+        "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+    ]
+
+    /// `relaxedKey` with Cyrillic letters rewritten in Latin. Compared only for
+    /// words that already mix both scripts, so an ordinary Russian word never
+    /// equals a Latin term.
+    static func scriptKey(_ value: String) -> String {
+        var result = String.UnicodeScalarView()
+        for scalar in relaxedKey(value).unicodeScalars {
+            if let latin = transliteration[scalar] { result.append(contentsOf: latin.unicodeScalars) }
+            else { result.append(scalar) }
+        }
+        return String(result)
+    }
+
+    private static func mixesScripts(_ value: String) -> Bool {
+        var cyrillic = false, latin = false
+        for scalar in value.unicodeScalars {
+            switch scalar.value {
+            case 0x0410...0x044F, 0x0450...0x045F, 0x0400...0x040F, 0x0460...0x052F: cyrillic = true
+            case 0x0041...0x005A, 0x0061...0x007A: latin = true
+            default: break
+            }
+        }
+        return cyrillic && latin
+    }
+
+    /// Whether the tokenizer can ever match `term` as one whole phrase: every
+    /// character must belong to a token, and only plain horizontal whitespace
+    /// may separate the tokens.
+    public static func isMatchableTerm(_ term: String) -> Bool {
+        let ns = term as NSString
+        let tokens = tokenRegex.matches(in: term, range: NSRange(location: 0, length: ns.length))
+        guard let first = tokens.first, let last = tokens.last,
+              first.range.location == 0, NSMaxRange(last.range) == ns.length else { return false }
+        for (previous, next) in zip(tokens, tokens.dropFirst()) {
+            let between = ns.substring(with: NSRange(location: NSMaxRange(previous.range), length: next.range.location - NSMaxRange(previous.range)))
+            if between.contains(where: { !$0.isWhitespace || $0.isNewline }) { return false }
+        }
+        return true
+    }
+
     public static func normalize(_ text: String, document: DictionaryDocument, cleanup: Bool = true, suggestSimilar: Bool = false, suggestRepairs: Bool = false) throws -> NormalizationResult {
         try document.validate()
         guard text.count <= 100_000 else { throw DictionaryError.invalid("transcript exceeds 100,000 characters") }
-        let selected = document.entries.filter(\.enabled)
-        // Keep common technical spellings (C++, C#, .NET, CI/CD) in one token.
-        // Otherwise an alias such as "C" could be replaced inside "C++".
-        let tokenPattern = try NSRegularExpression(pattern: #"(?:\.[\p{L}\p{M}\p{N}_]+|[\p{L}\p{M}\p{N}_]+)(?:(?:[-./'’][\p{L}\p{M}\p{N}_]+)|[+#]+)*"#)
         let ns = text as NSString
-        let allTokens = tokenPattern.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { m in
+        let allTokens = tokenRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { m in
             Token(value: ns.substring(with: m.range), start: m.range.location, end: NSMaxRange(m.range))
         }
         guard allTokens.count <= 20_000 else { throw DictionaryError.invalid("transcript has too many tokens") }
         let protected = try protectedRanges(text, length: ns.length)
         let protectedTokens = allTokens.map { intersects($0.start..<$0.end, protected) }
-        var rules: [String: Rule] = [:]
-        var fuzzy: [String: FuzzyTarget] = [:]
-        for entry in selected {
-            for source in [entry.canonical] + entry.aliases {
-                let key = DictionaryDocument.key(source)
-                if let existing = rules[key], existing.entryID != entry.id {
-                    throw DictionaryError.invalid("conflicting terms across dictionary entries")
-                }
-                rules[key] = Rule(canonical: entry.canonical, entryID: entry.id)
-                if entry.suggestSimilar && !key.contains(" ") { fuzzy[key] = FuzzyTarget(canonical: entry.canonical, entryID: entry.id) }
-            }
-        }
+        let ruleIndex = try RuleIndex(document.entries.filter(\.enabled))
 
         var edits: [TextEdit] = []
         var consumed = Set<Int>()
@@ -84,7 +182,7 @@ public enum TranscriptNormalizer {
                         if between.isEmpty || between.contains(where: { !$0.isWhitespace || $0.isNewline }) { break }
                     }
                     let phrase = ns.substring(with: NSRange(location: allTokens[i].start, length: allTokens[j].end - allTokens[i].start))
-                    if let rule = rules[DictionaryDocument.key(phrase)] { best = (j, rule, phrase) }
+                    if let rule = ruleIndex.rule(for: phrase, singleToken: j == i) { best = (j, rule, phrase) }
                 }
                 if let (j, rule, phrase) = best {
                     let start = allTokens[i].start, end = allTokens[j].end
@@ -115,8 +213,8 @@ public enum TranscriptNormalizer {
         if suggestSimilar && fuzzyAllowed {
             for (index, token) in allTokens.enumerated() where !protectedTokens[index] && !consumed.contains(index) {
                 let word = DictionaryDocument.key(token.value)
-                guard word.count >= 7, rules[word] == nil else { continue }
-                let candidates = fuzzy.filter { $0.key.count >= 7 && abs($0.key.count - word.count) <= 1 && distanceOne(word, $0.key) }
+                guard word.count >= 7, ruleIndex.exact[word] == nil else { continue }
+                let candidates = ruleIndex.fuzzy.filter { $0.key.count >= 7 && abs($0.key.count - word.count) <= 1 && distanceOne(word, $0.key) }
                 let targets = Dictionary(grouping: candidates.values, by: \.entryID)
                 if targets.count == 1, let match = targets.values.first?.first, suggestions.count < 64 {
                     suggestions.append(TextSuggestion(start: token.start, length: token.end-token.start, observed: token.value, replacement: match.canonical, reason: "similar dictionary term; review before applying", entryID: match.entryID))

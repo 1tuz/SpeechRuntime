@@ -65,11 +65,12 @@ sr dictionary [--file <path>] path
 sr dictionary [--file <path>] list [--json]
 sr dictionary [--file <path>] add <canonical> [--id <id>] [--alias <value>]...
 sr dictionary [--file <path>] update <id> [--canonical <value>] [--enabled true|false] [--suggest-similar true|false]
-sr dictionary [--file <path>] alias add <id> <value>
-sr dictionary [--file <path>] alias remove <id> <value>
+sr dictionary [--file <path>] alias add <id> <value>...
+sr dictionary [--file <path>] alias remove <id> <value>...
 sr dictionary [--file <path>] remove <id>
 sr dictionary [--file <path>] normalize --text <text> [--suggest-similar] [--suggest-repairs] [--no-cleanup] [--json]
 sr dictionary [--file <path>] validate
+sr dictionary [--file <path>] lint [--json]
 ```
 
 ```sh
@@ -178,6 +179,8 @@ raw text and re-normalize, or calculate a new mapping itself.
 
 Only whole aliases/canonical spellings are replaced, without cascading. Longest
 matching phrases win; punctuation and line breaks cannot join two phrase parts.
+Since v1.4 spaces and hyphens inside a term are interchangeable; see
+[Matching tolerance](#matching-tolerance-dictionary-lint-and-dictation-window-v14).
 URLs, email addresses and recognized code spans are protected. These are bounded
 text heuristics, not a parser for every programming language or shell command.
 Conflicting enabled rules anywhere in the global dictionary are rejected instead
@@ -216,6 +219,52 @@ pauses, cross-utterance repairs, repeated-word removal, phonetic matching, gener
 punctuation correction and LLM rewriting remain unsupported. These boundaries
 avoid making an uncertain guess. A repair proposal must never become a dictionary
 alias automatically. The Finder integration does not request repair proposals.
+
+## Matching tolerance, dictionary lint and dictation window (v1.4)
+
+Matching is still exact and deterministic, but a candidate phrase is looked up in
+three steps (`TranscriptNormalizer.swift`): by the exact key as before; then as the
+same words with different separators, so spaces and hyphens are interchangeable
+(«демон-сет», «демон сет» and «демонсет» are one variant) and `ё` equals `е`; then,
+for a single word that already mixes Latin and Cyrillic letters only, as the same
+word with the Cyrillic letters transliterated («Aйдл» equals «Айдл»). An ordinary
+Russian word next to an English one is never transliterated, and a relaxed form that
+two enabled entries claim replaces nothing.
+
+`DictionaryLint.issues(in:)` is advisory: it never changes normalization and never
+blocks saving. It reports near-duplicate canonical spellings within two edits; a
+canonical within two edits of a verified spelling from `KnownSpellings.swift`
+(generated from the evaluation glossary and the Kubernetes API kinds, so an unknown
+but correct term is not reported); a capitalization that differs from the verified
+one; a term the tokenizer can never match, such as a pasted comma-separated list;
+terms of two entries that coincide once separators are ignored; a phrase of one
+entry that contains a variant of another entry, with the missing variant as a
+suggestion; and a repeated term inside one entry. The conflict error from
+`validate()` now names both terms and their entry IDs.
+
+In the window the alias editor accepts commas and semicolons as separators,
+warnings are listed above the entries, and the selected entry shows its findings
+with buttons to apply a known spelling or to add the suggested variant. In the
+live transcription window “Correct and add to dictionary…” joins an existing entry
+when the typed replacement already is its canonical spelling or one of its
+variants, and its error messages are localized.
+
+`sr dictionary lint [--json]` prints the findings; `validate` prints them after its
+verdict and still fails only on an invalid file. `alias add|remove <id> <value>...`
+takes several variants at once.
+
+The live transcription window shows whether the shared dictionary is on and how many
+replacements it made in the session; the switch itself stays in the main panel
+settings. Its header has a segmented control for the audio source: microphone,
+microphone + system audio, or system audio. System audio is captured with
+ScreenCaptureKit (macOS asks for permission on first use) and converted to the same
+canonical stream. With both sources selected they are averaged per microphone
+chunk, and system audio never lags behind by more than a second. Switching during a
+session starts the new input before stopping the old one; if the new input cannot
+start, the previous source stays and the error is shown.
+
+Not verified in development: live system audio capture and dictation quality of the
+mixed signal. Routing and mixing are covered by unit tests only.
 
 ## Client integration boundary
 
