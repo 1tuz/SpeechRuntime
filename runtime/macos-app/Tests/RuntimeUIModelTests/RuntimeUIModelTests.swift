@@ -4,12 +4,12 @@ import XCTest
 
 final class RuntimeUIModelTests: XCTestCase {
     func testGigaamDownloadIntegrityRequiresExactSizeAndDigest() {
-        XCTAssertEqual(GigaamModelSpec.id, "gigaam")
-        XCTAssertEqual(GigaamModelSpec.architecture, "gigaam")
-        XCTAssertTrue(GigaamModelSpec.matchesPublishedAsset(size: 273_724_832, sha256: "78d63b47723b7f8d78c6113a6ef983b5a86e2a86f6c273e1f5cb6967b1c4467a"))
+        XCTAssertEqual(GigaamModelSpec.id, "gigaam-v4-rnnt")
+        XCTAssertEqual(GigaamModelSpec.architecture, "gigaam_v4")
+        XCTAssertTrue(GigaamModelSpec.matchesPublishedAsset(size: 277_161_120, sha256: "84a20c7b77124813ebaf301488730bc43e72c4c981d2ac6f6dcb6dfffc292abb"))
         XCTAssertFalse(GigaamModelSpec.matchesPublishedAsset(size: 273_724_831, sha256: GigaamModelSpec.sha256))
         XCTAssertFalse(GigaamModelSpec.matchesPublishedAsset(size: 277_161_120, sha256: String(repeating: "0", count: 64)))
-        XCTAssertTrue(GigaamModelSpec.downloadURL.absoluteString.contains("/3efd5b39882ceadca5570a8fb9fa1a2c801d6d6d/"))
+        XCTAssertTrue(GigaamModelSpec.downloadURL.absoluteString.contains("/model-gigaam-v4-q8/"))
     }
 
     func testCPUFirstSampleAndRestartAreUnknown() {
@@ -91,7 +91,7 @@ final class RuntimeUIModelTests: XCTestCase {
         XCTAssertTrue(merged["defaultModel"] is NSNull)
     }
     func testHealthUsesSelectedModelAndRespectsExplicitNoDefault() throws {
-        let data = Data(#"{"ok":true,"default_model":"gigaam","worker":{"models":[{"model":"parakeet-ultra","loaded":true},{"model":"gigaam","loaded":false}]}}"#.utf8)
+        let data = Data(#"{"ok":true,"default_model":"gigaam-v4-rnnt","worker":{"models":[{"model":"parakeet-ultra","loaded":true},{"model":"gigaam-v4-rnnt","loaded":false}]}}"#.utf8)
         let snapshot = try JSONDecoder().decode(RuntimeSnapshot.self, from: data)
         XCTAssertEqual(snapshot.selectedModel?.model, GigaamModelSpec.id)
         XCTAssertFalse(snapshot.modelLoaded)

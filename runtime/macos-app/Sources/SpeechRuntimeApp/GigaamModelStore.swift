@@ -43,16 +43,9 @@ final class GigaamModelStore {
         return kind
     }
 
-    /// Pure classification for the pinned Q8_0 asset. Its conversion retains a
-    /// small F32/F16 tensor subset, so the exact published histogram is mixed.
+    /// Pure classification for the pinned v4 Q8_0 asset.
     nonisolated static func kind(size: Int64, quantization: GGUFQuantization) -> InstalledKind {
-        let isPublishedHistogram: Bool
-        if case let .mixed(other) = quantization {
-            isPublishedHistogram = other == "F32 × 394 + F16 × 32 + Q8_0 × 134"
-        } else {
-            isPublishedHistogram = false
-        }
-        return size == GigaamModelSpec.expectedBytes && isPublishedHistogram
+        return size == GigaamModelSpec.expectedBytes && quantization == .q8_0
             ? .publishedQ8 : .legacyNonQ8(size: size, quantization: quantization)
     }
 

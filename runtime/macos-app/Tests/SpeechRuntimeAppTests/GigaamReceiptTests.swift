@@ -7,8 +7,7 @@ import RuntimeUIModel
 /// The pure size/quantization classification is the boundary under test.
 final class GigaamReceiptTests: XCTestCase {
     func testPublishedQ8ModelMixedHistogramCountsAsPublished() {
-        XCTAssertEqual(GigaamModelStore.kind(size: 273_724_832,
-            quantization: .mixed(other: "F32 × 394 + F16 × 32 + Q8_0 × 134")), .publishedQ8)
+        XCTAssertEqual(GigaamModelStore.kind(size: 277_161_120, quantization: .q8_0), .publishedQ8)
     }
 
     func testWrongPublishedHistogramStaysUnverified() {
@@ -37,6 +36,7 @@ final class GigaamReceiptTests: XCTestCase {
         XCTAssertEqual(AppPaths.defaultModelAfterGigaamInstall(nil), GigaamModelSpec.id)
         XCTAssertEqual(AppPaths.defaultModelAfterGigaamInstall("parakeet-ultra"), GigaamModelSpec.id)
         XCTAssertEqual(AppPaths.defaultModelAfterGigaamInstall("gigaam-v4-rnnt"), GigaamModelSpec.id)
+        XCTAssertEqual(AppPaths.defaultModelAfterGigaamInstall("gigaam"), GigaamModelSpec.id)
         XCTAssertEqual(AppPaths.defaultModelAfterGigaamInstall("custom-model"), "custom-model")
     }
 }

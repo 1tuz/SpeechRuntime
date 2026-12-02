@@ -4,14 +4,14 @@ import RuntimeUIModel
 
 /// Stable model IDs for the ASR manager.
 enum ASRModelChoice: String, CaseIterable, Identifiable, Hashable {
-    case gigaam = "gigaam"
+    case gigaam = "gigaam-v4-rnnt"
     case parakeetUltra = "parakeet-ultra"
 
     var id: String { rawValue }
     var title: String {
         switch self {
         case .parakeetUltra: "NVIDIA Parakeet Ultra"
-        case .gigaam: "GigaAM v3 E2E RNN-T"
+        case .gigaam: "GigaAM v4 E2E RNN-T"
         }
     }
     var detail: String {

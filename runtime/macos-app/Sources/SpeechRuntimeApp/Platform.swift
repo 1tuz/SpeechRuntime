@@ -76,7 +76,7 @@ enum AppPaths {
     static let agent = support.appendingPathComponent("com.speechruntime.agent.plist")
     static let log = support.appendingPathComponent("daemon.log")
     static let receipt = support.appendingPathComponent("parakeet-receipt.json")
-    static let gigaamReceipt = support.appendingPathComponent("gigaam-receipt.json")
+    static let gigaamReceipt = support.appendingPathComponent("gigaam-v4-q8-receipt.json")
     static let label = "com.speechruntime.agent"
     static var binaryDirectory: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS") }
     static func executable(_ name: String) -> URL { binaryDirectory.appendingPathComponent(name) }
@@ -130,7 +130,7 @@ enum AppPaths {
         if entry["backend"] == nil { entry["backend"] = "ane" }
         if entry["languages"] == nil { entry["languages"] = ["ru"] }
         if entry["notes"] == nil {
-            entry["notes"] = "GigaAM v3 E2E RNN-T Q8_0; MIT"
+            entry["notes"] = "GigaAM v4 E2E RNN-T Q8_0; MIT"
         }
         models[GigaamModelSpec.id] = entry
         object["models"] = models
@@ -145,7 +145,7 @@ enum AppPaths {
     }
     static func defaultModelAfterGigaamInstall(_ current: String?) -> String? {
         guard let current else { return GigaamModelSpec.id }
-        if current == ModelSpec.id || current == "gigaam-v4-rnnt" { return GigaamModelSpec.id }
+        if current == ModelSpec.id || current == "gigaam" { return GigaamModelSpec.id }
         return current
     }
     static func selectModel(_ model: String) throws {
