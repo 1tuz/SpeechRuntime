@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import SpeechRuntimeCore
 import SwiftUI
 
 /// A floating transcript window. Closing it also stops microphone capture.
