@@ -176,6 +176,9 @@ struct SetupWizardView: View {
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
     }
 
+    // @ViewBuilder: a plain switch over differently-typed modified Labels as an
+    // expression trips a type-checker crash on the CI toolchain.
+    @ViewBuilder
     private func statusLabel(_ status: AudioPermissions.Status) -> some View {
         switch status {
         case .granted:
