@@ -303,6 +303,7 @@
 "live.correction.changed" = "The rule was saved, but the selected text changed. Please correct it again.";
 "live.starting" = "Starting…";
 "live.start" = "Start";
+"live.open" = "Open dictation window";
 "live.stop" = "Stop";
 "live.stopping" = "Finishing…";
 "live.recording" = "Recording";

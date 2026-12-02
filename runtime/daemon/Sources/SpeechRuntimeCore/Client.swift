@@ -7,18 +7,18 @@ public struct RuntimeClient: Sendable {
     public var token: String
     private let session: URLSession
 
-    public init(baseURL: URL, token: String) {
+    public init(baseURL: URL, token: String, requestTimeout: TimeInterval = 600, resourceTimeout: TimeInterval = 900) {
         self.baseURL = baseURL
         self.token = token
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 600
-        config.timeoutIntervalForResource = 900
+        config.timeoutIntervalForRequest = requestTimeout
+        config.timeoutIntervalForResource = resourceTimeout
         self.session = URLSession(configuration: config)
     }
 
-    public static func local() throws -> RuntimeClient {
+    public static func local(requestTimeout: TimeInterval = 600, resourceTimeout: TimeInterval = 900) throws -> RuntimeClient {
         let token = try String(contentsOf: Paths.token, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-        return RuntimeClient(baseURL: URL(string: "http://127.0.0.1:8477")!, token: token)
+        return RuntimeClient(baseURL: URL(string: "http://127.0.0.1:8477")!, token: token, requestTimeout: requestTimeout, resourceTimeout: resourceTimeout)
     }
 
     public enum Failure: Error, CustomStringConvertible {

@@ -303,6 +303,7 @@
 "live.correction.changed" = "Правило сохранено, но выделенный текст изменился. Исправьте его повторно.";
 "live.starting" = "Запуск…";
 "live.start" = "Начать";
+"live.open" = "Открыть окно диктовки";
 "live.stop" = "Остановить";
 "live.stopping" = "Завершение…";
 "live.recording" = "Запись";

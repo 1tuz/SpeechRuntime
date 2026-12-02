@@ -24,6 +24,8 @@ final class LiveTranscriptionModel: ObservableObject {
     private var engine: AVAudioEngine?
     private var capture: MicrophoneCapture?
     private var task: Task<Void, Never>?
+    private var generation = 0
+    private var awaitingPermission = false
 
     func start(model: String, normalize: Bool) {
         guard !isStarting, !isRecording, !isStopping else { return }
@@ -31,6 +33,9 @@ final class LiveTranscriptionModel: ObservableObject {
         text = ""
         errorMessage = nil
         warningMessage = nil
+        generation += 1
+        let currentGeneration = generation
+        awaitingPermission = true
         task = Task { [weak self] in
             guard let self else { return }
             var client: RuntimeClient?
@@ -40,9 +45,11 @@ final class LiveTranscriptionModel: ObservableObject {
                     throw LiveCaptureError.message("Microphone access denied. Allow access in System Settings.")
                 }
                 try Task.checkCancellation()
-                let api = try RuntimeClient.local()
+                self.awaitingPermission = false
+                let opener = try RuntimeClient.local(requestTimeout: 120, resourceTimeout: 120)
+                let api = try RuntimeClient.local(requestTimeout: 30, resourceTimeout: 45)
                 client = api
-                let opened = try await api.openStream(model: model)
+                let opened = try await opener.openStream(model: model)
                 guard let id = opened["stream"] as? String else {
                     throw LiveCaptureError.message("The service did not return a stream identifier.")
                 }
@@ -111,14 +118,18 @@ final class LiveTranscriptionModel: ObservableObject {
             } catch is CancellationError {
                 // Starting was cancelled by the user.
             } catch {
-                self.errorMessage = error.localizedDescription
+                if !Task.isCancelled && self.generation == currentGeneration {
+                    self.errorMessage = error.localizedDescription
+                }
             }
+            guard self.generation == currentGeneration else { return }
             self.engine?.inputNode.removeTap(onBus: 0)
             self.engine?.stop()
             self.engine = nil
             self.capture = nil
             if let client, let streamID { _ = try? await client.cancelStream(streamID) }
             self.isStarting = false
+            self.awaitingPermission = false
             self.isRecording = false
             self.isStopping = false
             self.task = nil
@@ -126,7 +137,19 @@ final class LiveTranscriptionModel: ObservableObject {
     }
 
     func stop() {
-        if isStarting { task?.cancel(); return }
+        if isStarting {
+            task?.cancel()
+            if awaitingPermission {
+                generation += 1
+                awaitingPermission = false
+                isStarting = false
+                task = nil
+            } else {
+                isStarting = false
+                isStopping = true
+            }
+            return
+        }
         guard isRecording, !isStopping else { return }
         isStopping = true
         isRecording = false

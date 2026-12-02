@@ -169,7 +169,7 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         let open = NSMenuItem(title: L("menu.openPanel"), action: #selector(togglePanel), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
-        let live = NSMenuItem(title: L("live.start"), action: #selector(openLiveTranscription), keyEquivalent: "")
+        let live = NSMenuItem(title: L("live.open"), action: #selector(openLiveTranscription), keyEquivalent: "")
         live.target = self
         menu.addItem(live)
         let dictionary = NSMenuItem(title: L("dictionary.title"), action: #selector(openDictionary), keyEquivalent: "")

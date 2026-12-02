@@ -10,6 +10,7 @@ final class LiveTranscriptionWindowController: NSObject, NSWindowDelegate {
 
     func show(model: LiveTranscriptionModel, start: @escaping () -> Void) {
         self.model = model
+        NSApp.activate(ignoringOtherApps: true)
         if let panel {
             panel.makeKeyAndOrderFront(nil)
             return
@@ -17,6 +18,8 @@ final class LiveTranscriptionWindowController: NSObject, NSWindowDelegate {
         let panel = LiveTranscriptPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360),
                                         styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
         panel.minSize = NSSize(width: 340, height: 240)
+        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        panel.maxSize = NSSize(width: max(340, visible.width - 32), height: max(240, visible.height - 32))
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isOpaque = false
@@ -27,9 +30,15 @@ final class LiveTranscriptionWindowController: NSObject, NSWindowDelegate {
         panel.isReleasedWhenClosed = false
         panel.isMovableByWindowBackground = false
         panel.delegate = self
-        panel.contentView = NSHostingView(rootView: LiveTranscriptView(model: model, start: start, close: { [weak self] in
+        let hosting = NSHostingView(rootView: LiveTranscriptView(model: model, start: start, close: { [weak self] in
             self?.panel?.close()
         }))
+        // The text view's ideal height can grow with the transcript; the user,
+        // not SwiftUI's intrinsic sizing, controls the panel's dimensions.
+        hosting.sizingOptions = []
+        hosting.frame = NSRect(origin: .zero, size: panel.frame.size)
+        hosting.autoresizingMask = [.width, .height]
+        panel.contentView = hosting
         panel.center()
         self.panel = panel
         panel.makeKeyAndOrderFront(nil)
@@ -200,12 +209,24 @@ private final class CorrectableTextView: NSTextView {
     var correct: ((NSRange) -> Void)?
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = super.menu(for: event) ?? NSMenu()
+        let menu = NSMenu()
+        let standard = super.menu(for: event)
         if selectedRange().length > 0 {
+            let copyTitle = standard?.items.first(where: { $0.action == #selector(NSText.copy(_:)) })?.title ?? L("live.copy")
+            let copy = NSMenuItem(title: copyTitle, action: #selector(NSText.copy(_:)), keyEquivalent: "")
+            copy.target = self
+            menu.addItem(copy)
             menu.addItem(.separator())
             let item = NSMenuItem(title: L("live.correction.menu"), action: #selector(correctSelectedText), keyEquivalent: "")
             item.target = self
             menu.addItem(item)
+        }
+        if !string.isEmpty {
+            if let standardItem = standard?.items.first(where: { $0.action == #selector(NSText.selectAll(_:)) }),
+               let selectAll = standardItem.copy() as? NSMenuItem {
+                selectAll.target = self
+                menu.addItem(selectAll)
+            }
         }
         return menu
     }

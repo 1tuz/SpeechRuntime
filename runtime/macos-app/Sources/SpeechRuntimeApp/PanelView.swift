@@ -19,7 +19,7 @@ struct RuntimePanel: View {
             header
             power
             Button(action: startLiveTranscription) {
-                Label(L("live.start"), systemImage: "mic")
+                Label(L("live.open"), systemImage: "mic")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
                     .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
