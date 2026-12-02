@@ -420,3 +420,7 @@ Remove deletes both files and refuses while the daemon is using them. Neither se
 nor service startup installs or loads this component. Inference runs only for explicit
 system-audio requests to the [diarization API](../docs/diarization-api.md). It does not
 modify the ASR worker or its idle-unload policy.
+
+### Live microphone enhancement
+
+The transcription window can optionally send microphone audio through LocalVQE before ASR. The option is off by default. System audio stays on its own unprocessed track. If the component cannot be opened, the app warns and uses the original microphone signal. An error after processing starts stops the session. This integration does not send a playback reference and does not provide echo cancellation. Real-audio behavior and performance remain unverified.

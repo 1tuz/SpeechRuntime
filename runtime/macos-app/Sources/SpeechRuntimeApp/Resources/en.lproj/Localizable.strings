@@ -143,6 +143,13 @@
 "optional.local-vqe.detail" = "Noise, reverb and echo reduction.";
 "optional.local-vqe.size" = "~19.6 MB weights";
 "optional.local-vqe.error.busy" = "The engine is in use by the running service. Try again after the current enhancement request finishes.";
+"live.local-vqe.toggle" = "LocalVQE";
+"live.local-vqe.help" = "Enhance microphone audio before recognition. Requires the optional LocalVQE component; system audio stays unchanged.";
+"live.local-vqe.unavailable" = "LocalVQE is unavailable. Using the original microphone audio.";
+"live.local-vqe.lengthMismatch" = "LocalVQE returned an incomplete audio stream; recognition stopped to avoid losing microphone audio.";
+"live.repair.apply" = "Apply";
+"live.repair.none" = "No supported repair suggestions for this selection.";
+"live.repair.suggest" = "Suggest a correction";
 "optional.ls-eend.title" = "LS-EEND diarization";
 "optional.ls-eend.detail" = "Live speaker separation. Not available yet.";
 "optional.ls-eend.size" = "multiple model files";

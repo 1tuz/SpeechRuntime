@@ -67,6 +67,7 @@ private struct LiveTranscriptView: View {
     @State private var copied = false
     @State private var copyFeedbackTask: Task<Void, Never>?
     @State private var correctionError: String?
+    @State private var repairSuggestions: [LiveRepairProposal] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -102,8 +103,23 @@ private struct LiveTranscriptView: View {
                     .accessibilityLabel(L(copied ? "live.copied" : "live.copy"))
             }
             Divider()
-            TranscriptTextView(text: model.text, correct: correctSelection)
+            TranscriptTextView(text: model.text, correct: correctSelection, suggestRepairs: suggestRepairs)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if !repairSuggestions.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(repairSuggestions.enumerated()), id: \.offset) { index, proposal in
+                        HStack {
+                            Text("\(proposal.observed) → \(proposal.replacement)")
+                                .lineLimit(1)
+                            Spacer()
+                            Button(L("live.repair.apply")) { acceptRepair(proposal, index: index) }
+                                .controlSize(.small)
+                            Button(L("cancel")) { repairSuggestions.remove(at: index) }
+                                .controlSize(.small)
+                        }
+                    }
+                }
+            }
             if correctionError != nil || model.errorMessage != nil || model.warningMessage != nil {
               ScrollView {
                 VStack(alignment: .leading) {
@@ -138,6 +154,11 @@ private struct LiveTranscriptView: View {
                      : L("live.dictionary.off"))
                     .font(.caption).foregroundStyle(.secondary)
                     .help(L("live.dictionary.help"))
+                Toggle(L("live.local-vqe.toggle"), isOn: $model.localVQEEnabled)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                    .help(L("live.local-vqe.help"))
+                    .disabled(model.isRecording || model.isStarting || model.isStopping)
                 Spacer()
                 Button(model.isRecording || model.isStarting ? L("live.stop") : L("live.start")) {
                     if model.isRecording || model.isStarting { model.stop() } else { start() }
@@ -149,6 +170,25 @@ private struct LiveTranscriptView: View {
         .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .liveGlass(reduceTransparency: reduceTransparency || !liquidGlassEnabled)
+    }
+
+    private func suggestRepairs(_ range: NSRange) {
+        let snapshot = model.text
+        guard Range(range, in: snapshot) != nil else { return }
+        Task { @MainActor in
+            do {
+                let client = try RuntimeClient.local()
+                let response = try await client.normalizeText(snapshot, cleanup: false, suggestRepairs: true)
+                guard response["raw_text"] as? String == snapshot else {
+                    throw LiveCaptureError.message("Repair suggestions did not match the current transcript.")
+                }
+                let proposals = (response["suggestions"] as? [[String: Any]] ?? []).compactMap(LiveRepairProposal.init)
+                let matching = proposals.filter { $0.range.location >= range.location && NSMaxRange($0.range) <= NSMaxRange(range) }
+                guard !matching.isEmpty else { correctionError = L("live.repair.none"); return }
+                correctionError = nil
+                repairSuggestions = matching
+            } catch { correctionError = error.localizedDescription }
+        }
     }
 
     private func correctSelection(_ range: NSRange) {
@@ -176,6 +216,15 @@ private struct LiveTranscriptView: View {
                 } catch { correctionError = error.localizedDescription }
             }
         } catch { correctionError = error.localizedDescription }
+    }
+
+    private func acceptRepair(_ proposal: LiveRepairProposal, index: Int) {
+        guard model.applyRepair(proposal) else {
+            correctionError = L("live.correction.changed")
+            repairSuggestions.removeAll()
+            return
+        }
+        repairSuggestions.remove(at: index)
     }
 }
 
@@ -230,6 +279,7 @@ private struct AudioSourceControl: NSViewRepresentable {
 private struct TranscriptTextView: NSViewRepresentable {
     let text: String
     let correct: (NSRange) -> Void
+    let suggestRepairs: (NSRange) -> Void
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
@@ -258,12 +308,14 @@ private struct TranscriptTextView: NSViewRepresentable {
         view.autoresizingMask = [.width]
         view.textContainer?.widthTracksTextView = true
         view.correct = correct
+        view.suggestRepairs = suggestRepairs
         scroll.documentView = view
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? CorrectableTextView else { return }
         view.correct = correct
+        view.suggestRepairs = suggestRepairs
         if view.string != text {
             let selection = view.selectedRange()
             view.string = text
@@ -274,6 +326,7 @@ private struct TranscriptTextView: NSViewRepresentable {
 
 private final class CorrectableTextView: NSTextView {
     var correct: ((NSRange) -> Void)?
+    var suggestRepairs: ((NSRange) -> Void)?
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
@@ -283,6 +336,9 @@ private final class CorrectableTextView: NSTextView {
             let copy = NSMenuItem(title: copyTitle, action: #selector(NSText.copy(_:)), keyEquivalent: "")
             copy.target = self
             menu.addItem(copy)
+            let repair = NSMenuItem(title: L("live.repair.suggest"), action: #selector(suggestSelectedRepairs), keyEquivalent: "")
+            repair.target = self
+            menu.addItem(repair)
             menu.addItem(.separator())
             let item = NSMenuItem(title: L("live.correction.menu"), action: #selector(correctSelectedText), keyEquivalent: "")
             item.target = self
@@ -299,6 +355,7 @@ private final class CorrectableTextView: NSTextView {
     }
 
     @objc private func correctSelectedText() { correct?(selectedRange()) }
+    @objc private func suggestSelectedRepairs() { suggestRepairs?(selectedRange()) }
 }
 
 private extension View {

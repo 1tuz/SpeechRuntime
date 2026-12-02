@@ -31,6 +31,10 @@ final class LiveTranscriptionModel: ObservableObject {
     }
     @Published private(set) var errorMessage: String?
     @Published private(set) var warningMessage: String?
+    /// Optional LocalVQE pass for microphone audio. Disabled by default.
+    @Published var localVQEEnabled: Bool {
+        didSet { UserDefaults.standard.set(localVQEEnabled, forKey: "liveLocalVQEEnabled") }
+    }
     @Published private(set) var isRecording = false
     @Published private(set) var isStopping = false
     @Published private(set) var isStarting = false
@@ -42,6 +46,9 @@ final class LiveTranscriptionModel: ObservableObject {
     private var streamModel: String?
     private var streamIDs: [AudioTrack: String] = [:]
     private var streamCursors: [AudioTrack: Int] = [:]
+    private var enhancementStreamID: String?
+    private var enhancementInputSamples = 0
+    private var enhancementOutputSamples = 0
     private var transcriptSources: Set<AudioTrack> = []
     /// The last source whose inputs started; a failed switch returns to it.
     private var appliedSource: AudioSource?
@@ -53,6 +60,7 @@ final class LiveTranscriptionModel: ObservableObject {
 
     init() {
         audioSource = AudioSource(rawValue: UserDefaults.standard.string(forKey: "liveAudioSource") ?? "") ?? .microphone
+        localVQEEnabled = UserDefaults.standard.bool(forKey: "liveLocalVQEEnabled")
     }
 
     func start(model: String, normalize: Bool) {
@@ -67,6 +75,9 @@ final class LiveTranscriptionModel: ObservableObject {
         transcriptSources = []
         streamIDs = [:]
         streamCursors = [:]
+        enhancementStreamID = nil
+        enhancementInputSamples = 0
+        enhancementOutputSamples = 0
         streamModel = model
         generation += 1
         let currentGeneration = generation
@@ -90,6 +101,7 @@ final class LiveTranscriptionModel: ObservableObject {
                 client = api
                 self.streamAPI = opener
                 try await self.ensureStreams(for: self.audioSource)
+                try await self.ensureEnhancementStream(for: self.audioSource)
                 try Task.checkCancellation()
                 let capture = LiveAudioCapture(mode: audioSource)
                 self.capture = capture
@@ -135,12 +147,38 @@ final class LiveTranscriptionModel: ObservableObject {
                 for await packet in capture.samples {
                     try Task.checkCancellation()
                     guard let id = self.streamIDs[packet.track] else { continue }
-                    if !packet.samples.isEmpty { _ = try await api.streamAudio(stream: id, pcm: packet.samples) }
+                    if !packet.samples.isEmpty {
+                        if packet.track == .microphone, let enhancementID = self.enhancementStreamID {
+                            // A failed push may have advanced the stateful enhancement stream.
+                            // Retrying raw audio could duplicate or omit samples, so fail the
+                            // session instead of silently switching a partially enhanced track.
+                            let response = try await api.enhanceStreamAudio(
+                                stream: enhancementID, mic: LocalPCM.encode(packet.samples))
+                            let enhanced = try Self.enhancedSamples(response)
+                            self.enhancementInputSamples += packet.samples.count
+                            self.enhancementOutputSamples += enhanced.count
+                            if !enhanced.isEmpty { _ = try await api.streamAudio(stream: id, pcm: enhanced) }
+                        } else {
+                            _ = try await api.streamAudio(stream: id, pcm: packet.samples)
+                        }
+                    }
                     for track in AudioTrack.allCases where self.streamIDs[track] != nil {
                         _ = try await drain(track, 0)
                     }
                 }
                 if let failure = capture.failure { throw failure }
+                if let enhancementID = self.enhancementStreamID {
+                    let response = try await api.enhanceStreamEnd(enhancementID)
+                    let tail = try Self.enhancedSamples(response)
+                    self.enhancementOutputSamples += tail.count
+                    if !tail.isEmpty, let micStream = self.streamIDs[.microphone] {
+                        _ = try await api.streamAudio(stream: micStream, pcm: tail)
+                    }
+                    guard self.enhancementOutputSamples == self.enhancementInputSamples else {
+                        throw LiveCaptureError.message(L("live.local-vqe.lengthMismatch"))
+                    }
+                    self.enhancementStreamID = nil
+                }
                 for id in self.streamIDs.values { _ = try await api.endStream(id) }
                 let deadline = Date().addingTimeInterval(120)
                 var ended = Set<AudioTrack>()
@@ -167,8 +205,12 @@ final class LiveTranscriptionModel: ObservableObject {
             self.capture = nil
             self.appliedSource = nil
             if !streamsEnded, let client {
+                if let enhancementID = self.enhancementStreamID {
+                    _ = try? await client.enhanceStreamCancel(enhancementID)
+                }
                 for id in self.streamIDs.values { _ = try? await client.cancelStream(id) }
             }
+            self.enhancementStreamID = nil
             self.streamIDs = [:]
             self.streamCursors = [:]
             self.streamAPI = nil
@@ -251,6 +293,7 @@ final class LiveTranscriptionModel: ObservableObject {
                     }
                 }
                 try await self.ensureStreams(for: self.audioSource)
+                try await self.ensureEnhancementStream(for: self.audioSource)
                 try await self.startAudioSources(capture)
                 if self.sourceSwitchError {
                     self.errorMessage = nil
@@ -303,6 +346,47 @@ final class LiveTranscriptionModel: ObservableObject {
             streamIDs[track] = id
             streamCursors[track] = 0
         }
+    }
+
+    private func ensureEnhancementStream(for source: AudioSource) async throws {
+        guard localVQEEnabled, source.usesMicrophone, enhancementStreamID == nil,
+              let api = streamAPI else { return }
+        do {
+            let response = try await api.enhanceStreamOpen(model: "local-vqe")
+            guard let id = response["stream"] as? String, !id.isEmpty else {
+                throw LiveCaptureError.message(L("error.response"))
+            }
+            enhancementStreamID = id
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // No microphone samples have been sent to LocalVQE yet, so raw ASR is
+            // a complete and safe fallback when the optional component is absent.
+            warningMessage = L("live.local-vqe.unavailable")
+            enhancementStreamID = nil
+        }
+    }
+
+    private static func enhancedSamples(_ response: [String: Any]) throws -> [Float] {
+        guard response["sample_format"] as? String == "f32le",
+              let encoded = response["samples_base64"] as? String,
+              let data = Data(base64Encoded: encoded), data.count.isMultiple(of: 4),
+              let expectedCount = response["samples"] as? Int,
+              expectedCount == data.count / 4 else {
+            throw LiveCaptureError.message(L("error.response"))
+        }
+        var samples: [Float] = []
+        samples.reserveCapacity(expectedCount)
+        for offset in stride(from: 0, to: data.count, by: 4) {
+            let bits = UInt32(data[offset])
+                | (UInt32(data[offset + 1]) << 8)
+                | (UInt32(data[offset + 2]) << 16)
+                | (UInt32(data[offset + 3]) << 24)
+            let sample = Float(bitPattern: bits)
+            guard sample.isFinite else { throw LiveCaptureError.message(L("error.response")) }
+            samples.append(sample)
+        }
+        return samples
     }
 
     private static func tracks(for source: AudioSource) -> [AudioTrack] {

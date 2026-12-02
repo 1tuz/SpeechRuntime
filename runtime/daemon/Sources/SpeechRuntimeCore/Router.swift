@@ -943,10 +943,17 @@ public struct Router: Sendable {
         // worker in every final/cancelled/error event of this session.
         if let source = body["source"] as? String { config["source"] = source }
         let id = UUID().uuidString
-        let (result, generation) = try await worker.openReadySession(id: id, model: model, entry: entry, config: config)
-        await sessions.insert(id, model: model, config: config, generation: generation)
-        await idle.streamOpened(id, model: model, generation: generation)
-        return .json(["stream": id, "model": model, "result": result])
+        try await sessions.reserveOpen()
+        do {
+            let (result, generation) = try await worker.openReadySession(id: id, model: model, entry: entry, config: config)
+            await sessions.insert(id, model: model, config: config, generation: generation)
+            await idle.streamOpened(id, model: model, generation: generation)
+            await sessions.releaseOpen()
+            return .json(["stream": id, "model": model, "result": result])
+        } catch {
+            await sessions.releaseOpen()
+            throw error
+        }
     }
 
     private func streamAudio(_ request: HTTPRequest) async throws -> HTTPResponse {
@@ -1103,8 +1110,21 @@ actor SessionTable {
     /// Ended/cancelled sessions live this much longer so late event polls can still read them.
     static let endedGrace: TimeInterval = 300
     static let maxQueuedAudioRequests = 8
+    static let maxOpenSessions = 16
 
     private var entries: [String: Entry] = [:]
+    private var openingSessions = 0
+
+    func reserveOpen() throws {
+        guard entries.values.filter({ !$0.ended }).count + openingSessions < Self.maxOpenSessions else {
+            throw ResourceLimitError("stream limit reached; close an active stream and retry")
+        }
+        openingSessions += 1
+    }
+
+    func releaseOpen() {
+        openingSessions = max(0, openingSessions - 1)
+    }
 
     func insert(_ id: String, model: String, config: [String: Any], generation: Int) {
         entries[id] = Entry(model: model, samples: 0, ended: false, endedAt: nil, generation: generation,

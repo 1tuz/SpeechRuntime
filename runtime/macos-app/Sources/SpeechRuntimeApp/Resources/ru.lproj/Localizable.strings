@@ -143,6 +143,13 @@
 "optional.local-vqe.detail" = "Подавление шума, реверберации и эха.";
 "optional.local-vqe.size" = "≈19,6 МБ весов";
 "optional.local-vqe.error.busy" = "Движок используется запущенной службой. Повторите после завершения текущего запроса.";
+"live.local-vqe.toggle" = "LocalVQE";
+"live.local-vqe.help" = "Обрабатывать микрофон перед распознаванием. Нужен дополнительный компонент LocalVQE; системный звук не меняется.";
+"live.local-vqe.unavailable" = "LocalVQE недоступен. Используется исходный звук микрофона.";
+"live.local-vqe.lengthMismatch" = "LocalVQE вернул не весь аудиопоток. Распознавание остановлено, чтобы не потерять звук микрофона.";
+"live.repair.apply" = "Применить";
+"live.repair.none" = "Для выделенного фрагмента нет подходящих исправлений.";
+"live.repair.suggest" = "Предложить исправление";
 "optional.ls-eend.title" = "Диаризация LS-EEND";
 "optional.ls-eend.detail" = "Разделение говорящих в реальном времени. Пока недоступно.";
 "optional.ls-eend.size" = "набор файлов моделей";
