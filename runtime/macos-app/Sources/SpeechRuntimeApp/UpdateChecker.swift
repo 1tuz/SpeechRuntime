@@ -56,7 +56,8 @@ enum UpdateChecker {
     /// Downloads the DMG to a temp file, verifies its checksum, then replaces
     /// the app bundle in the parent directory of the running bundle.
     /// `progress` receives 0..1 while the DMG downloads.
-    static func install(from release: Release, progress: @escaping @Sendable (Double?) -> Void) async throws {
+    static func install(from release: Release, progress: @escaping @Sendable (Double?) -> Void,
+                        beforeReplace: @escaping @Sendable () async throws -> Void = {}) async throws {
         guard let (dmgURL, shaURL) = assets(release) else {
             throw AppFailure(L("update.error.assets"))
         }
@@ -84,6 +85,7 @@ enum UpdateChecker {
         guard running.pathExtension == "app" else {
             throw AppFailure(L("update.error.install"))
         }
+        try await beforeReplace()
         try await replaceApp(fromDMG: temp, at: running,
                              expectedVersion: String(release.tag_name.drop(while: { $0 == "v" })))
     }

@@ -132,11 +132,24 @@ public struct ASRModelDescriptor: Sendable, Identifiable, Hashable {
         ASRModelDescriptor(id: ModelSpec.id, name: "Parakeet Ultra Q8",
                            purposeKey: "asr.purpose.parakeet", expectedBytes: ModelSpec.expectedBytes,
                            filename: ModelSpec.filename, defaultBackend: "ane", isDefault: false),
+        ASRModelDescriptor(id: TinyASRSpec.id, name: "tinyasr EN/RU/UK INT4",
+                           purposeKey: "asr.purpose.tinyasr", expectedBytes: TinyASRSpec.compressedBytes,
+                           filename: TinyASRSpec.filename, defaultBackend: "cpu", isDefault: false),
     ]
 
     public static let defaultID = GigaamModelSpec.id
 
     public static func model(id: String) -> ASRModelDescriptor? { all.first { $0.id == id } }
+}
+
+public enum TinyASRSpec {
+    public static let id = "tinyasr-en-ru-uk"
+    public static let filename = "model.tzf"
+    public static let executable = "sr-tinyasr"
+    public static let vad = "silero_vad.onnx"
+    public static let revision = "bcf0eb100590d737f07952736d9391fa18d88c49"
+    // Verified Git blob sizes: compressed recognizer plus compressed VAD, not RAM.
+    public static let compressedBytes: Int64 = 33_400_935 + 1_936_861
 }
 
 /// The published Q8 artifact is pinned by URL, size and SHA-256.

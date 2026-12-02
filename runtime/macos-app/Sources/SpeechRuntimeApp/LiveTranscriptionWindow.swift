@@ -108,6 +108,7 @@ private struct LiveTranscriptView: View {
             .overlay {
                 AudioSourceControl(selection: $model.audioSource)
                     .frame(width: 108, height: 22)
+                    .disabled(model.isStarting || model.isStopping || model.sourceSwitchInFlight)
             }
             Divider()
             TranscriptTextView(text: model.text, correct: correctSelection, suggestRepairs: suggestRepairs)
@@ -154,6 +155,13 @@ private struct LiveTranscriptView: View {
                     .accessibilityHidden(true)
                 Text(L(model.isStopping ? "live.stopping" : model.isStarting ? "live.starting" : model.isRecording ? "live.recording" : "live.ready"))
                     .font(.caption).foregroundStyle(.secondary)
+                if model.isRecording {
+                    ProgressView(value: Double(min(1, max(0, model.audioLevel * 4))))
+                        .frame(width: 38)
+                        .tint(model.capturedAudio ? .accentColor : .secondary)
+                        .help(L("live.signal"))
+                        .accessibilityLabel(L("live.signal"))
+                }
                 // The dictionary switch lives in the panel settings; the window only
                 // shows whether it is on and what it has done in this session.
                 Text(model.dictionaryEnabled
@@ -244,6 +252,7 @@ private struct LiveTranscriptView: View {
 
 private struct AudioSourceControl: NSViewRepresentable {
     @Binding var selection: AudioSource
+    @Environment(\.isEnabled) private var isEnabled
     private let sources: [AudioSource] = [.microphone, .microphoneAndSystem, .system]
 
     func makeCoordinator() -> Coordinator { Coordinator(selection: $selection) }
@@ -276,6 +285,7 @@ private struct AudioSourceControl: NSViewRepresentable {
 
     func updateNSView(_ control: NSSegmentedControl, context: Context) {
         context.coordinator.selection = $selection
+        control.isEnabled = isEnabled
         control.selectedSegment = sources.firstIndex(of: selection) ?? 0
     }
 

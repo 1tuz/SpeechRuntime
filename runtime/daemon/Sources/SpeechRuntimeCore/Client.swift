@@ -19,6 +19,7 @@ public struct RuntimeClient: Sendable {
 
     public static func local(requestTimeout: TimeInterval = 600, resourceTimeout: TimeInterval = 900) throws -> RuntimeClient {
         let token = try String(contentsOf: Paths.token, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { throw Failure.transport("Runtime authentication token is empty") }
         let endpoint = localEndpoint()
         return RuntimeClient(baseURL: endpoint, token: token, requestTimeout: requestTimeout, resourceTimeout: resourceTimeout)
     }
@@ -37,10 +38,11 @@ public struct RuntimeClient: Sendable {
         return URL(string: "http://127.0.0.1:8477")!
     }
 
-    public enum Failure: Error, CustomStringConvertible {
+    public enum Failure: LocalizedError, CustomStringConvertible {
         case http(Int, String)
         case transport(String)
 
+        public var errorDescription: String? { description }
         public var description: String {
             switch self {
             case .http(let status, let message): return "HTTP \(status): \(message)"
@@ -73,15 +75,25 @@ public struct RuntimeClient: Sendable {
         }
         do {
             let (data, response) = try await session.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse else {
+                throw Failure.transport("Runtime returned a non-HTTP response")
+            }
+            let status = http.statusCode
+            let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             guard status / 100 == 2 else {
-                throw Failure.http(status, object["error"] as? String ?? String(data: data, encoding: .utf8) ?? "")
+                throw Failure.http(status, object?["error"] as? String ?? String(data: data, encoding: .utf8) ?? "")
+            }
+            guard let object else {
+                throw Failure.transport("Invalid JSON object from \(method) \(path)")
             }
             return object
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let error as Failure {
             throw error
         } catch {
+            if Task.isCancelled { throw CancellationError() }
             throw Failure.transport("cannot reach \(baseURL.absoluteString): \(error.localizedDescription)")
         }
     }

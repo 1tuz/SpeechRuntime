@@ -37,7 +37,7 @@ actor RuntimeAPI {
     /// Saving pending values never redirects requests to a listener that is not running.
     func activateConfiguredEndpoint() {
         guard endpointOverride == nil else { return }
-        activeEndpoint = Self.configuredEndpoint()
+        activeEndpoint = Self.activeEndpointFromSnapshot() ?? Self.configuredEndpoint()
     }
 
     private static func activeEndpointFromSnapshot() -> URL? {

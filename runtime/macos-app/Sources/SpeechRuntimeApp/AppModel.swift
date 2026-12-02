@@ -20,6 +20,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var parakeetArtifactExists = false
     @Published private(set) var gigaamInstalled = false
     @Published private(set) var gigaamArtifactExists = false
+    @Published private(set) var tinyASRInstalled = false
+    @Published private(set) var tinyASRArtifactExists = false
     @Published private(set) var selectedASRModelID: String? = AppPaths.selectedModelID
     @Published private(set) var asrBackends: [String: String] = [:]
     @Published private(set) var processUsage: RuntimeProcessUsage?
@@ -135,22 +137,52 @@ final class AppModel: ObservableObject {
             do {
                 let release = try await UpdateChecker.latestRelease()
                 guard release.tag_name == tag else { throw AppFailure(L("update.error.network")) }
-                try await UpdateChecker.install(from: release) { [weak self] progress in
+                try await UpdateChecker.install(from: release, progress: { [weak self] progress in
                     Task { @MainActor in self?.updateProgress = progress }
-                }
+                }, beforeReplace: { [weak self] in
+                    guard let self else { throw CancellationError() }
+                    try await self.stopOwnedServiceForUpdate()
+                })
                 guard let self else { return }
                 self.updating = false
                 self.updateAvailableVersion = nil
+                self.updateProgress = nil
                 self.relaunchApp()
             } catch {
                 guard let self else { return }
                 self.updating = false
                 self.updateProgress = nil
                 self.updateMessage = error.localizedDescription
+                await self.refresh()
+                if self.desiredEnabled, !self.running, !self.busy { self.enable() }
             }
         }
     }
     private var updateTask: Task<Void, Never>?
+
+    private func stopOwnedServiceForUpdate() async throws {
+        guard !busy else { throw AppFailure(L("update.error.activeSession")) }
+        busy = true
+        defer { busy = false }
+        guard let pid = await agent.processID() else { return }
+        let status = try await api.health()
+        guard status.memory?.pid == pid else { throw AppFailure(L("error.port")) }
+        guard status.streams == 0, !status.processing else {
+            throw AppFailure(L("update.error.activeSession"))
+        }
+        let identity = sr_sample_process(pid).started
+        prewarmTask?.cancel(); prewarmTask = nil; prewarming = false
+        try await agent.stop()
+        for _ in 0..<50 {
+            let sample = sr_sample_process(pid)
+            if !sample.available || sample.started != identity {
+                running = false; snapshot = nil; phase = .off
+                return
+            }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        throw AppFailure(L("error.stop"))
+    }
 
     func dismissUpdateMessage() { updateMessage = nil }
 
@@ -312,6 +344,8 @@ final class AppModel: ObservableObject {
         if parakeetInstalled != verified { parakeetInstalled = verified }
         gigaamArtifactExists = gigaam.isInstalled
         gigaamInstalled = gigaam.isVerifiedInstalled
+        tinyASRInstalled = AppPaths.tinyASRInstalled
+        tinyASRArtifactExists = FileManager.default.fileExists(atPath: AppPaths.tinyASRDirectory.path)
         selectedASRModelID = AppPaths.selectedModelID
         asrBackends = Dictionary(uniqueKeysWithValues: ASRModelChoice.allCases.map {
             ($0.id, AppPaths.modelBackend($0.id))
@@ -319,11 +353,19 @@ final class AppModel: ObservableObject {
     }
 
     func isInstalled(_ choice: ASRModelChoice) -> Bool {
-        choice == .parakeetUltra ? parakeetInstalled : gigaamInstalled
+        switch choice {
+        case .parakeetUltra: parakeetInstalled
+        case .gigaam: gigaamInstalled
+        case .tinyASR: tinyASRInstalled
+        }
     }
 
     func hasArtifact(_ choice: ASRModelChoice) -> Bool {
-        choice == .parakeetUltra ? parakeetArtifactExists : gigaamArtifactExists
+        switch choice {
+        case .parakeetUltra: parakeetArtifactExists
+        case .gigaam: gigaamArtifactExists
+        case .tinyASR: tinyASRArtifactExists
+        }
     }
 
     private func requireStoppedASRService() async throws {
@@ -336,6 +378,7 @@ final class AppModel: ObservableObject {
 
     func downloadASRModel(_ choice: ASRModelChoice) {
         guard !busy, !running else { return }
+        guard choice != .tinyASR else { failure = L("asr.tinyasr.install"); return }
         busy = true; phase = .downloading; failure = nil; downloadProgress = nil
         operation = Task { [self] in
             defer {
@@ -406,6 +449,8 @@ final class AppModel: ObservableObject {
                 try await requireStoppedASRService()
                 if choice == .parakeetUltra {
                     try AppPaths.writeConfiguration(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm), includeParakeet: true)
+                } else if choice == .tinyASR {
+                    try AppPaths.registerTinyASR(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
                 } else {
                     let entries = (try AppPaths.readConfiguration())["models"] as? [String: Any]
                     if entries?[choice.id] == nil {
@@ -419,7 +464,8 @@ final class AppModel: ObservableObject {
     }
 
     func setASRBackend(_ backend: String, for choice: ASRModelChoice) {
-        guard canChangeASRConfiguration, isInstalled(choice), ["cpu", "gpu", "ane"].contains(backend) else { return }
+        guard canChangeASRConfiguration, isInstalled(choice), ["cpu", "gpu", "ane"].contains(backend),
+              choice != .tinyASR || backend == "cpu" else { return }
         busy = true; failure = nil
         operation = Task {
             defer { refreshASRModelState(); busy = false; operation = nil }
@@ -444,8 +490,11 @@ final class AppModel: ObservableObject {
                 // reinstall on the next launch.
                 desiredEnabled = false
                 _ = try AppPaths.readConfiguration()
-                if choice == .parakeetUltra { try models.removeInstalled() }
-                else { try gigaam.removeInstalled() }
+                switch choice {
+                case .parakeetUltra: try models.removeInstalled()
+                case .gigaam: try gigaam.removeInstalled()
+                case .tinyASR: try FileManager.default.removeItem(at: AppPaths.tinyASRDirectory)
+                }
                 try AppPaths.unregisterModel(choice.id)
                 phase = .off
             } catch {
@@ -498,6 +547,8 @@ final class AppModel: ObservableObject {
                         phase = .preparing
                         try await gigaam.prepare()
                     }
+                case TinyASRSpec.id:
+                    try AppPaths.registerTinyASR(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
                 default:
                     throw AppFailure(L("asr.error.selectFirst"))
                 }

@@ -196,9 +196,13 @@ final class SetupWizardTests: XCTestCase {
         XCTAssertNil(OptionalComponent.nemotronDiarization.residentModel)
     }
     func testASRModelCatalogHasGigaamFirstAndPinnedSizes() {
-        XCTAssertEqual(ASRModelDescriptor.all.map(\.id), [GigaamModelSpec.id, ModelSpec.id])
+        XCTAssertEqual(ASRModelDescriptor.all.map(\.id), [GigaamModelSpec.id, ModelSpec.id, TinyASRSpec.id])
         XCTAssertEqual(ASRModelDescriptor.model(id: GigaamModelSpec.id)?.expectedBytes, 277_161_120)
         XCTAssertEqual(ASRModelDescriptor.model(id: ModelSpec.id)?.expectedBytes, 740_363_168)
+        XCTAssertEqual(ASRModelDescriptor.model(id: TinyASRSpec.id)?.defaultBackend, "cpu")
+        XCTAssertEqual(ASRModelDescriptor.model(id: TinyASRSpec.id)?.isDefault, false)
+        XCTAssertEqual(TinyASRSpec.compressedBytes, 35_337_796)
+        XCTAssertEqual(TinyASRSpec.revision.count, 40)
     }
     func testWizardDefaultsMatchExistingPreferences() {
         let state = SetupWizardState()

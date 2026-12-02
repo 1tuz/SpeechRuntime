@@ -95,7 +95,7 @@ struct RuntimePanel: View {
                 Picker(L("asr.quick.model"), selection: modelBinding) {
                     if selectedChoice == nil { Text(L("asr.quick.none")).tag("") }
                     ForEach(installedChoices) { choice in
-                        Text(choice == .gigaam ? "GigaAM v4 Q8" : "Parakeet Ultra Q8").tag(choice.id)
+                        Text(choice.title).tag(choice.id)
                     }
                 }
                 .labelsHidden().pickerStyle(.menu).controlSize(.regular)
@@ -108,8 +108,10 @@ struct RuntimePanel: View {
                 Text(L("asr.backend")).frame(width: 105, alignment: .leading)
                 Picker(L("asr.backend"), selection: backendBinding) {
                     Text("CPU").tag("cpu")
-                    Text("GPU").tag("gpu")
-                    Text("ANE").tag("ane")
+                    if selectedChoice != .tinyASR {
+                        Text("GPU").tag("gpu")
+                        Text("ANE").tag("ane")
+                    }
                 }
                 .labelsHidden().pickerStyle(.segmented).controlSize(.regular)
                 .frame(maxWidth: .infinity)

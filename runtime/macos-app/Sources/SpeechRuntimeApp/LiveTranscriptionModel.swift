@@ -65,6 +65,20 @@ final class LiveTranscriptionModel: ObservableObject {
     }
     @Published private(set) var errorMessage: String?
     @Published private(set) var warningMessage: String?
+    @Published private(set) var audioLevel: Float = 0
+    @Published private(set) var capturedAudio = false
+    private var captureWarning: String?
+    private var sentSamples: [AudioTrack: Int] = [:]
+    private var speechTracks: Set<AudioTrack> = []
+    @Published private(set) var sourceSwitchInFlight = false
+    private var sourceSwitchTask: Task<Void, Never>?
+    private var sourceSwitchTarget: AudioSource?
+
+    func reportStartFailure(_ message: String) {
+        guard !isStarting, !isRecording, !isStopping else { return }
+        errorMessage = message
+    }
+
     /// One exclusive microphone input mode: raw signal or macOS Voice Processing.
     /// "none" stays the safe default until the Apple path is validated on real
     /// call audio.
@@ -132,6 +146,14 @@ final class LiveTranscriptionModel: ObservableObject {
     func start(model: String, normalize: Bool, cleanup: Bool = true, paragraphPauseMs: UInt64 = 2_000) {
         guard !isStarting, !isRecording, !isStopping else { return }
         isStarting = true
+        audioLevel = 0
+        capturedAudio = false
+        captureWarning = nil
+        sentSamples = [:]
+        speechTracks = []
+        sourceSwitchInFlight = false
+        sourceSwitchTask = nil
+        sourceSwitchTarget = nil
         text = ""
         segments = []
         segmentCounter = 0
@@ -173,7 +195,7 @@ final class LiveTranscriptionModel: ObservableObject {
                 self.awaitingPermission = false
                 let opener = try RuntimeClient.local(requestTimeout: 120, resourceTimeout: 120)
                 let api = try RuntimeClient.local(requestTimeout: 30, resourceTimeout: 45)
-                let formattingAPI = RuntimeAPI()
+                let formattingAPI = RuntimeAPI(endpoint: api.baseURL)
                 client = api
                 self.streamAPI = opener
                 try await self.ensureStreams(for: self.audioSource)
@@ -188,16 +210,36 @@ final class LiveTranscriptionModel: ObservableObject {
                     guard let id = self.streamIDs[track] else { return true }
                     let cursor = self.streamCursors[track, default: 0]
                     let response = try await api.events(stream: id, since: cursor, wait: wait)
-                    self.streamCursors[track] = response["next"] as? Int ?? cursor
-                    for event in response["events"] as? [[String: Any]] ?? [] {
-                        let data = event["data"] as? [String: Any] ?? [:]
-                        if event["event"] as? String == "error" {
-                            throw LiveCaptureError.message(data["message"] as? String ?? "Transcription failed.")
+                    guard self.generation == currentGeneration else { throw CancellationError() }
+                    guard let next = response["next"] as? Int, next >= cursor,
+                          let events = response["events"] as? [[String: Any]],
+                          let ended = response["ended"] as? Bool,
+                          next - cursor == events.count else {
+                        throw LiveCaptureError.message(L("live.error.events"))
+                    }
+                    for event in events {
+                        guard let name = event["event"] as? String,
+                              let data = event["data"] as? [String: Any] else {
+                            throw LiveCaptureError.message(L("live.error.events"))
                         }
-                        guard event["event"] as? String == "final",
-                              let raw = data["text"] as? String, !raw.isEmpty else { continue }
-                        var result = raw
-                        if normalize {
+                        if name == "error" || name == "cancelled" {
+                            throw LiveCaptureError.message(data["message"] as? String ?? L("live.error.events"))
+                        }
+                        if name == "speech_start" { self.speechTracks.insert(track) }
+                        guard name == "final" else { continue }
+                        guard let raw = data["text"] as? String else {
+                            throw LiveCaptureError.message(L("live.error.events"))
+                        }
+                        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                        self.speechTracks.insert(track)
+                        // Publish the recognized text before optional remote formatting.
+                        let segmentID = self.segmentCounter
+                        self.append(raw, rawText: raw, from: track, end: end, streamID: id,
+                                    speechStartMs: data["speech_start_ms"] as? UInt64,
+                                    lastVoiceMs: data["last_voice_ms"] as? UInt64,
+                                    endReason: data["end_reason"] as? String,
+                                    speakerID: data["speaker_id"] as? String)
+                        if normalize || cleanup {
                             do {
                                 let formatting = try await formattingAPI.formatText(raw, segments: [
                                     TranscriptFormattingSegment(rawText: raw,
@@ -207,34 +249,82 @@ final class LiveTranscriptionModel: ObservableObject {
                                         endReason: data["end_reason"] as? String,
                                         speakerID: data["speaker_id"] as? String)
                                 ], cleanup: cleanup, paragraphPauseMs: paragraphPauseMs,
-                                   applyDictionary: true)
+                                   applyDictionary: normalize)
                                 if !formatting.warnings.isEmpty {
                                     self.warningMessage = formatting.warnings.joined(separator: "\n")
                                 }
-                                guard formatting.rawText == raw else {
-                                    throw LiveCaptureError.message("Dictionary normalization returned an invalid response.")
+                                guard formatting.rawText == raw,
+                                      !formatting.formattedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                                    throw LiveCaptureError.message(L("live.error.format"))
                                 }
-                                result = formatting.formattedText
-                                replacementCount += formatting.edits.filter { $0.reason == "dictionary alias" }.count
+                                if self.generation == currentGeneration,
+                                   let index = self.segments.firstIndex(where: { $0.id == segmentID }),
+                                   self.segments[index].text == raw {
+                                    self.segments[index].text = formatting.formattedText
+                                    self.rebuildText()
+                                    self.replacementCount += formatting.edits.filter { $0.reason == "dictionary alias" }.count
+                                }
                             } catch {
-                                try Task.checkCancellation()
-                                self.warningMessage = error.localizedDescription
+                                if !Task.isCancelled { self.warningMessage = error.localizedDescription }
                             }
                         }
-                        self.append(result, rawText: raw, from: track, end: end, streamID: id,
-                                    speechStartMs: data["speech_start_ms"] as? UInt64,
-                                    lastVoiceMs: data["last_voice_ms"] as? UInt64,
-                                    endReason: data["end_reason"] as? String,
-                                    speakerID: data["speaker_id"] as? String)
                     }
-                    return response["ended"] as? Bool == true
+                    self.streamCursors[track] = next
+                    return ended
                 }
+                // Poll independently of the input tap. A stopped or silent microphone
+                // must not prevent delivery of an ASR final already queued by the worker.
+                let poller = Task { @MainActor in
+                    let began = ProcessInfo.processInfo.systemUptime
+                    var warned = false
+                    do {
+                        while !Task.isCancelled, self.generation == currentGeneration {
+                            let elapsed = ProcessInfo.processInfo.systemUptime - began
+                            let stats = capture.signalSnapshot()
+                            self.audioLevel = stats.level
+                            self.capturedAudio = stats.packets > 0
+                            if elapsed >= 4, !warned, stats.packets == 0 {
+                                self.captureWarning = L("live.error.noAudio")
+                                self.warningMessage = self.captureWarning
+                                warned = true
+                            } else if elapsed >= 8, !warned, stats.peak < 0.0001 {
+                                self.captureWarning = L("live.error.silentAudio")
+                                self.warningMessage = self.captureWarning
+                                warned = true
+                            } else if stats.packets > 0, stats.peak >= 0.0001,
+                                      self.warningMessage == self.captureWarning {
+                                self.warningMessage = nil
+                                self.captureWarning = nil
+                            }
+                            for track in AudioTrack.allCases where self.streamIDs[track] != nil {
+                                let ended = try await drain(track, 0, end: self.currentTimelineEnd(for: track))
+                                if ended, self.isRecording, !self.isStopping {
+                                    throw LiveCaptureError.message(L("live.error.endedEarly"))
+                                }
+                            }
+                            try await Task.sleep(nanoseconds: 150_000_000)
+                        }
+                    } catch {
+                        if !Task.isCancelled, self.generation == currentGeneration { capture.fail(error) }
+                    }
+                }
+                defer { poller.cancel() }
                 var pauseDetector = SmartTurnPauseDetector()
+                do {
                 for await packet in capture.samples {
                     try Task.checkCancellation()
-                    guard let id = self.streamIDs[packet.track] else { continue }
+                    if let failure = capture.failure { throw failure }
+                    guard let id = self.streamIDs[packet.track] else {
+                        throw LiveCaptureError.message(L("live.error.noStream"))
+                    }
                     if !packet.samples.isEmpty {
-                        _ = try await api.streamAudio(stream: id, pcm: packet.samples)
+                        let acknowledgement = try await api.streamAudio(stream: id, pcm: packet.samples)
+                        guard acknowledgement["stream"] as? String == id,
+                              let total = acknowledgement["samples"] as? Int,
+                              total >= self.sentSamples[packet.track, default: 0] else {
+                            throw LiveCaptureError.message(L("live.error.events"))
+                        }
+                        self.sentSamples[packet.track] = total
                         if packet.track == .system, self.nemotronSessionEnabled {
                             self.appendSystemRecording(packet.samples)
                         }
@@ -294,10 +384,15 @@ final class LiveTranscriptionModel: ObservableObject {
                     } else if self.audioSource != .microphone || !self.smartTurnEnabled {
                         pauseDetector.reset()
                     }
-                    for track in AudioTrack.allCases where self.streamIDs[track] != nil {
-                        _ = try await drain(track, 0, end: self.currentTimelineEnd(for: track))
-                    }
                 }
+                } catch {
+                    poller.cancel()
+                    await poller.value
+                    throw error
+                }
+                poller.cancel()
+                await poller.value
+                try Task.checkCancellation()
                 if let failure = capture.failure { throw failure }
                 for id in self.streamIDs.values { _ = try await api.endStream(id) }
                 let deadline = Date().addingTimeInterval(120)
@@ -309,6 +404,18 @@ final class LiveTranscriptionModel: ObservableObject {
                 }
                 guard ended.count == self.streamIDs.count else {
                     throw LiveCaptureError.message("Timed out waiting for the final transcript.")
+                }
+                if self.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let stats = capture.signalSnapshot()
+                    if stats.packets == 0 || self.sentSamples.values.reduce(0, +) == 0 {
+                        self.warningMessage = L("live.error.noAudio")
+                    } else if stats.peak < 0.0001 {
+                        self.warningMessage = L("live.error.silentAudio")
+                    } else if self.speechTracks.isEmpty {
+                        self.warningMessage = L("live.error.noSpeech")
+                    } else {
+                        self.warningMessage = L("live.error.noFinal")
+                    }
                 }
                 if self.nemotronSessionEnabled {
                     do {
@@ -328,6 +435,10 @@ final class LiveTranscriptionModel: ObservableObject {
                 }
             }
             guard self.generation == currentGeneration else { return }
+            if let switching = self.sourceSwitchTask {
+                switching.cancel()
+                await switching.value
+            }
             self.stopMicrophone()
             self.systemCapture?.stop()
             self.systemCapture = nil
@@ -343,6 +454,8 @@ final class LiveTranscriptionModel: ObservableObject {
             self.nemotronSessionEnabled = false
             self.systemRecordingPCM.removeAll(keepingCapacity: false)
             self.systemRecordingTooLong = false
+            self.audioLevel = 0
+            self.sourceSwitchInFlight = false
             self.isStarting = false
             self.awaitingPermission = false
             self.isRecording = false
@@ -371,7 +484,19 @@ final class LiveTranscriptionModel: ObservableObject {
         stopMicrophone()
         systemCapture?.stop()
         systemCapture = nil
-        capture?.finish()
+        if let switching = sourceSwitchTask {
+            switching.cancel()
+            let stoppingGeneration = generation
+            Task { @MainActor in
+                await switching.value
+                guard self.generation == stoppingGeneration, self.isStopping else { return }
+                self.stopMicrophone()
+                self.systemCapture?.stop(); self.systemCapture = nil
+                self.capture?.finish()
+            }
+        } else {
+            capture?.finish()
+        }
     }
 
     /// Starts the inputs the selected source still lacks before stopping the
@@ -410,6 +535,7 @@ final class LiveTranscriptionModel: ObservableObject {
                 capture.appendSystem(samples, captureTime: captureTime)
             }, failure: { capture.fail($0) })
             try await system.start()
+            if Task.isCancelled { system.stop(); throw CancellationError() }
             systemCapture = system
         }
         capture.setMode(audioSource)
@@ -429,26 +555,50 @@ final class LiveTranscriptionModel: ObservableObject {
         smartTurnAudioGeneration += 1
         guard !restoringAudioSource else { return }
         guard isRecording, let capture else { return }
-        Task { [weak self] in
+        if sourceSwitchInFlight {
+            if let target = sourceSwitchTarget, target != audioSource {
+                restoringAudioSource = true; audioSource = target; restoringAudioSource = false
+            }
+            return
+        }
+        sourceSwitchInFlight = true
+        sourceSwitchTarget = audioSource
+        let switchGeneration = generation
+        let target = audioSource
+        sourceSwitchTask = Task { [weak self] in
             guard let self else { return }
+            defer {
+                if self.generation == switchGeneration {
+                    self.sourceSwitchInFlight = false
+                    self.sourceSwitchTarget = nil
+                    self.sourceSwitchTask = nil
+                }
+            }
+            guard self.generation == switchGeneration, self.isRecording else { return }
             do {
                 if self.audioSource.usesMicrophone, self.engine == nil {
                     guard await AVCaptureDevice.requestAccess(for: .audio) else {
                         throw LiveCaptureError.message(L("live.microphone.denied"))
                     }
                 }
-                try await self.ensureStreams(for: self.audioSource)
+                try Task.checkCancellation()
+                try await self.ensureStreams(for: target)
+                try Task.checkCancellation()
+                guard self.generation == switchGeneration, self.isRecording else { return }
                 try await self.startAudioSources(capture)
                 if self.sourceSwitchError {
                     self.errorMessage = nil
                     self.sourceSwitchError = false
                 }
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.generation == switchGeneration, self.isRecording else { return }
                 self.errorMessage = error.localizedDescription
                 self.sourceSwitchError = true
-                // Keep transcribing from the inputs that already work.
+                // Keep transcribing from the inputs that already work; discard an
+                // input that was started by the failed switch but never applied.
                 if let previous = self.appliedSource, previous != self.audioSource {
+                    if !previous.usesMicrophone { self.stopMicrophone() }
+                    if !previous.usesSystem { self.systemCapture?.stop(); self.systemCapture = nil }
                     self.restoringAudioSource = true
                     self.audioSource = previous
                     self.restoringAudioSource = false
@@ -600,14 +750,17 @@ final class LiveTranscriptionModel: ObservableObject {
     }
 
     private func ensureStreams(for source: AudioSource) async throws {
-        guard let api = streamAPI, let model = streamModel else { return }
+        guard let api = streamAPI, let model = streamModel else {
+            throw LiveCaptureError.message(L("live.error.noStream"))
+        }
         for track in Self.tracks(for: source) where streamIDs[track] == nil {
             let opened = try await api.openStream(model: model, config: ["source": track.sourceTag])
-            guard let id = opened["stream"] as? String else {
+            guard let id = opened["stream"] as? String, !id.isEmpty else {
                 throw LiveCaptureError.message("The service did not return a stream identifier.")
             }
             streamIDs[track] = id
             streamCursors[track] = 0
+            try Task.checkCancellation()
         }
     }
 
@@ -680,6 +833,14 @@ final class LiveAudioCapture: @unchecked Sendable {
     private var storedFailure: Error?
     private var mode: AudioSource
     private var voicePacketSequence = 0
+    private var packetCount = 0
+    private var lastLevel: Float = 0
+    private var maximumLevel: Float = 0
+
+    func signalSnapshot() -> (packets: Int, level: Float, peak: Float) {
+        lock.lock(); defer { lock.unlock() }
+        return (packetCount, lastLevel, maximumLevel)
+    }
     private var microphoneTimelineStart: TimeInterval?
     private var microphoneOutputSampleCount = 0
     private var microphoneInputEndTime: TimeInterval?
@@ -810,6 +971,9 @@ final class LiveAudioCapture: @unchecked Sendable {
     private func yield(_ track: AudioTrack, _ data: [Float], at captureTime: TimeInterval? = nil,
                        voiceSequence: Int? = nil) {
         guard !data.isEmpty else { return }
+        packetCount += 1
+        lastLevel = data.reduce(Float.zero) { max($0, $1.isFinite ? abs($1) : 0) }
+        maximumLevel = max(maximumLevel, lastLevel)
         let packet = LiveAudioPacket(track: track, samples: data, captureTime: captureTime,
                                      voiceSequence: voiceSequence ?? voicePacketSequence)
         if case .dropped = continuation.yield(packet) {

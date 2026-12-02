@@ -20,3 +20,6 @@ tools/memory_probe/memory_probe_macos
 
 # macOS app bundle outputs
 dist/
+
+# SDD plan workspaces (scratch, not part of the repo)
+.superpowers/

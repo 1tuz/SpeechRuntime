@@ -321,6 +321,12 @@ public struct Router: Sendable {
             // emissions do not provide word alignment or interim hypotheses.
             result["word_timestamps"] = false
             result["native_streaming"] = false
+        } else if model == "tinyasr-en-ru-uk" {
+            // Use the full-context pass per VAD utterance. The existing public
+            // protocol carries start_ms only and does not expose partials.
+            result["native_streaming"] = false
+            result["interim_results"] = false
+            result["word_timestamps"] = false
         }
         return result
     }

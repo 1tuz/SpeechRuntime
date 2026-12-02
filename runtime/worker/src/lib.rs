@@ -7,4 +7,5 @@ pub mod mem;
 pub mod pcm;
 pub mod protocol;
 pub mod session;
+pub mod tinyasr;
 pub mod turn;

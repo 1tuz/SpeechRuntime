@@ -16,6 +16,12 @@ use std::time::Instant;
 use wavo::{Backend, Model, Options};
 
 use crate::protocol::Priority;
+use crate::tinyasr::TinyAsr;
+
+enum LoadedModel {
+    Wavo(Model),
+    TinyAsr(TinyAsr),
+}
 
 pub enum Meta {
     Client(u64),
@@ -137,7 +143,7 @@ impl ModelHandle {
             thread::Builder::new()
                 .name(format!("model-{model}"))
                 .spawn(move || {
-                    let mut held: Option<Model> = None;
+                    let mut held: Option<LoadedModel> = None;
                     loop {
                         // Pull a job under the lock, park its id in `running` and stamp the
                         // queue wait; unload sees the lane as busy until the job is answered.
@@ -375,13 +381,16 @@ pub(crate) fn prepare_and_retry(
 fn run(
     model_name: &str,
     kind: &Kind,
-    held: &mut Option<Model>,
+    held: &mut Option<LoadedModel>,
     done: &AtomicU64,
     failed: &AtomicU64,
     loaded: &AtomicBool,
     device: &Mutex<Option<String>>,
     queue_ms: u64,
 ) -> Response {
+    if model_name == crate::tinyasr::MODEL_ID {
+        return run_tinyasr(kind, held, done, failed, loaded, device, queue_ms);
+    }
     match kind {
         Kind::Load { path, backend } => {
             let backend = match parse_backend(backend.as_deref()) {
@@ -399,7 +408,7 @@ fn run(
                     }
                     let dev = m.device().to_string();
                     *device.lock().unwrap() = Some(dev.clone());
-                    *held = Some(m);
+                    *held = Some(LoadedModel::Wavo(m));
                     loaded.store(true, Ordering::SeqCst);
                     Response::Loaded {
                         model: model_name.to_string(),
@@ -420,7 +429,7 @@ fn run(
             Response::Unloaded { model: model_name.to_string() }
         }
         Kind::Transcribe { pcm, language, window_ms } => {
-            let Some(m) = held.as_ref() else {
+            let Some(LoadedModel::Wavo(m)) = held.as_ref() else {
                 return Response::Failed { message: "model not loaded".into() };
             };
             let started = Instant::now();
@@ -463,6 +472,52 @@ fn run(
             }
         }
     }
+}
+
+fn run_tinyasr(
+    kind: &Kind, held: &mut Option<LoadedModel>, done: &AtomicU64, failed: &AtomicU64,
+    loaded: &AtomicBool, device: &Mutex<Option<String>>, queue_ms: u64,
+) -> Response {
+    let started = Instant::now();
+    let result = match kind {
+        Kind::Load { path, backend } => {
+            if !matches!(backend.as_deref(), None | Some("auto") | Some("cpu")) {
+                return Response::Failed { message: "tinyasr supports CPU only".into() };
+            }
+            // Never replace a live helper until the new one has validated its model.
+            TinyAsr::load(path).map(|m| {
+                *held = Some(LoadedModel::TinyAsr(m));
+                let dev = "cpu".to_string();
+                *device.lock().unwrap() = Some(dev.clone());
+                loaded.store(true, Ordering::SeqCst);
+                Response::Loaded { model: crate::tinyasr::MODEL_ID.into(), device: dev,
+                    load_ms: started.elapsed().as_millis() as u64 }
+            })
+        }
+        Kind::Unload => {
+            *held = None;
+            loaded.store(false, Ordering::SeqCst);
+            *device.lock().unwrap() = None;
+            return Response::Unloaded { model: crate::tinyasr::MODEL_ID.into() };
+        }
+        Kind::Transcribe { pcm, language, window_ms: _ } => {
+            let Some(LoadedModel::TinyAsr(m)) = held.as_mut() else {
+                return Response::Failed { message: "tinyasr model not loaded".into() };
+            };
+            match m.transcribe(pcm, language.as_deref()) {
+                Ok((text, tokens)) => {
+                    done.fetch_add(1, Ordering::SeqCst);
+                    Ok(Response::Text { text, tokens, asr_ms: started.elapsed().as_millis() as u64,
+                        queue_ms, confidence: None, no_speech_prob: None })
+                }
+                Err(error) => Err(error),
+            }
+        }
+    };
+    result.unwrap_or_else(|message| {
+        failed.fetch_add(1, Ordering::SeqCst);
+        Response::Failed { message }
+    })
 }
 
 /// Both cancel gates around one inference call, in the order the worker applies them.

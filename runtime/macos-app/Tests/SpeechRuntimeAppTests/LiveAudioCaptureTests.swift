@@ -7,6 +7,22 @@ import XCTest
 final class LiveAudioCaptureTests: XCTestCase {
     private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
 
+    func testSignalSnapshotDistinguishesMissingSilentAndVoicedAudio() throws {
+        let capture = LiveAudioCapture(mode: .microphone)
+        XCTAssertEqual(capture.signalSnapshot().packets, 0)
+        try capture.attachMicrophone(format: format)
+        capture.append(buffer([0, 0, 0]))
+        XCTAssertEqual(capture.signalSnapshot().packets, 1)
+        XCTAssertEqual(capture.signalSnapshot().peak, 0)
+        capture.append(buffer([0.3, -0.5]))
+        XCTAssertEqual(capture.signalSnapshot().packets, 2)
+        XCTAssertEqual(capture.signalSnapshot().level, 0.5, accuracy: 0.0001)
+        capture.append(buffer([0, 0]))
+        XCTAssertEqual(capture.signalSnapshot().level, 0)
+        XCTAssertEqual(capture.signalSnapshot().peak, 0.5, accuracy: 0.0001)
+        capture.finish()
+    }
+
     private func buffer(_ values: [Float]) -> AVAudioPCMBuffer {
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(values.count))!
         buffer.frameLength = AVAudioFrameCount(values.count)

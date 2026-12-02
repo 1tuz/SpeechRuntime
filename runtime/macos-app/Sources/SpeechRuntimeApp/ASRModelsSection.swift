@@ -6,11 +6,18 @@ import RuntimeUIModel
 enum ASRModelChoice: String, CaseIterable, Identifiable, Hashable {
     case gigaam = "gigaam-v4-rnnt"
     case parakeetUltra = "parakeet-ultra"
+    case tinyASR = "tinyasr-en-ru-uk"
 
     var id: String { rawValue }
     var descriptor: ASRModelDescriptor { ASRModelDescriptor.model(id: id)! }
     var title: String { descriptor.name }
     var detail: String {
+        if self == .tinyASR {
+            if let bytes = AppPaths.tinyASRDiskBytes {
+                return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+            }
+            return L("asr.tinyasr.size")
+        }
         let url = self == .parakeetUltra ? AppPaths.model : AppPaths.gigaamModel
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         let size = (attributes?[.size] as? NSNumber)?.int64Value ?? descriptor.expectedBytes
@@ -56,12 +63,19 @@ struct ASRModelsSection: View {
                         set: { model.setASRBackend($0, for: choice) }
                     )) {
                         Text("CPU").tag("cpu")
-                        Text("Metal GPU").tag("gpu")
-                        Text("Apple Neural Engine").tag("ane")
+                        if choice != .tinyASR {
+                            Text("Metal GPU").tag("gpu")
+                            Text("Apple Neural Engine").tag("ane")
+                        }
                     }
                     .pickerStyle(.menu).font(.system(size: 10))
                     .disabled(!model.canChangeASRConfiguration)
                     .help(L("asr.backendHelp"))
+                }
+                if choice == .tinyASR && !model.isInstalled(choice) {
+                    Text(L("asr.tinyasr.install"))
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 3)
@@ -113,6 +127,12 @@ struct ASRModelsSection: View {
                 .disabled(!model.canChangeASRConfiguration)
                 .help(L("asr.remove"))
                 .accessibilityLabel(L("asr.remove"))
+            }
+        } else if choice == .tinyASR {
+            if model.hasArtifact(choice) {
+                Button(role: .destructive) { pendingRemoval = choice } label: { Image(systemName: "trash") }
+                    .buttonStyle(.borderless).disabled(!model.canChangeASRConfiguration)
+                    .help(L("asr.remove"))
             }
         } else if choice == .gigaam {
             Button { model.downloadASRModel(choice) } label: {

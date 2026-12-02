@@ -216,7 +216,13 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
     @objc private func openLiveTranscription() {
         popover.performClose(nil)
         let start = { [weak self] in
-            guard let self, let selected = self.model.selectedASRModelID else { return }
+            guard let self else { return }
+            guard self.model.running else {
+                self.liveModel.reportStartFailure(L("finder.error.serviceOff")); return
+            }
+            guard let selected = self.model.selectedASRModelID else {
+                self.liveModel.reportStartFailure(L("asr.error.selectFirst")); return
+            }
             self.liveModel.start(model: selected,
                                  normalize: UserDefaults.standard.bool(forKey: "finderNormalizeWithDictionary"),
                                  cleanup: UserDefaults.standard.object(forKey: "transcriptCleanupEnabled") as? Bool ?? true,

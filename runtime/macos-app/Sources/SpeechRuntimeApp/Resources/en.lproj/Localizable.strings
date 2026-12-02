@@ -1,4 +1,17 @@
 "settings.tab.advanced" = "Advanced";
+"live.signal" = "Microphone or system input level";
+"live.error.noAudio" = "No audio packets received. Check the selected input and microphone permission.";
+"live.error.silentAudio" = "The input is silent. Check the input device, mute switch and voice processing.";
+"live.error.noSpeech" = "Audio arrived, but voice activity was not detected.";
+"live.error.noFinal" = "Speech was detected, but the recognizer returned no text.";
+"live.error.events" = "The runtime returned invalid transcription events or acknowledgements.";
+"live.error.noStream" = "The transcription stream was not opened.";
+"live.error.endedEarly" = "The transcription stream ended unexpectedly.";
+"live.error.format" = "Invalid formatting result; original recognition text retained.";
+"asr.purpose.tinyasr" = "Optional GPL-3.0+ model: CPU, Russian/English/Ukrainian";
+"asr.tinyasr.size" = "31.9 MiB recognizer + 1.8 MiB VAD (compressed)";
+"asr.tinyasr.install" = "Install locally with bash scripts/install-tinyasr.sh from the repository, then select the model. The regular DMG does not bundle GPL assets.";
+"update.error.activeSession" = "Finish active transcriptions before updating the runtime.";
 "performance.developer" = "Developer";
 "performance.debug" = "Debug mode";
 "performance.debug.note" = "Collect timing from real runtime operations and show average response times in the menu-bar panel. No audio or transcript contents are stored.";

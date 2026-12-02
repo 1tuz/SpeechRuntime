@@ -237,6 +237,10 @@ private struct RuntimeSettingsView: View {
     /// on disk. Download state and the Neural Engine ledger are reported separately.
     private var selectedModelDiskSize: String {
         guard let id = model.selectedASRModelID else { return "—" }
+        if id == TinyASRSpec.id {
+            guard let size = AppPaths.tinyASRDiskBytes else { return "—" }
+            return ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+        }
         let path = id == GigaamModelSpec.id ? AppPaths.gigaamModel.path : AppPaths.model.path
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
               let size = (attributes[.size] as? NSNumber)?.int64Value else { return "—" }

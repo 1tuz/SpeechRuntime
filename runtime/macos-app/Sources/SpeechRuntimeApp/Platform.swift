@@ -70,6 +70,25 @@ enum AppPaths {
     static let modelDirectory = support.appendingPathComponent("Models", isDirectory: true)
     static let model = modelDirectory.appendingPathComponent(ModelSpec.filename)
     static let gigaamModel = modelDirectory.appendingPathComponent(GigaamModelSpec.filename)
+    static let tinyASRDirectory = modelDirectory.appendingPathComponent(TinyASRSpec.id, isDirectory: true)
+    static let tinyASRModel = tinyASRDirectory.appendingPathComponent(TinyASRSpec.filename)
+    static var tinyASRInstalled: Bool {
+        let fm = FileManager.default
+        let revision = try? String(contentsOf: tinyASRDirectory.appendingPathComponent("revision"), encoding: .utf8)
+        return revision?.trimmingCharacters(in: .whitespacesAndNewlines) == TinyASRSpec.revision
+            && fm.isExecutableFile(atPath: tinyASRDirectory.appendingPathComponent(TinyASRSpec.executable).path)
+            && fm.fileExists(atPath: tinyASRModel.path)
+            && fm.fileExists(atPath: tinyASRDirectory.appendingPathComponent(TinyASRSpec.vad).path)
+    }
+    static var tinyASRDiskBytes: Int64? {
+        guard tinyASRInstalled else { return nil }
+        let fm = FileManager.default
+        let files = [TinyASRSpec.filename, TinyASRSpec.vad, TinyASRSpec.executable]
+        return files.reduce(Int64.zero) { total, name in
+            let attributes = try? fm.attributesOfItem(atPath: tinyASRDirectory.appendingPathComponent(name).path)
+            return total + ((attributes?[.size] as? NSNumber)?.int64Value ?? 0)
+        }
+    }
     static let token = support.appendingPathComponent("token")
     // Do not overwrite a developer's existing config.json or models.json.
     static let config = support.appendingPathComponent("app-config.json")
@@ -107,6 +126,7 @@ enum AppPaths {
         return ASRModelDescriptor.defaultID
     }
     static func modelBackend(_ model: String) -> String {
+        if model == TinyASRSpec.id { return "cpu" }
         let models = (try? readConfiguration())?["models"] as? [String: [String: Any]]
         let backend = models?[model]?["backend"] as? String ?? ([ModelSpec.id, GigaamModelSpec.id].contains(model) ? "ane" : "gpu")
         return backend == "metal" ? "gpu" : backend
@@ -143,6 +163,16 @@ enum AppPaths {
         }
         try writeConfigObject(object)
     }
+    static func registerTinyASR(idleSeconds: Int) throws {
+        guard tinyASRInstalled else { throw AppFailure(L("asr.tinyasr.install")) }
+        var object = RuntimeFiles.mergingModelConfig(try readConfiguration(), parakeetPath: nil,
+                                                    idleSeconds: idleSeconds)
+        var entries = object["models"] as? [String: Any] ?? [:]
+        entries[TinyASRSpec.id] = ["path": tinyASRModel.path, "backend": "cpu",
+                                  "languages": ["ru", "en", "uk"], "notes": "tinyasr Zipformer2 INT4; optional GPL-3.0+ helper"]
+        object["models"] = entries
+        try writeConfigObject(object)
+    }
     static func defaultModelAfterGigaamInstall(_ current: String?) -> String? {
         guard let current else { return ASRModelDescriptor.defaultID }
         if current == ModelSpec.id || current == "gigaam" { return ASRModelDescriptor.defaultID }
@@ -157,7 +187,9 @@ enum AppPaths {
         try writeConfigObject(object)
     }
     static func setBackend(_ backend: String, for model: String) throws {
-        guard ["cpu", "gpu", "ane"].contains(backend) else { throw AppFailure("Unknown ASR backend") }
+        guard ["cpu", "gpu", "ane"].contains(backend), model != TinyASRSpec.id || backend == "cpu" else {
+            throw AppFailure("Unsupported ASR backend")
+        }
         var object = try readConfiguration()
         guard var models = object["models"] as? [String: [String: Any]], models[model] != nil else {
             throw AppFailure(L("asr.notInstalled"))
