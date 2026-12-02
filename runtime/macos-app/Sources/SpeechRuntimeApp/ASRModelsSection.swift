@@ -44,6 +44,7 @@ enum ASRModelChoice: String, CaseIterable, Identifiable, Hashable {
 @MainActor
 struct ASRModelsSection: View {
     @ObservedObject var model: AppModel
+    var allowsSelectionControls = true
     @State private var pendingRemoval: ASRModelChoice?
 
     var body: some View {
@@ -71,7 +72,7 @@ struct ASRModelsSection: View {
                 Text(choice.detail).font(.system(size: 10)).foregroundStyle(.secondary)
                 Text(status(choice)).font(.system(size: 10)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if model.isInstalled(choice) {
+                if allowsSelectionControls, model.isInstalled(choice) {
                     Picker(L("asr.backend"), selection: Binding(
                         get: { model.asrBackends[choice.id] ?? (choice == .parakeetUltra ? "ane" : "gpu") },
                         set: { model.setASRBackend($0, for: choice) }
@@ -81,7 +82,7 @@ struct ASRModelsSection: View {
                         Text("Apple Neural Engine").tag("ane")
                     }
                     .pickerStyle(.menu).font(.system(size: 10))
-                    .disabled(model.busy || model.running)
+                    .disabled(!model.canChangeASRConfiguration)
                     .help(L("asr.backendHelp"))
                 }
             }
@@ -117,14 +118,24 @@ struct ASRModelsSection: View {
     private func controls(_ choice: ASRModelChoice) -> some View {
         if model.isInstalled(choice) {
             let selected = model.selectedASRModelID == choice.id
-            Button { model.selectASRModel(choice) } label: {
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selected ? Color.green : Color.secondary)
+            if allowsSelectionControls {
+                Button { model.selectASRModel(choice) } label: {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(selected ? Color.green : Color.secondary)
+                }
+                .buttonStyle(.borderless)
+                .disabled(!model.canChangeASRConfiguration || selected)
+                .help(L("asr.select"))
+                .accessibilityLabel(L(selected ? "asr.default" : "asr.select"))
+            } else {
+                Button(role: .destructive) { pendingRemoval = choice } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .disabled(!model.canChangeASRConfiguration)
+                .help(L("asr.remove"))
+                .accessibilityLabel(L("asr.remove"))
             }
-            .buttonStyle(.borderless)
-            .disabled(model.busy || selected)
-            .help(L("asr.select"))
-            .accessibilityLabel(L(selected ? "asr.default" : "asr.select"))
         } else if choice == .gigaam {
             Button { model.downloadASRModel(choice) } label: {
                 Image(systemName: "arrow.down.circle")

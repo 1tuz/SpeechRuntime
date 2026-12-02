@@ -183,12 +183,12 @@ final class FinderQueueWindowController: NSObject {
         guard let panel else { return }
         layout()
         guard !panel.isVisible else { panel.orderFrontRegardless(); return }
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        panel.alphaValue = reduceMotion ? 1 : 0
+        let animate = RuntimeMotion.appKitEnabled
+        panel.alphaValue = animate ? 0 : 1
         panel.orderFrontRegardless()
-        if !reduceMotion {
+        if animate {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.2
+                context.duration = RuntimeMotion.standard
                 panel.animator().alphaValue = 1
             }
         }
@@ -196,14 +196,14 @@ final class FinderQueueWindowController: NSObject {
 
     private func toggleExpanded() {
         expanded.toggle()
-        layout(animate: true)
+        layout()
     }
 
     /// Rebuilds the window frame from the SwiftUI ideal size: the top edge
     /// stays put so expansion and collapse grow downward, and the horizontal
     /// center follows the main screen until the user drags the pill.
     private var layoutRetryScheduled = false
-    private func layout(animate: Bool = false) {
+    private func layout() {
         guard let panel, let hostingController else { return }
         // The width is ours to fix (a constant per state); only the height comes
         // from SwiftUI. Asking the hosting view for its ideal size before SwiftUI
@@ -238,11 +238,9 @@ final class FinderQueueWindowController: NSObject {
                            width: size.width, height: size.height)
         layingOut = true
         defer { layingOut = false }
-        if animate && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            panel.setFrame(frame, display: true, animate: true)
-        } else {
-            panel.setFrame(frame, display: true)
-        }
+        // Window geometry is functional, not a recurring animation. Keep the
+        // top anchor and avoid animating layout and AppKit frames simultaneously.
+        panel.setFrame(frame, display: true, animate: false)
     }
 
     private func subscribeIfNeeded(_ queue: FinderTranscriptionQueue) {
@@ -310,7 +308,6 @@ private struct FinderPillView: View {
     var openPanel: () -> Void
     /// Called after the window-drag gesture moved the pill.
     var onDragged: (() -> Void)?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
 
@@ -338,8 +335,7 @@ private struct FinderPillView: View {
         }
         .frame(width: expanded ? FinderPillLayout.expandedWidth : FinderPillLayout.collapsedWidth)
         .pillBackground(reduceTransparency: reduceTransparency || !liquidGlassEnabled, expanded: expanded)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: expanded)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: queue.jobs.count)
+        .runtimeMotionScope()
         // Dragging is a SwiftUI window gesture rather than AppKit's
         // isMovableByWindowBackground: the latter swallows mouseDown on a
         // borderless panel and the capsule's tap never fired.
@@ -409,18 +405,12 @@ private struct FinderPillView: View {
         }
     }
 
-    @ViewBuilder
     private var liveWaveformIcon: some View {
-        if reduceMotion {
-            Image(systemName: "waveform")
-                .font(.system(size: 14))
-                .foregroundStyle(Color.accentColor)
-        } else {
-            Image(systemName: "waveform")
-                .font(.system(size: 14))
-                .foregroundStyle(Color.accentColor)
-                .symbolEffect(.pulse)
-        }
+        // Recording/progress state is already conveyed by status and progress.
+        // No forever-running pulse, even when decorative motion is enabled.
+        Image(systemName: "waveform")
+            .font(.system(size: 14))
+            .foregroundStyle(Color.accentColor)
     }
 
     /// Thin progress strip under the state line; the width equals the line.

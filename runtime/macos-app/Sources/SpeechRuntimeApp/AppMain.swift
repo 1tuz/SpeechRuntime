@@ -72,6 +72,7 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
     private var finderService: FinderServiceProvider?
     private var item: NSStatusItem!
     private var wizardController: SetupWizardController?
+    private let settingsWindow = RuntimeSettingsWindowController()
     private let popover = NSPopover()
     private let liveModel = LiveTranscriptionModel()
     private let liveWindow = LiveTranscriptionWindowController()
@@ -122,11 +123,12 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         item.button?.toolTip = "Speech Runtime"
         popover.behavior = .transient
-        popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        popover.animates = RuntimeMotion.appKitEnabled
         popover.delegate = self
         let hosting = NSHostingController(rootView: RuntimePanel(model: model, openDictionary: { [weak self] in
             self?.openDictionary()
-        }, startLiveTranscription: { [weak self] in self?.openLiveTranscription() }))
+        }, startLiveTranscription: { [weak self] in self?.openLiveTranscription() },
+            openSettings: { [weak self] tab in self?.presentSettings(tab) }))
         hosting.sizingOptions = [.intrinsicContentSize, .preferredContentSize]
         popover.contentViewController = hosting
         observation = model.$phase.sink { [weak self] _ in
@@ -139,8 +141,15 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         let setup = NSMenuItem(title: L("menu.setup"), action: #selector(runSetup), keyEquivalent: "")
         setup.target = self
         commands.insertItem(setup, at: 0)
-        let separator = NSMenuItem.separator()
-        commands.insertItem(separator, at: 1)
+        let settings = NSMenuItem(title: L("settings.open"), action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        commands.insertItem(settings, at: 1)
+        commands.addItem(.separator())
+        commands.addItem(quit)
+        let appMenuItem = NSMenuItem(title: "Speech Runtime", action: nil, keyEquivalent: "")
+        commands.title = "Speech Runtime"
+        menu.addItem(appMenuItem)
+        appMenuItem.submenu = commands
         NSApp.mainMenu = menu
         // First run: present setup once; later runs keep the plain panel.
         if UserDefaults.standard.object(forKey: "setupCompleted") == nil { runSetup() }
@@ -185,6 +194,9 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         let setup = NSMenuItem(title: L("menu.setup"), action: #selector(runSetup), keyEquivalent: "")
         setup.target = self
         menu.addItem(setup)
+        let settings = NSMenuItem(title: L("settings.open"), action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        menu.addItem(settings)
         let log = NSMenuItem(title: L("log"), action: #selector(openLog), keyEquivalent: "")
         log.target = self
         menu.addItem(log)
@@ -217,6 +229,14 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         popover.performClose(nil)
         DictionaryWindowController.shared.show()
     }
+    @objc private func openSettings() { presentSettings(nil) }
+    private func presentSettings(_ tab: RuntimeSettingsTab?) {
+        popover.performClose(nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.settingsWindow.show(model: self.model, liveModel: self.liveModel, tab: tab)
+        }
+    }
     @objc private func openLog() { model.showLog() }
     @objc private func checkForUpdates() { model.checkForUpdates(manual: true) }
 
@@ -224,6 +244,7 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         if popover.isShown { popover.performClose(nil) }
         else if let button = item.button {
             NSApp.activate(ignoringOtherApps: true)
+            popover.animates = RuntimeMotion.appKitEnabled
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
     }
@@ -237,6 +258,7 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         if !popover.isShown { NSApp.activate(ignoringOtherApps: true) }
         DispatchQueue.main.async { [weak self, weak button] in
             guard let self, let button, !self.popover.isShown else { return }
+            self.popover.animates = RuntimeMotion.appKitEnabled
             self.popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
     }

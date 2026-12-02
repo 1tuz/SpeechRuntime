@@ -22,11 +22,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var gigaamArtifactExists = false
     @Published private(set) var selectedASRModelID: String? = AppPaths.selectedModelID
     @Published private(set) var asrBackends: [String: String] = [:]
-    @Published private(set) var cpuPercent: Double?
-    @Published private(set) var rssBytes: UInt64?
+    @Published private(set) var processUsage: RuntimeProcessUsage?
+    var cpuPercent: Double? { processUsage?.cpuPercent }
+    var rssBytes: UInt64? { processUsage?.rssBytes }
+    var footprintBytes: UInt64? { processUsage?.footprintBytes }
     @Published private(set) var loginEnabled = false
     @Published private(set) var loginNeedsApproval = false
-    @Published var settingsVisible = false
     @Published var idleMinutes: Int = UserDefaults.standard.object(forKey: "idleMinutes") as? Int ?? 15
     /// Keep the recognition model resident: the daemon never unloads it for idleness.
     /// Costs memory (hundreds of MiB) and some power while the service is on.
@@ -60,6 +61,8 @@ final class AppModel: ObservableObject {
     /// Set when the Q8 upgrade finished for a user who had asked for the
     /// service; the task's teardown starts the service right after `busy` clears.
     private var panelVisible = false
+    private var diagnosticsVisible = false
+    private var metricsVisible: Bool { panelVisible || diagnosticsVisible }
     private var rates: [Int32: CPURate] = [:]
     private var desiredEnabled: Bool {
         get { UserDefaults.standard.bool(forKey: "serviceEnabled") }
@@ -164,9 +167,21 @@ final class AppModel: ObservableObject {
         }
     }
     func visibilityChanged(_ visible: Bool) {
+        let wasVisible = metricsVisible
         panelVisible = visible
+        updateMetricsVisibility(wasVisible: wasVisible)
+    }
+
+    func diagnosticsVisibilityChanged(_ visible: Bool) {
+        let wasVisible = metricsVisible
+        diagnosticsVisible = visible
+        updateMetricsVisibility(wasVisible: wasVisible)
+    }
+
+    private func updateMetricsVisibility(wasVisible: Bool) {
+        guard wasVisible != metricsVisible else { return }
         rates.removeAll()
-        cpuPercent = nil
+        processUsage = nil
         beginMonitoring()
     }
     private func beginMonitoring() {
@@ -175,7 +190,7 @@ final class AppModel: ObservableObject {
             while !Task.isCancelled {
                 guard let self else { return }
                 if !self.busy { await self.refresh() }
-                let nanos: UInt64 = self.panelVisible ? 2_000_000_000 : 10_000_000_000
+                let nanos: UInt64 = self.metricsVisible ? 2_000_000_000 : 10_000_000_000
                 do { try await Task.sleep(nanoseconds: nanos) } catch { return }
             }
         }
@@ -188,7 +203,7 @@ final class AppModel: ObservableObject {
         // An install/delete operation can begin while processID() is suspended.
         guard !busy else { return }
         guard let pid = ownedPID else {
-            running = false; snapshot = nil; cpuPercent = nil; rssBytes = nil; rates.removeAll()
+            running = false; snapshot = nil; processUsage = nil; rates.removeAll()
             if phase != .error { phase = .off }
             return
         }
@@ -197,34 +212,50 @@ final class AppModel: ObservableObject {
             guard !busy else { return }
             guard status.memory?.pid == pid else { throw AppFailure(L("error.port")) }
             snapshot = status; running = true
-            if !status.hasWorker { phase = .error; failure = L("error.worker"); return }
+            if !status.hasWorker {
+                processUsage = nil; rates.removeAll()
+                phase = .error; failure = L("error.worker"); return
+            }
             failure = nil
             phase = status.processing ? .processing : (sessions > 0 ? .listening : (status.modelLoading ? .loading : (status.modelLoaded ? .ready : .idle)))
-            if panelVisible { updateMetrics(status) }
+            if metricsVisible { updateMetrics(status) }
             // Keep-warm: re-prewarm after an idle unload, on the periodic tick.
             if keepModelWarm { startPrewarm() }
         } catch {
+            processUsage = nil; rates.removeAll()
             running = true; phase = .error; failure = error.localizedDescription
         }
     }
     private func updateMetrics(_ status: RuntimeSnapshot) {
-        let pids = Set([ProcessInfo.processInfo.processIdentifier, status.memory?.pid, status.worker?.pid].compactMap { $0 })
-        var sumCPU = 0.0, sumRSS: UInt64 = 0
-        var completeCPU = true, completeMemory = true
+        let candidates: [(RuntimeProcessRole, Int32?)] = [
+            (.ui, ProcessInfo.processInfo.processIdentifier),
+            (.daemon, status.memory?.pid),
+            (.worker, status.worker?.pid),
+            (.tts, status.tts?.pid),
+            (.enhancement, status.enhancement?.pid),
+        ]
+        let corePIDs = candidates.prefix(3).compactMap { $0.1 }.filter { $0 > 0 }
+        let corePIDsKnown = corePIDs.count == 3 && Set(corePIDs).count == 3
+        var seen = Set<Int32>()
+        var rows: [RuntimeProcessRow] = []
         let now = ProcessInfo.processInfo.systemUptime
-        for pid in pids {
+        for (role, candidate) in candidates {
+            guard let pid = candidate, pid > 0, seen.insert(pid).inserted else { continue }
             let sample = sr_sample_process(pid)
-            guard sample.available else { completeCPU = false; completeMemory = false; continue }
-            sumRSS += sample.resident_bytes
+            guard sample.available else {
+                rates.removeValue(forKey: pid)
+                rows.append(RuntimeProcessRow(role: role, pid: pid, cpuPercent: nil,
+                                              rssBytes: nil, footprintBytes: nil))
+                continue
+            }
             var rate = rates[pid] ?? CPURate()
-            if let value = rate.sample(identity: "\(pid)/\(sample.started)", time: now, totalNanos: sample.cpu_ns) {
-                sumCPU += value
-            } else { completeCPU = false }
+            let cpu = rate.sample(identity: "\(pid)/\(sample.started)", time: now, totalNanos: sample.cpu_ns)
             rates[pid] = rate
+            rows.append(RuntimeProcessRow(role: role, pid: pid, cpuPercent: cpu,
+                                          rssBytes: sample.resident_bytes, footprintBytes: sample.footprint_bytes))
         }
-        rates = rates.filter { pids.contains($0.key) }
-        cpuPercent = completeCPU ? sumCPU : nil
-        rssBytes = completeMemory ? sumRSS : nil
+        rates = rates.filter { seen.contains($0.key) }
+        processUsage = RuntimeProcessUsage(rows: rows, corePIDsKnown: corePIDsKnown)
     }
 
     func togglePower() {
@@ -329,34 +360,35 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // The local API may still select a default for future sessions. The UI
+    // deliberately refuses configuration changes while the service is running.
+    var canChangeASRConfiguration: Bool {
+        !running && !busy && !prewarming && phase != .starting && phase != .stopping
+    }
+
     func selectASRModel(_ choice: ASRModelChoice) {
-        guard !busy, isInstalled(choice) else { return }
+        guard canChangeASRConfiguration, isInstalled(choice), selectedASRModelID != choice.id else { return }
         busy = true; failure = nil
         operation = Task {
             defer { refreshASRModelState(); busy = false; operation = nil }
             do {
-                if running {
-                    try await api.selectModel(choice.id)
-                    snapshot = try await api.health()
+                try await requireStoppedASRService()
+                if choice == .parakeetUltra {
+                    try AppPaths.writeConfiguration(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm), includeParakeet: true)
                 } else {
-                    try await requireStoppedASRService()
-                    if choice == .parakeetUltra {
-                        try AppPaths.writeConfiguration(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm), includeParakeet: true)
-                    } else {
-                        let entries = (try AppPaths.readConfiguration())["models"] as? [String: Any]
-                        if entries?[choice.id] == nil {
-                            try AppPaths.registerGigaam(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
-                        }
+                    let entries = (try AppPaths.readConfiguration())["models"] as? [String: Any]
+                    if entries?[choice.id] == nil {
+                        try AppPaths.registerGigaam(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
                     }
-                    try AppPaths.selectModel(choice.id)
                 }
-                phase = running ? .idle : .off
+                try AppPaths.selectModel(choice.id)
+                phase = .off
             } catch { phase = .error; failure = error.localizedDescription }
         }
     }
 
     func setASRBackend(_ backend: String, for choice: ASRModelChoice) {
-        guard !busy, !running, isInstalled(choice) else { return }
+        guard canChangeASRConfiguration, isInstalled(choice), ["cpu", "gpu", "ane"].contains(backend) else { return }
         busy = true; failure = nil
         operation = Task {
             defer { refreshASRModelState(); busy = false; operation = nil }
@@ -496,7 +528,7 @@ final class AppModel: ObservableObject {
                 }
                 guard allExited else { throw AppFailure(L("error.stop")) }
                 snapshot = nil; running = false; phase = .off
-                cpuPercent = nil; rssBytes = nil; failure = nil; rates.removeAll()
+                processUsage = nil; failure = nil; rates.removeAll()
             } catch { phase = .error; failure = error.localizedDescription }
             busy = false; operation = nil
         }

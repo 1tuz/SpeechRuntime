@@ -8,9 +8,11 @@ public struct RuntimeSnapshot: Decodable, Sendable {
     public let uptime: Double?
     public let memory: Memory?
     public let worker: Worker?
+    public let tts: Sidecar?
+    public let enhancement: Sidecar?
     public let defaultModel: String?
     enum CodingKeys: String, CodingKey {
-        case ok, version, streams, memory, worker
+        case ok, version, streams, memory, worker, tts, enhancement
         case uptime = "uptime_s"
         case defaultModel = "default_model"
     }
@@ -22,6 +24,9 @@ public struct RuntimeSnapshot: Decodable, Sendable {
         uptime = try values.decodeIfPresent(Double.self, forKey: .uptime)
         memory = try values.decodeIfPresent(Memory.self, forKey: .memory)
         worker = try values.decodeIfPresent(Worker.self, forKey: .worker)
+        // Sidecar fields are additive; missing data must not prevent health decoding.
+        tts = try? values.decode(Sidecar.self, forKey: .tts)
+        enhancement = try? values.decode(Sidecar.self, forKey: .enhancement)
         // Legacy daemons have no selection field. Preserve their historical
         // Parakeet default; explicit null in the new contract stays unselected.
         if values.contains(.defaultModel) {
@@ -29,6 +34,11 @@ public struct RuntimeSnapshot: Decodable, Sendable {
         } else {
             defaultModel = ModelSpec.id
         }
+    }
+
+    public struct Sidecar: Decodable, Sendable {
+        public let pid: Int32?
+        public let loaded: Bool?
     }
 
     public struct Memory: Decodable, Sendable {

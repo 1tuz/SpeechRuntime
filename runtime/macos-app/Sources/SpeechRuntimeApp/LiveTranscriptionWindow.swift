@@ -64,7 +64,10 @@ private struct LiveTranscriptView: View {
     let start: () -> Void
     let close: () -> Void
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
+    @AppStorage("animationsEnabled") private var animationsEnabled = false
+    private var motionEnabled: Bool { animationsEnabled && !reduceMotion }
     @State private var copied = false
     @State private var copyFeedbackTask: Task<Void, Never>?
     @State private var correctionError: String?
@@ -97,6 +100,8 @@ private struct LiveTranscriptView: View {
                 } label: {
                     Label(L(copied ? "live.copied" : "live.copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
                         .labelStyle(.iconOnly)
+                        .contentTransition(motionEnabled ? .opacity : .identity)
+                        .animation(motionEnabled ? .easeOut(duration: RuntimeMotion.quick) : nil, value: copied)
                 }
                     .buttonStyle(.borderless)
                     .disabled(model.text.isEmpty)
@@ -176,6 +181,7 @@ private struct LiveTranscriptView: View {
         .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .liveGlass(reduceTransparency: reduceTransparency || !liquidGlassEnabled)
+        .runtimeMotionScope()
     }
 
     private func suggestRepairs(_ range: NSRange) {
