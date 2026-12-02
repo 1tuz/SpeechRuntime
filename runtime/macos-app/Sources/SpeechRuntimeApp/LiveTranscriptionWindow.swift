@@ -21,7 +21,9 @@ final class LiveTranscriptionWindowController: NSObject, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // The translucent glass supplies its own depth; a rectangular AppKit
+        // window shadow can show as a dark outline around the rounded surface.
+        panel.hasShadow = false
         panel.isReleasedWhenClosed = false
         panel.isMovableByWindowBackground = false
         panel.delegate = self
@@ -95,6 +97,11 @@ private struct LiveTranscriptView: View {
                     .font(.caption).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let warning = model.warningMessage {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 if copied {
                     Text(L("live.copied")).font(.caption).foregroundStyle(.secondary)
@@ -151,6 +158,8 @@ private struct TranscriptTextView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.contentView.drawsBackground = false
         scroll.hasVerticalScroller = true
         guard let view = scroll.documentView as? CorrectableTextView else {
             // scrollableTextView creates an NSTextView, so install our subclass.

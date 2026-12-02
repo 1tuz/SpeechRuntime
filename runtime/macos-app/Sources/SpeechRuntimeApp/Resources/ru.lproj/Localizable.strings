@@ -210,7 +210,7 @@
 "finder.error.serviceOff" = "Служба Speech Runtime не включена. Откройте меню Speech Runtime и нажмите «Включить», затем запустите распознавание заново.";
 "finder.notification.summaryDone" = "Распознавание завершено · обработано: %d";
 "finder.notification.summaryFailed" = "Распознавание завершено с ошибками · ошибок: %d, готово: %d";
-"finder.normalize.note" = "Для распознавания из Finder: заменяет написание терминов общим словарём.";
+"finder.normalize.note" = "Для диктовки и распознавания файлов: заменяет написание терминов общим словарём.";
 
 /* Floating transcription pill */
 "finder.pill.collapsed" = "Распознавание · файлов: %d · %.0f%%";

@@ -16,6 +16,7 @@ final class LiveTranscriptionModel: ObservableObject {
         return true
     }
     @Published private(set) var errorMessage: String?
+    @Published private(set) var warningMessage: String?
     @Published private(set) var isRecording = false
     @Published private(set) var isStopping = false
     @Published private(set) var isStarting = false
@@ -29,6 +30,7 @@ final class LiveTranscriptionModel: ObservableObject {
         isStarting = true
         text = ""
         errorMessage = nil
+        warningMessage = nil
         task = Task { [weak self] in
             guard let self else { return }
             var client: RuntimeClient?
@@ -76,6 +78,9 @@ final class LiveTranscriptionModel: ObservableObject {
                         if normalize {
                             do {
                                 let response = try await api.normalizeText(raw)
+                                if let warnings = response["warnings"] as? [String], !warnings.isEmpty {
+                                    self.warningMessage = warnings.joined(separator: "\n")
+                                }
                                 guard response["raw_text"] as? String == raw,
                                       let normalized = response["text"] as? String else {
                                     throw LiveCaptureError.message("Dictionary normalization returned an invalid response.")

@@ -22,6 +22,8 @@ No transcript is silently rewritten on an ASR or streaming route.
 
 In the live transcription window, select text and choose “Correct and add to dictionary…” from the context menu. The confirmed replacement is saved as a canonical spelling with the selection as an exact alias. The selected occurrence is updated after saving; dictionary conflicts are reported without overwriting existing rules.
 
+Live dictation reads the shared normalization setting when recording starts and normalizes each final utterance. Dictionary warnings are shown in the transcription window. The setting also applies to Finder transcription.
+
 Open **Dictionary / Словарь** from the main panel or the status icon's context menu.
 Search the global term list; edit each term's canonical spelling and recognition variants.
 The whole document is a draft until **Save**. Selection changes retain edits.

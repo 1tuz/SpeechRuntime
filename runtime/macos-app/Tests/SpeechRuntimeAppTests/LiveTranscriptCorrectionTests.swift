@@ -26,5 +26,16 @@ final class LiveTranscriptCorrectionTests: XCTestCase {
         let after = try await store.load()
         XCTAssertEqual(before.sourceData, after.sourceData)
     }
+
+    func testRejectsSubstringAndPunctuationThatCannotMatch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = DictionaryStore(url: directory.appendingPathComponent("dictionary.json"))
+        for (text, range) in [("переход", NSRange(location: 0, length: 4)), ("слово,", NSRange(location: 0, length: 6))] {
+            let correction = try LiveTranscriptCorrection(text: text, range: range, replacement: "исправление")
+            do { try await correction.save(store: store); XCTFail("Expected unmatched selection") }
+            catch LiveTranscriptCorrection.Failure.unmatchedSelection { }
+        }
+    }
 }
 #endif

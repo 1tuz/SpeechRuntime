@@ -210,7 +210,7 @@
 "finder.error.serviceOff" = "The Speech Runtime service is off. Open the Speech Runtime menu, turn it on, then run transcription again.";
 "finder.notification.summaryDone" = "Transcription complete · processed: %d";
 "finder.notification.summaryFailed" = "Transcription finished with problems · failed: %d, complete: %d";
-"finder.normalize.note" = "For Finder transcription: rewrites terms with the shared dictionary.";
+"finder.normalize.note" = "For dictation and file transcription: replaces terms using the shared dictionary.";
 
 /* Floating transcription pill */
 "finder.pill.collapsed" = "Transcribing · files: %d · %.0f%%";
