@@ -16,6 +16,8 @@ final class DictionaryWindowController: NSWindowController, NSWindowDelegate {
         let window = NSWindow(contentViewController: NSHostingController(rootView: DictionaryWindowView(model: viewModel)))
         window.title = L("dictionary.title")
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.setContentSize(NSSize(width: 860, height: 600))
         window.contentMinSize = NSSize(width: 720, height: 500)
         window.setFrameAutosaveName("SpeechRuntimeDictionary")
@@ -93,6 +95,8 @@ private struct DictionaryWindowView: View {
     @ObservedObject var model: DictionaryWindowModel
     @State private var confirmation: DictionaryConfirmation?
     @State private var languageVersion = 0
+    @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         VStack(spacing: 0) {
@@ -106,7 +110,13 @@ private struct DictionaryWindowView: View {
             Divider()
             footer
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background {
+            if liquidGlassEnabled && !reduceTransparency {
+                DictionaryWindowMaterial()
+            } else {
+                Color(nsColor: .windowBackgroundColor)
+            }
+        }
         .id(languageVersion)
         .onReceive(NotificationCenter.default.publisher(for: .appLanguageChanged)) { _ in languageVersion += 1 }
         .alert(confirmationTitle, isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } })) {
@@ -235,7 +245,7 @@ private struct DictionaryWindowView: View {
                         .accessibilityLabel(entry.canonical.isEmpty ? L("dictionary.newTerm") : entry.canonical)
                         .accessibilityValue(L(entry.enabled ? "dictionary.enabled" : "dictionary.disabled"))
                     }
-                }.listStyle(.sidebar)
+                }.listStyle(.sidebar).scrollContentBackground(.hidden)
             }
             HStack {
                 Button(action: model.addEntry) { Label(L("dictionary.add"), systemImage: "plus") }
@@ -301,6 +311,18 @@ private struct DictionaryWindowView: View {
         }
         return L("dictionary.discard.message")
     }
+}
+
+private struct DictionaryWindowMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .underWindowBackground
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
 private enum DictionaryConfirmation {

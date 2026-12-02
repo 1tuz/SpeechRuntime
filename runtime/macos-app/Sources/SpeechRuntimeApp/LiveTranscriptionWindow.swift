@@ -63,6 +63,7 @@ private struct LiveTranscriptView: View {
     let start: () -> Void
     let close: () -> Void
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
     @State private var copied = false
     @State private var copyFeedbackTask: Task<Void, Never>?
     @State private var correctionError: String?
@@ -145,7 +146,7 @@ private struct LiveTranscriptView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .liveGlass(reduceTransparency: reduceTransparency)
+        .liveGlass(reduceTransparency: reduceTransparency || !liquidGlassEnabled)
     }
 
     private func correctSelection(_ range: NSRange) {

@@ -12,6 +12,7 @@ struct RuntimePanel: View {
     @State private var languageSelection: AppLanguage = .storedValue()
     @State private var languageVersion = 0
     @AppStorage("finderNormalizeWithDictionary") private var finderNormalize = false
+    @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
 
     var body: some View {
         ScrollView {
@@ -79,6 +80,10 @@ struct RuntimePanel: View {
                         Text(L("language.russian")).tag(AppLanguage.ru)
                     }
                     Text(L("language.note")).font(.caption2).foregroundStyle(.secondary)
+                    Toggle(L("appearance.glass"), isOn: $liquidGlassEnabled)
+                        .toggleStyle(.switch).controlSize(.small)
+                    Text(L("appearance.glass.note")).font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Picker(L("idle.title"), selection: $model.idleMinutes) {
                         ForEach([5, 15, 30, 60], id: \.self) { value in
                             Text(String(format: L("idle.minutes"), value)).tag(value)
@@ -169,7 +174,7 @@ struct RuntimePanel: View {
         }
         .frame(width: 356)
         .frame(maxHeight: max(300, (NSScreen.main?.visibleFrame.height ?? 800) - 48))
-        .background(reduceTransparency ? Color(nsColor: .windowBackgroundColor) : .clear)
+        .background(reduceTransparency || !liquidGlassEnabled ? Color(nsColor: .windowBackgroundColor) : .clear)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: model.settingsVisible)
         // Re-render all localized strings when the stored language changes.
         .id(languageVersion)
@@ -245,7 +250,7 @@ struct RuntimePanel: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 14)
             .contentShape(RoundedRectangle(cornerRadius: 18))
-            .nativeGlass(active: model.running, reduceTransparency: reduceTransparency)
+            .nativeGlass(active: model.running, reduceTransparency: reduceTransparency || !liquidGlassEnabled)
         }
         .buttonStyle(.plain)
         .disabled(model.busy)

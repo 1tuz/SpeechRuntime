@@ -55,6 +55,8 @@
 "settings" = "Settings";
 "settings.expand" = "Show settings";
 "settings.collapse" = "Hide settings";
+"appearance.glass" = "Glass backgrounds";
+"appearance.glass.note" = "Applies to app windows. System controls keep their macOS appearance.";
 "log" = "Open runtime log";
 "log.short" = "Log";
 "quit.note" = "Quit interface (keep service running)";

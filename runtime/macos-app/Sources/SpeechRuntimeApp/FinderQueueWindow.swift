@@ -312,6 +312,7 @@ private struct FinderPillView: View {
     var onDragged: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
 
     private var hasActiveJobs: Bool {
         queue.jobs.contains { FinderHUDMetrics.activeStates.contains($0.state) }
@@ -336,7 +337,7 @@ private struct FinderPillView: View {
             if expanded { expandedContent } else { collapsedContent }
         }
         .frame(width: expanded ? FinderPillLayout.expandedWidth : FinderPillLayout.collapsedWidth)
-        .pillBackground(reduceTransparency: reduceTransparency, expanded: expanded)
+        .pillBackground(reduceTransparency: reduceTransparency || !liquidGlassEnabled, expanded: expanded)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: expanded)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: queue.jobs.count)
         // Dragging is a SwiftUI window gesture rather than AppKit's
@@ -672,7 +673,11 @@ private extension View {
     @ViewBuilder
     func pillBackground(reduceTransparency: Bool, expanded: Bool) -> some View {
         if reduceTransparency {
-            self.pillMaterial(expanded: expanded)
+            if expanded {
+                self.background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: FinderPillLayout.expandedCornerRadius))
+            } else {
+                self.background(Color(nsColor: .windowBackgroundColor), in: Capsule())
+            }
         } else {
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
