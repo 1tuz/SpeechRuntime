@@ -150,6 +150,29 @@ public enum TinyASRSpec {
     public static let revision = "bcf0eb100590d737f07952736d9391fa18d88c49"
     // Verified Git blob sizes: compressed recognizer plus compressed VAD, not RAM.
     public static let compressedBytes: Int64 = 33_400_935 + 1_936_861
+
+    // Download pins for the in-app install. The compressed blobs live in the
+    // pinned upstream commit; SHA-256 values were computed from the exact
+    // bytes at that revision and cross-checked against the upstream Git blob
+    // hashes b3c9fc7d8f0270eaeae847dfb85d43e81450308f (recognizer) and
+    // a7c248644718ed29544de783889463a292995045 (VAD).
+    public static let upstreamRepository = "dkaraush/tinyasr"
+    public static let recognizerGzName = "en-ru-uk.tzf.gz"
+    public static let vadGzName = "silero_vad.onnx.gz"
+    public static let recognizerCompressedBytes: Int64 = 33_400_935
+    public static let vadCompressedBytes: Int64 = 1_936_861
+    public static let recognizerSha256 = "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53"
+    public static let vadSha256 = "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"
+    public static let recognizerURL = URL(string: "https://raw.githubusercontent.com/\(upstreamRepository)/\(revision)/models/\(recognizerGzName)")!
+    public static let vadURL = URL(string: "https://raw.githubusercontent.com/\(upstreamRepository)/\(revision)/models/\(vadGzName)")!
+    // GPL helper binary built and attached by the `tinyasr-helper` CI job.
+    // Verified by a `.sha256` sidecar published next to the archive.
+    public static let helperArchiveName = "sr-tinyasr-arm64.tar.gz"
+    public static let helperChecksumName = "sr-tinyasr-arm64.tar.gz.sha256"
+    public static let licenseName = "LICENSE"
+    public static let noticeName = "NOTICE.md"
+    /// Archive members the app extracts; anything else is rejected.
+    public static let helperArchiveMembers = [executable, licenseName, noticeName]
 }
 
 /// The published Q8 artifact is pinned by URL, size and SHA-256.

@@ -98,8 +98,6 @@ private struct DictionaryWindowView: View {
     @State private var languageVersion = 0
     @AppStorage("dictionarySidebarWidth") private var sidebarWidth = 230.0
     @State private var sidebarDragOrigin: Double?
-    @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         VStack(spacing: 0) {
@@ -132,13 +130,7 @@ private struct DictionaryWindowView: View {
             }
             footer
         }
-        .background {
-            if liquidGlassEnabled && !reduceTransparency {
-                DictionaryWindowMaterial().ignoresSafeArea()
-            } else {
-                Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
-            }
-        }
+        .runtimeWindowBackground()
         .id(languageVersion)
         .onReceive(NotificationCenter.default.publisher(for: .appLanguageChanged)) { _ in languageVersion += 1 }
         .alert(confirmationTitle, isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } })) {
@@ -157,14 +149,9 @@ private struct DictionaryWindowView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Image(systemName: "text.book.closed")
-                .font(.system(size: 22, weight: .medium))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 40, height: 40)
-                .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
-                .accessibilityHidden(true)
+            RuntimeHeaderIcon(systemName: "text.book.closed")
             VStack(alignment: .leading, spacing: 3) {
-                Text(L("dictionary.title")).font(.system(size: 18, weight: .semibold, design: .rounded))
+                Text(L("dictionary.title")).font(RuntimeTypography.windowTitle)
                 Text(L("dictionary.subtitle")).font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
@@ -230,7 +217,7 @@ private struct DictionaryWindowView: View {
                 TextField(L("dictionary.search"), text: $model.query).textFieldStyle(.plain)
                     .accessibilityLabel(L("dictionary.search"))
             }
-            .padding(8).background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            .padding(RuntimeSpacing.xs).background(RuntimeFill.searchOverlay, in: RoundedRectangle(cornerRadius: RuntimeRadius.field))
             .padding(.horizontal, 12).padding(.top, 12)
             if !model.loaded {
                 VStack(spacing: 12) {
@@ -253,7 +240,7 @@ private struct DictionaryWindowView: View {
                                 .frame(width: 20).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(entry.canonical.isEmpty ? L("dictionary.newTerm") : entry.canonical)
-                                    .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                                    .font(RuntimeTypography.sidebarItem).lineLimit(1)
                                     .help(entry.canonical)
                                 if !entry.aliases.isEmpty {
                                     Text(entry.aliases.joined(separator: " · "))
@@ -335,18 +322,6 @@ private struct DictionaryWindowView: View {
     }
 }
 
-private struct DictionaryWindowMaterial: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .underWindowBackground
-        view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}
-
 private enum DictionaryConfirmation {
     case remove(String), addVariant(DictionaryPreviewSuggestion), discard, reload
 }
@@ -358,8 +333,6 @@ private struct DictionaryEntryEditor: View {
     let addVariant: (DictionaryPreviewSuggestion) -> Void
     @State private var advanced = false
     @FocusState private var canonicalFocused: Bool
-    @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         ScrollView {
@@ -387,8 +360,7 @@ private struct DictionaryEntryEditor: View {
                             model.draft.entries.first { $0.id == entry.id }?.aliases.joined(separator: "\n") ?? ""
                         }, set: { model.updateEntry(entry.id, \.aliases, to: Self.splitAliases($0)) }))
                         .font(.body).scrollContentBackground(.hidden).padding(6).frame(minHeight: 88, maxHeight: 112)
-                        .background(liquidGlassEnabled && !reduceTransparency ? Color.primary.opacity(0.06) : Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.12)))
+                        .runtimeInputSurface()
                         .accessibilityLabel(L("dictionary.aliases"))
                         Text(L("dictionary.aliases.help")).font(.caption).foregroundStyle(.secondary)
                     }
@@ -459,8 +431,6 @@ private struct DictionaryEntryEditor: View {
 private struct DictionaryPhrasePreview: View {
     @ObservedObject var model: DictionaryWindowModel
     let addVariant: (DictionaryPreviewSuggestion) -> Void
-    @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -471,9 +441,8 @@ private struct DictionaryPhrasePreview: View {
             }
             TextField(L("dictionary.preview.input"), text: $model.previewInput, axis: .vertical)
                 .textFieldStyle(.plain).lineLimit(2...4)
-                .padding(8)
-                .background(liquidGlassEnabled && !reduceTransparency ? Color.primary.opacity(0.06) : Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.12)))
+                .padding(RuntimeSpacing.xs)
+                .runtimeInputSurface()
                 .accessibilityLabel(L("dictionary.preview.input"))
             if let error = model.previewError {
                 Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
@@ -482,7 +451,7 @@ private struct DictionaryPhrasePreview: View {
                 Text(model.previewOutput.isEmpty ? L("dictionary.preview.empty") : model.previewOutput)
                     .font(.body).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10).background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                    .padding(10).runtimeReadoutSurface()
             }
             ForEach(Array(model.previewWarnings.enumerated()), id: \.offset) { item in
                 Label(item.element, systemImage: "exclamationmark.triangle")
@@ -510,8 +479,7 @@ private struct DictionaryPhrasePreview: View {
             }
         }
         .padding(14)
-        .background(liquidGlassEnabled && !reduceTransparency ? Color.primary.opacity(0.04) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.06)))
+        .runtimeCardSurface()
     }
 }
 #endif

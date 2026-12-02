@@ -164,7 +164,7 @@ enum AppPaths {
         try writeConfigObject(object)
     }
     static func registerTinyASR(idleSeconds: Int) throws {
-        guard tinyASRInstalled else { throw AppFailure(L("asr.tinyasr.install")) }
+        guard tinyASRInstalled else { throw AppFailure(L("asr.tinyasr.error.missing")) }
         var object = RuntimeFiles.mergingModelConfig(try readConfiguration(), parakeetPath: nil,
                                                     idleSeconds: idleSeconds)
         var entries = object["models"] as? [String: Any] ?? [:]

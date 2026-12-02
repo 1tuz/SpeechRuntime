@@ -74,6 +74,25 @@ final class LiveTranscriptionModel: ObservableObject {
     private var sourceSwitchTask: Task<Void, Never>?
     private var sourceSwitchTarget: AudioSource?
 
+    /// Explicit microphone choice for dictation. `nil` follows the system default
+    /// input, exactly like the pre-picker behavior; the choice persists across
+    /// sessions by `AVCaptureDevice.uniqueID`, which survives renames.
+    @Published private(set) var microphoneDevices: [MicrophoneDeviceDescriptor] = []
+    @Published var selectedMicrophoneDeviceID: String? {
+        didSet {
+            guard oldValue != selectedMicrophoneDeviceID else { return }
+            UserDefaults.standard.set(selectedMicrophoneDeviceID, forKey: "liveMicrophoneDeviceID")
+            microphoneDeviceChanged()
+        }
+    }
+    @Published private(set) var microphoneDeviceMissing = false
+    private var deviceCapture: MicrophoneDeviceCapture?
+    /// When the current silence-diagnostics window started; every input restart
+    /// (source switch, device or processing change, warning recovery) reopens it,
+    /// so stale warnings never outlive the input that caused them.
+    private var signalDiagnosticsStartedAt: TimeInterval = 0
+    private var signalWarningShown = false
+
     func reportStartFailure(_ message: String) {
         guard !isStarting, !isRecording, !isStopping else { return }
         errorMessage = message
@@ -83,7 +102,15 @@ final class LiveTranscriptionModel: ObservableObject {
     /// "none" stays the safe default until the Apple path is validated on real
     /// call audio.
     @Published var micProcessing: MicrophoneProcessingMode {
-        didSet { UserDefaults.standard.set(micProcessing.rawValue, forKey: "liveMicProcessing") }
+        didSet {
+            UserDefaults.standard.set(micProcessing.rawValue, forKey: "liveMicProcessing")
+            guard oldValue != micProcessing else { return }
+            // Voice processing is baked into the engine's input node, so the
+            // change only takes effect on a rebuilt input; a live session
+            // restarts its microphone through the same guarded path as a source
+            // switch instead of silently keeping the old mode.
+            microphoneInputDefinitionChanged()
+        }
     }
     /// Ask Smart Turn after an energy-detected microphone pause. Disabled by default.
     @Published var smartTurnEnabled: Bool {
@@ -100,6 +127,9 @@ final class LiveTranscriptionModel: ObservableObject {
     @Published private(set) var isStarting = false
 
     private var engine: AVAudioEngine?
+    /// The processing mode the running engine input was built with; a change
+    /// requires the node rebuild handled in `startAudioSources`.
+    private var activeMicProcessing: MicrophoneProcessingMode = .none
     private var capture: LiveAudioCapture?
     private var systemCapture: SystemAudioCapture?
     private var streamAPI: RuntimeClient?
@@ -141,6 +171,73 @@ final class LiveTranscriptionModel: ObservableObject {
         }
         smartTurnEnabled = UserDefaults.standard.bool(forKey: "liveSmartTurnEnabled")
         nemotronEnabled = UserDefaults.standard.bool(forKey: "liveNemotronEnabled")
+        if let saved = UserDefaults.standard.string(forKey: "liveMicrophoneDeviceID") {
+            selectedMicrophoneDeviceID = saved
+        }
+        refreshMicrophoneDevices()
+    }
+
+    /// Re-enumerates recordable microphones and re-checks that a persisted
+    /// selection still names a connected device.
+    func refreshMicrophoneDevices() {
+        let (devices, _) = MicrophoneDevices.available()
+        microphoneDevices = devices
+        microphoneDeviceMissing = selectedMicrophoneDeviceID.map { id in
+            !devices.contains { $0.id == id }
+        } ?? false
+    }
+
+    /// The device to capture from, or `nil` for the system default. A selection
+    /// whose device vanished falls back to the default instead of failing.
+    private var effectiveMicrophoneDeviceID: String? {
+        guard let id = selectedMicrophoneDeviceID, !microphoneDeviceMissing else { return nil }
+        return id
+    }
+
+    /// Name for diagnostics: what is actually being captured right now.
+    private var currentMicrophoneName: String? {
+        if let id = effectiveMicrophoneDeviceID {
+            return microphoneDevices.first { $0.id == id }?.name ?? id
+        }
+        return AVCaptureDevice.default(for: .audio)?.localizedName
+    }
+
+    private func microphoneDeviceChanged() {
+        refreshMicrophoneDevices()
+        microphoneInputDefinitionChanged()
+    }
+
+    /// The physical input definition changed mid-session (device or processing
+    /// mode); rebuild the microphone input through the source-switch machinery,
+    /// which already handles generation guards, partial failure and cleanup.
+    private func microphoneInputDefinitionChanged() {
+        guard isRecording, !isStopping, !isStarting, capture != nil else { return }
+        if sourceSwitchInFlight {
+            // A switch is already rebuilding the inputs; it will pick up the new
+            // device/mode when it restarts the microphone.
+            return
+        }
+        beginSourceSwitch()
+        resetSignalDiagnostics()
+    }
+
+    /// Reopens the silence-diagnostics window and drops a stale capture warning.
+    private func resetSignalDiagnostics() {
+        signalDiagnosticsStartedAt = ProcessInfo.processInfo.systemUptime
+        signalWarningShown = false
+        if warningMessage == captureWarning {
+            warningMessage = nil
+            captureWarning = nil
+        }
+    }
+
+    /// Names the microphone actually captured from when the session uses one;
+    /// a system-only session keeps the generic wording.
+    private func silentAudioMessage() -> String {
+        if audioSource.usesMicrophone, let name = currentMicrophoneName, !name.isEmpty {
+            return String(format: L("live.error.silentAudio.device"), name)
+        }
+        return L("live.error.silentAudio")
     }
 
     func start(model: String, normalize: Bool, cleanup: Bool = true, paragraphPauseMs: UInt64 = 2_000) {
@@ -149,6 +246,9 @@ final class LiveTranscriptionModel: ObservableObject {
         audioLevel = 0
         capturedAudio = false
         captureWarning = nil
+        signalDiagnosticsStartedAt = ProcessInfo.processInfo.systemUptime
+        signalWarningShown = false
+        refreshMicrophoneDevices()
         sentSamples = [:]
         speechTracks = []
         sourceSwitchInFlight = false
@@ -275,26 +375,31 @@ final class LiveTranscriptionModel: ObservableObject {
                 // Poll independently of the input tap. A stopped or silent microphone
                 // must not prevent delivery of an ASR final already queued by the worker.
                 let poller = Task { @MainActor in
-                    let began = ProcessInfo.processInfo.systemUptime
-                    var warned = false
                     do {
                         while !Task.isCancelled, self.generation == currentGeneration {
-                            let elapsed = ProcessInfo.processInfo.systemUptime - began
+                            let elapsed = ProcessInfo.processInfo.systemUptime - self.signalDiagnosticsStartedAt
                             let stats = capture.signalSnapshot()
                             self.audioLevel = stats.level
                             self.capturedAudio = stats.packets > 0
-                            if elapsed >= 4, !warned, stats.packets == 0 {
+                            if elapsed >= 4, !self.signalWarningShown, stats.packets == 0 {
                                 self.captureWarning = L("live.error.noAudio")
                                 self.warningMessage = self.captureWarning
-                                warned = true
-                            } else if elapsed >= 8, !warned, stats.peak < 0.0001 {
-                                self.captureWarning = L("live.error.silentAudio")
+                                self.signalWarningShown = true
+                            } else if elapsed >= 8, !self.signalWarningShown, stats.peak < 0.0001,
+                                      self.micProcessing != .appleVoice || self.effectiveMicrophoneDeviceID != nil {
+                                // Apple Voice Processing gates its default-device output to digital
+                                // silence in a quiet room; that is expected behavior, not a fault.
+                                self.captureWarning = self.silentAudioMessage()
                                 self.warningMessage = self.captureWarning
-                                warned = true
+                                self.signalWarningShown = true
                             } else if stats.packets > 0, stats.peak >= 0.0001,
                                       self.warningMessage == self.captureWarning {
                                 self.warningMessage = nil
                                 self.captureWarning = nil
+                                // Signal recovered: watch the input anew so a later dropout
+                                // can warn again instead of staying silent forever.
+                                self.signalDiagnosticsStartedAt = ProcessInfo.processInfo.systemUptime
+                                self.signalWarningShown = false
                             }
                             for track in AudioTrack.allCases where self.streamIDs[track] != nil {
                                 let ended = try await drain(track, 0, end: self.currentTimelineEnd(for: track))
@@ -410,7 +515,7 @@ final class LiveTranscriptionModel: ObservableObject {
                     if stats.packets == 0 || self.sentSamples.values.reduce(0, +) == 0 {
                         self.warningMessage = L("live.error.noAudio")
                     } else if stats.peak < 0.0001 {
-                        self.warningMessage = L("live.error.silentAudio")
+                        self.warningMessage = self.silentAudioMessage()
                     } else if self.speechTracks.isEmpty {
                         self.warningMessage = L("live.error.noSpeech")
                     } else {
@@ -502,33 +607,74 @@ final class LiveTranscriptionModel: ObservableObject {
     /// Starts the inputs the selected source still lacks before stopping the
     /// others, so a failed switch never leaves the session without audio.
     private func startAudioSources(_ capture: LiveAudioCapture) async throws {
-        if audioSource.usesMicrophone, engine == nil {
-            let engine = AVAudioEngine()
-            let input = engine.inputNode
-            if micProcessing == .appleVoice {
-                do {
-                    // Voice processing must be enabled before the tap and before
-                    // the working format is read: enabling it switches the input
-                    // node to the voice-processing format.
-                    try input.setVoiceProcessingEnabled(true)
-                } catch {
-                    // Explicit notice; capture continues with the raw signal.
-                    warningMessage = L("live.mic-processing.apple-unavailable")
+        if audioSource.usesMicrophone {
+            // Reconcile a running microphone with the wanted input definition. New
+            // inputs start below before old ones stop, mirroring how source
+            // switches keep the session audible; only a same-node rebuild
+            // (engine format change) must stop first.
+            let wantedDeviceID = effectiveMicrophoneDeviceID
+            if wantedDeviceID != nil, engine != nil {
+                // The engine's input node follows the system default and cannot
+                // serve an explicit device.
+                stopMicrophone()
+            } else if wantedDeviceID == nil, let current = deviceCapture {
+                // Back to the system default (the engine path).
+                current.stop(); deviceCapture = nil
+            } else if wantedDeviceID != nil, let current = deviceCapture, current.deviceID != wantedDeviceID {
+                current.stop(); deviceCapture = nil
+            } else if wantedDeviceID == nil, engine != nil, activeMicProcessing != micProcessing {
+                // Voice processing is fixed when the input node is created.
+                stopMicrophone()
+            }
+        }
+        if audioSource.usesMicrophone, engine == nil, deviceCapture == nil {
+            if let deviceID = effectiveMicrophoneDeviceID {
+                // An explicit device needs AVCaptureSession: the engine's input
+                // node always follows the system default. Voice processing is an
+                // engine feature and does not apply on this path; the picker
+                // states that. A mid-session device change rebuilds the
+                // converter instead of failing on the changed format.
+                let deviceCapture = MicrophoneDeviceCapture(
+                    deviceID: deviceID,
+                    attach: { format in
+                        do { try capture.attachMicrophone(format: format) }
+                        catch { capture.resetMicrophoneConverter(format: format) }
+                    },
+                    handler: { buffer, time in capture.append(buffer, captureTime: time) },
+                    failure: { capture.fail($0) })
+                try await deviceCapture.start()
+                if Task.isCancelled { deviceCapture.stop(); throw CancellationError() }
+                self.deviceCapture = deviceCapture
+                self.activeMicProcessing = .none
+            } else {
+                let engine = AVAudioEngine()
+                let input = engine.inputNode
+                if micProcessing == .appleVoice {
+                    do {
+                        // Voice processing must be enabled before the tap and before
+                        // the working format is read: enabling it switches the input
+                        // node to the voice-processing format.
+                        try input.setVoiceProcessingEnabled(true)
+                    } catch {
+                        // Explicit notice; capture continues with the raw signal.
+                        warningMessage = L("live.mic-processing.apple-unavailable")
+                    }
                 }
+                let format = input.outputFormat(forBus: 0)
+                guard format.sampleRate > 0, format.channelCount > 0 else {
+                    throw LiveCaptureError.message(L("live.microphone.missing"))
+                }
+                try capture.attachMicrophone(format: format)
+                input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, when in
+                    let captureTime = when.isHostTimeValid
+                        ? AVAudioTime.seconds(forHostTime: when.hostTime)
+                        : nil
+                    capture.append(buffer, captureTime: captureTime)
+                }
+                do { try engine.start() } catch { input.removeTap(onBus: 0); throw error }
+                self.engine = engine
+                self.activeMicProcessing = micProcessing
             }
-            let format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0 else {
-                throw LiveCaptureError.message(L("live.microphone.missing"))
-            }
-            try capture.attachMicrophone(format: format)
-            input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, when in
-                let captureTime = when.isHostTimeValid
-                    ? AVAudioTime.seconds(forHostTime: when.hostTime)
-                    : nil
-                capture.append(buffer, captureTime: captureTime)
-            }
-            do { try engine.start() } catch { input.removeTap(onBus: 0); throw error }
-            self.engine = engine
         }
         if audioSource.usesSystem, systemCapture == nil {
             let system = SystemAudioCapture(handler: { samples, captureTime in
@@ -548,6 +694,8 @@ final class LiveTranscriptionModel: ObservableObject {
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
+        deviceCapture?.stop()
+        deviceCapture = nil
     }
 
     private func audioSourceChanged() {
@@ -561,6 +709,14 @@ final class LiveTranscriptionModel: ObservableObject {
             }
             return
         }
+        beginSourceSwitch()
+    }
+
+    /// Launches the guarded input-restart task shared by source switches and
+    /// mid-session device/processing changes. The task stops the inputs the
+    /// target no longer needs, starts the ones it lacks and restores the
+    /// previous source when the new one fails.
+    private func beginSourceSwitch() {
         sourceSwitchInFlight = true
         sourceSwitchTarget = audioSource
         let switchGeneration = generation
@@ -576,7 +732,7 @@ final class LiveTranscriptionModel: ObservableObject {
             }
             guard self.generation == switchGeneration, self.isRecording else { return }
             do {
-                if self.audioSource.usesMicrophone, self.engine == nil {
+                if self.audioSource.usesMicrophone, self.engine == nil, self.deviceCapture == nil {
                     guard await AVCaptureDevice.requestAccess(for: .audio) else {
                         throw LiveCaptureError.message(L("live.microphone.denied"))
                     }
@@ -590,6 +746,8 @@ final class LiveTranscriptionModel: ObservableObject {
                     self.errorMessage = nil
                     self.sourceSwitchError = false
                 }
+                // A restarted input reopens the silence-diagnostics window.
+                self.resetSignalDiagnostics()
             } catch {
                 guard !Task.isCancelled, self.generation == switchGeneration, self.isRecording else { return }
                 self.errorMessage = error.localizedDescription
@@ -871,6 +1029,19 @@ final class LiveAudioCapture: @unchecked Sendable {
         microphoneInputEndTime = nil
         microphoneHasSeenInput = false
         microphoneTimelineValid = true
+    }
+
+    /// Rebuilds the microphone converter after an in-session device switch
+    /// changed the input format. The output-sample counter keeps the shared
+    /// timeline monotonic; a fresh anchor cannot be derived for samples already
+    /// emitted, so segment ordering degrades to arrival — never to a failure.
+    func resetMicrophoneConverter(format: AVAudioFormat) {
+        lock.lock(); defer { lock.unlock() }
+        guard let rebuilt = try? AudioNormalizer(inputFormat: format) else { return }
+        normalizer = rebuilt
+        microphoneTimelineStart = nil
+        microphoneInputEndTime = nil
+        microphoneHasSeenInput = false
     }
 
     func setMode(_ value: AudioSource) {

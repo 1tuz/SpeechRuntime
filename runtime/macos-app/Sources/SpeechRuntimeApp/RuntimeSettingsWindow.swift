@@ -45,7 +45,15 @@ final class RuntimeSettingsWindowController: NSObject, NSWindowDelegate {
         })
         let window = NSWindow(contentViewController: hosting)
         window.title = L("settings")
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        // `.fullSizeContentView` lets the content (and its vibrancy) extend under
+        // the transparent titlebar; without it the titlebar strip stays clear.
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        // Match the dictionary window: transparent chrome over the shared
+        // always-on vibrancy, so both windows read as the same material in
+        // every key state instead of dimming on focus loss.
+        window.titlebarAppearsTransparent = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.setContentSize(NSSize(width: 800, height: 560))
         window.contentMinSize = NSSize(width: 680, height: 440)
         window.isReleasedWhenClosed = false
@@ -102,23 +110,25 @@ private struct RuntimeSettingsView: View {
                 }
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
             .navigationTitle(L("settings"))
             .frame(minWidth: 180, idealWidth: 205)
         } detail: {
             VStack(alignment: .leading, spacing: 0) {
                 Text(currentTab.title)
-                    .font(.title2.weight(.semibold))
-                    .padding(.horizontal, 24)
-                    .padding(.top, 22)
-                    .padding(.bottom, 12)
+                    .font(RuntimeTypography.windowTitle)
+                    .padding(.horizontal, RuntimeSpacing.l)
+                    .padding(.top, RuntimeSpacing.l)
+                    .padding(.bottom, RuntimeSpacing.s)
                 ScrollView {
                     selectedContent
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 20)
+                        .padding(.horizontal, RuntimeSpacing.m)
+                        .padding(.bottom, RuntimeSpacing.l)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .runtimeWindowBackground()
         .runtimeMotionScope()
         .id(languageVersion)
         .onAppear(perform: loadConnectionSettings)

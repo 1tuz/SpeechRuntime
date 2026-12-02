@@ -16,6 +16,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var snapshot: RuntimeSnapshot?
     @Published private(set) var failure: String?
     @Published private(set) var downloadProgress: Double?
+    /// The model a manual download is running for, so its row can show inline
+    /// progress; nil while the enable() path downloads in the background.
+    @Published private(set) var downloadingASRChoice: ASRModelChoice?
     @Published private(set) var parakeetInstalled = false
     @Published private(set) var parakeetArtifactExists = false
     @Published private(set) var gigaamInstalled = false
@@ -57,6 +60,7 @@ final class AppModel: ObservableObject {
     private let agent = AgentManager()
     private let models = ModelStore()
     private let gigaam = GigaamModelStore()
+    private let tinyasr = TinyAsrModelStore()
     let optionalModels = OptionalComponentsStore()
     private var operation: Task<Void, Never>?
     private var monitor: Task<Void, Never>?
@@ -378,12 +382,12 @@ final class AppModel: ObservableObject {
 
     func downloadASRModel(_ choice: ASRModelChoice) {
         guard !busy, !running else { return }
-        guard choice != .tinyASR else { failure = L("asr.tinyasr.install"); return }
         busy = true; phase = .downloading; failure = nil; downloadProgress = nil
+        downloadingASRChoice = choice
         operation = Task { [self] in
             defer {
                 refreshASRModelState()
-                downloadProgress = nil; busy = false; operation = nil
+                downloadProgress = nil; downloadingASRChoice = nil; busy = false; operation = nil
             }
             do {
                 try await requireStoppedASRService()
@@ -397,6 +401,13 @@ final class AppModel: ObservableObject {
                     try await models.ensureInstalled(progress: progress)
                     try Task.checkCancellation()
                     try AppPaths.writeConfiguration(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm), includeParakeet: true)
+                } else if choice == .tinyASR {
+                    // Downloads helper archive + pinned blobs, verifies, stages,
+                    // validates and publishes Models/tinyasr-en-ru-uk. The model
+                    // is registered but never auto-selected; the user picks it.
+                    try await tinyasr.install(progress: progress)
+                    try Task.checkCancellation()
+                    try AppPaths.registerTinyASR(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
                 } else {
                     try await gigaam.downloadModel(progress: progress)
                     try Task.checkCancellation()
@@ -493,7 +504,13 @@ final class AppModel: ObservableObject {
                 switch choice {
                 case .parakeetUltra: try models.removeInstalled()
                 case .gigaam: try gigaam.removeInstalled()
-                case .tinyASR: try FileManager.default.removeItem(at: AppPaths.tinyASRDirectory)
+                case .tinyASR:
+                    // The whole managed directory is one unit. A manual delete
+                    // between the artifact check and this call is not an error:
+                    // "already gone" still ends in the unregistered state.
+                    do { try FileManager.default.removeItem(at: AppPaths.tinyASRDirectory) }
+                    catch let error as NSError
+                    where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {}
                 }
                 try AppPaths.unregisterModel(choice.id)
                 phase = .off

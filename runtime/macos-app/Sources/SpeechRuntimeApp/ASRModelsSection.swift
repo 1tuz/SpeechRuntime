@@ -129,10 +129,25 @@ struct ASRModelsSection: View {
                 .accessibilityLabel(L("asr.remove"))
             }
         } else if choice == .tinyASR {
-            if model.hasArtifact(choice) {
+            if model.downloadingASRChoice == choice {
+                VStack(alignment: .trailing, spacing: 2) {
+                    ProgressView(value: min(max(model.downloadProgress ?? 0, 0), 1))
+                        .frame(width: 56)
+                    Text(String(format: L("install.percent"), (model.downloadProgress ?? 0) * 100))
+                        .font(.system(size: 9).monospacedDigit()).foregroundStyle(.secondary)
+                }
+            } else if model.hasArtifact(choice) {
                 Button(role: .destructive) { pendingRemoval = choice } label: { Image(systemName: "trash") }
                     .buttonStyle(.borderless).disabled(!model.canChangeASRConfiguration)
                     .help(L("asr.remove"))
+            } else {
+                Button { model.downloadASRModel(choice) } label: {
+                    Image(systemName: "arrow.down.circle")
+                }
+                .buttonStyle(.borderless)
+                .disabled(model.busy || model.running)
+                .help(model.running ? L("asr.error.stopFirst") : L("asr.download"))
+                .accessibilityLabel(L("asr.download"))
             }
         } else if choice == .gigaam {
             Button { model.downloadASRModel(choice) } label: {

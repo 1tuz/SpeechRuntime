@@ -5,7 +5,9 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
 
-# Built only by scripts/install-tinyasr.sh in a separate checkout.
+# Built by the `tinyasr-helper` CI job: the pinned upstream checkout is
+# placed at ../upstream (a separate tree; never committed into this repo).
+# The app downloads the packaged binary from GitHub releases.
 [dependencies]
 tinyasr = { path = "../upstream" }
 

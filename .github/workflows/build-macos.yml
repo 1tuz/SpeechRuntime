@@ -13,7 +13,91 @@ permissions:
 
 # GitHub-hosted Apple Silicon runner; the project requires macOS 26 SDK and Xcode 26+.
 jobs:
+  # Builds the GPL-3.0+ sr-tinyasr helper against the pinned upstream revision
+  # and publishes it as sr-tinyasr-arm64.tar.gz (+ .sha256 sidecar). Non-tag
+  # pushes get a workflow artifact only; on tags the build job attaches the
+  # downloaded archive to the GitHub Release together with the DMG, so a tag
+  # release always ships a matching helper (the app resolves it by tag).
+  tinyasr-helper:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      # The helper crate declares `tinyasr = { path = "../upstream" }`, so the
+      # pinned upstream checkout must sit at runtime/upstream. Shallow codeload
+      # tarball, same pattern as the Wavo checkout in the build job.
+      - name: Checkout pinned tinyasr upstream
+        env:
+          TINYASR_REVISION: bcf0eb100590d737f07952736d9391fa18d88c49
+        run: |
+          mkdir -p runtime/upstream
+          curl --fail --location --retry 3 "https://codeload.github.com/dkaraush/tinyasr/tar.gz/${TINYASR_REVISION}" -o "$RUNNER_TEMP/tinyasr.tar.gz"
+          tar -xzf "$RUNNER_TEMP/tinyasr.tar.gz" --strip-components=1 -C runtime/upstream
+          test -f runtime/upstream/Cargo.toml
+          test -f runtime/upstream/LICENSE
+
+      - name: Rust cache (tinyasr helper)
+        uses: actions/cache@v6
+        with:
+          path: runtime/tinyasr-helper/target
+          key: cargo-helper-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtime/tinyasr-helper/Cargo.toml') }}
+          restore-keys: cargo-helper-${{ runner.os }}-${{ runner.arch }}-
+
+      # tinyasr has zero third-party dependencies: no registry access needed.
+      - name: Build tinyasr helper (release)
+        working-directory: runtime/tinyasr-helper
+        run: cargo build --offline --release
+
+      - name: Package helper archive
+        env:
+          TINYASR_REVISION: bcf0eb100590d737f07952736d9391fa18d88c49
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          STAGE="$RUNNER_TEMP/sr-tinyasr-package"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          test -x runtime/tinyasr-helper/target/release/sr-tinyasr
+          install -m 700 runtime/tinyasr-helper/target/release/sr-tinyasr "$STAGE/sr-tinyasr"
+          install -m 600 runtime/upstream/LICENSE "$STAGE/LICENSE"
+          # GPL-3.0+ binary distribution: license text plus exact source pointers.
+          cat > "$STAGE/NOTICE.md" <<EOF
+          # sr-tinyasr helper archive
+
+          Unmodified build of the Speech Runtime sr-tinyasr helper, which links
+          the tinyasr library. License: GPL-3.0-or-later (see LICENSE, taken
+          unmodified from the tinyasr upstream tree).
+
+          - Speech Runtime source: https://github.com/1tuz/Speech-Runtime
+          - Speech Runtime ref: ${GITHUB_REF_NAME} (commit ${GITHUB_SHA})
+          - Helper source path: runtime/tinyasr-helper
+          - Upstream tinyasr: https://github.com/dkaraush/tinyasr
+          - Upstream revision: ${TINYASR_REVISION}
+
+          The complete corresponding source for this binary is the Speech
+          Runtime tree at the ref above (directory runtime/tinyasr-helper)
+          plus the tinyasr upstream tree at the revision above.
+          EOF
+          tar -czf dist/sr-tinyasr-arm64.tar.gz -C "$STAGE" sr-tinyasr LICENSE NOTICE.md
+          shasum -a 256 dist/sr-tinyasr-arm64.tar.gz > dist/sr-tinyasr-arm64.tar.gz.sha256
+          tar -tzf dist/sr-tinyasr-arm64.tar.gz
+          ls -l dist
+
+      - name: Upload helper archive artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: sr-tinyasr-arm64
+          path: |
+            dist/sr-tinyasr-arm64.tar.gz
+            dist/sr-tinyasr-arm64.tar.gz.sha256
+          if-no-files-found: error
+
   build:
+    # On tags a helper failure must block the release (the app resolves the
+    # helper by app version); on other refs the DMG build stays independent.
+    needs: [tinyasr-helper]
+    if: ${{ !cancelled() && (needs.tinyasr-helper.result == 'success' || !startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -165,6 +249,15 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
 
+      # The helper tarball is never packaged into the DMG; it is attached to
+      # the release next to it by the same atomic `gh release create` below.
+      - name: Download helper archive (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/download-artifact@v6
+        with:
+          name: sr-tinyasr-arm64
+          path: dist
+
       - name: Release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -174,4 +267,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "${GITHUB_REF_NAME}" \
             --generate-notes \
-            dist/*.dmg dist/*.sha256
+            dist/*.dmg dist/*.sha256 dist/*.tar.gz

@@ -3,6 +3,10 @@ import AppKit
 import SpeechRuntimeCore
 import SwiftUI
 
+/// The dictation panel's rounded shell; deliberately larger than the shared
+/// field/card radii because it is the window edge, not an inset surface.
+private let livePanelCornerRadius: CGFloat = 22
+
 /// A floating transcript window. Closing it also stops microphone capture.
 @MainActor
 final class LiveTranscriptionWindowController: NSObject, NSWindowDelegate {
@@ -11,6 +15,10 @@ final class LiveTranscriptionWindowController: NSObject, NSWindowDelegate {
 
     func show(model: LiveTranscriptionModel, start: @escaping () -> Void) {
         self.model = model
+        // Re-enumerate inputs on every open: devices can plug or unplug while
+        // the panel is closed, and the device picker plus the missing-device
+        // caption read this list.
+        model.refreshMicrophoneDevices()
         NSApp.activate(ignoringOtherApps: true)
         if let panel {
             panel.makeKeyAndOrderFront(nil)
@@ -33,7 +41,7 @@ final class LiveTranscriptionWindowController: NSObject, NSWindowDelegate {
         panel.isReleasedWhenClosed = false
         panel.isMovableByWindowBackground = false
         panel.delegate = self
-        let hosting = NSHostingView(rootView: LiveTranscriptView(model: model, start: start, close: { [weak self] in
+        let hosting = PanelHostingView(rootView: LiveTranscriptView(model: model, start: start, close: { [weak self] in
             self?.panel?.close()
         }))
         // The text view's ideal height can grow with the transcript; the user,
@@ -59,13 +67,18 @@ private final class LiveTranscriptPanel: NSPanel {
     override var canBecomeMain: Bool { true }
 }
 
+/// Hosting view for the floating dictation panel. The panel is meant to be
+/// driven while another app has focus, so the first click reaches the content
+/// instead of only activating the panel.
+private final class PanelHostingView: NSHostingView<LiveTranscriptView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 private struct LiveTranscriptView: View {
     @ObservedObject var model: LiveTranscriptionModel
     let start: () -> Void
     let close: () -> Void
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
     @AppStorage("animationsEnabled") private var animationsEnabled = false
     private var motionEnabled: Bool { animationsEnabled && !reduceMotion }
     @State private var copied = false
@@ -109,6 +122,9 @@ private struct LiveTranscriptView: View {
                 AudioSourceControl(selection: $model.audioSource)
                     .frame(width: 108, height: 22)
                     .disabled(model.isStarting || model.isStopping || model.sourceSwitchInFlight)
+            }
+            if model.audioSource.usesMicrophone {
+                microphoneDeviceControls
             }
             Divider()
             TranscriptTextView(text: model.text, correct: correctSelection, suggestRepairs: suggestRepairs)
@@ -190,8 +206,56 @@ private struct LiveTranscriptView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .liveGlass(reduceTransparency: reduceTransparency || !liquidGlassEnabled)
+        .runtimePanelBackground(cornerRadius: livePanelCornerRadius)
         .runtimeMotionScope()
+    }
+
+    /// Microphone chooser for dictation plus a fixed-height caption strip.
+    /// Both caption slots share one reserved line, so a caption appearing or
+    /// clearing never resizes the floating panel mid-recording.
+    private var microphoneDeviceControls: some View {
+        VStack(spacing: 4) {
+            Picker(L("live.mic.device.label"), selection: microphoneDeviceSelection) {
+                Text(L("live.mic.device.default")).tag(String?.none)
+                ForEach(model.microphoneDevices) { device in
+                    Text(device.name).tag(Optional(device.id))
+                }
+            }
+            .pickerStyle(.menu)
+            .controlSize(.small)
+            .disabled(model.isStarting || model.isStopping || model.sourceSwitchInFlight)
+            .frame(height: 22)
+            deviceCaption
+                .font(RuntimeTypography.help)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 16)
+        }
+    }
+
+    /// A vanished device keeps its stored id while the model captures from the
+    /// system default, so the menu shows System Default instead of a dead
+    /// entry; picking any option writes through to the persisted selection.
+    private var microphoneDeviceSelection: Binding<String?> {
+        Binding(get: { model.microphoneDeviceMissing ? nil : model.selectedMicrophoneDeviceID },
+                set: { model.selectedMicrophoneDeviceID = $0 })
+    }
+
+    @ViewBuilder
+    private var deviceCaption: some View {
+        if model.microphoneDeviceMissing {
+            Text(L("live.mic.device.missing"))
+                .foregroundStyle(.orange)
+                .help(L("live.mic.device.missing"))
+        } else if model.selectedMicrophoneDeviceID != nil, model.micProcessing == .appleVoice {
+            Text(L("live.mic-processing.device-note"))
+                .foregroundStyle(.secondary)
+                .help(L("live.mic-processing.device-note"))
+        } else {
+            // Reserved blank line; keeps the panel layout height stable.
+            Text(verbatim: "")
+        }
     }
 
     private func suggestRepairs(_ range: NSRange) {
@@ -250,6 +314,11 @@ private struct LiveTranscriptView: View {
     }
 }
 
+/// Source switcher for the floating panel. AppKit resolves the "inactive"
+/// appearance variant whenever the panel is not key, which rendered the
+/// segments grayed-out while they stayed clickable; the control pins the base
+/// appearance so it keeps its active look in every key state. `isEnabled`
+/// handling is untouched.
 private struct AudioSourceControl: NSViewRepresentable {
     @Binding var selection: AudioSource
     @Environment(\.isEnabled) private var isEnabled
@@ -257,8 +326,8 @@ private struct AudioSourceControl: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(selection: $selection) }
 
-    func makeNSView(context: Context) -> NSSegmentedControl {
-        let control = NSSegmentedControl()
+    func makeNSView(context: Context) -> PanelSegmentedControl {
+        let control = PanelSegmentedControl()
         control.segmentCount = sources.count
         control.segmentStyle = .rounded
         control.controlSize = .small
@@ -280,23 +349,67 @@ private struct AudioSourceControl: NSViewRepresentable {
         }
         control.target = context.coordinator
         control.action = #selector(Coordinator.changed(_:))
+        context.coordinator.trackSystemAppearance(of: control)
+        control.pinActiveAppearance()
         return control
     }
 
-    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+    func updateNSView(_ control: PanelSegmentedControl, context: Context) {
         context.coordinator.selection = $selection
         control.isEnabled = isEnabled
+        control.pinActiveAppearance()
         control.selectedSegment = sources.firstIndex(of: selection) ?? 0
+    }
+
+    static func dismantleNSView(_ control: PanelSegmentedControl, coordinator: Coordinator) {
+        coordinator.stopAppearanceTracking()
     }
 
     final class Coordinator: NSObject {
         var selection: Binding<AudioSource>
+        private var appearanceObservation: NSKeyValueObservation?
         init(selection: Binding<AudioSource>) { self.selection = selection }
+
+        /// Re-pin when the system switches between light and dark. Key-state
+        /// changes need no refresh: a pinned base appearance renders the active
+        /// look whether the panel is key or not. The observation targets
+        /// `NSApp` and never retains the control, so there is no retain cycle.
+        func trackSystemAppearance(of control: PanelSegmentedControl) {
+            guard appearanceObservation == nil else { return }
+            appearanceObservation = NSApp.observe(\.effectiveAppearance, options: []) { [weak control] _, _ in
+                Task { @MainActor in control?.pinActiveAppearance() }
+            }
+        }
+
+        func stopAppearanceTracking() {
+            appearanceObservation = nil
+        }
+
         @objc func changed(_ sender: NSSegmentedControl) {
             let sources: [AudioSource] = [.microphone, .microphoneAndSystem, .system]
             guard sources.indices.contains(sender.selectedSegment) else { return }
             selection.wrappedValue = sources[sender.selectedSegment]
         }
+    }
+}
+
+/// NSSegmentedControl for the dictation panel: accepts the first mouse click
+/// while the panel is inactive and pins the base aqua/darkAqua appearance
+/// derived from the window's effective appearance, so segments render in their
+/// active style instead of the inactive-window variant.
+private final class PanelSegmentedControl: NSSegmentedControl {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        pinActiveAppearance()
+    }
+
+    func pinActiveAppearance() {
+        let effective = window?.effectiveAppearance ?? NSApp.effectiveAppearance
+        let name = effective.bestMatch(from: [.aqua, .darkAqua]) ?? .aqua
+        guard appearance?.name != name else { return }
+        appearance = NSAppearance(named: name)
     }
 }
 
@@ -380,24 +493,5 @@ private final class CorrectableTextView: NSTextView {
 
     @objc private func correctSelectedText() { correct?(selectedRange()) }
     @objc private func suggestSelectedRepairs() { suggestRepairs?(selectedRange()) }
-}
-
-private extension View {
-    @ViewBuilder func liveGlass(reduceTransparency: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 22)
-        if reduceTransparency {
-            self.background(Color(nsColor: .windowBackgroundColor), in: shape)
-        } else {
-            #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                self.glassEffect(.regular, in: shape)
-            } else {
-                self.background(.regularMaterial, in: shape)
-            }
-            #else
-            self.background(.regularMaterial, in: shape)
-            #endif
-        }
-    }
 }
 #endif

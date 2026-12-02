@@ -12,6 +12,10 @@ struct RuntimePanel: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
     @State private var languageVersion = 0
+    // "Up to date" note is transient: shown for 4 seconds after a check, then
+    // faded out. The Task-based timer is cancelled and restarted on every check.
+    @State private var upToDateVisible = false
+    @State private var upToDateHideTask: Task<Void, Never>?
 
     var body: some View {
         ScrollView {
@@ -19,7 +23,6 @@ struct RuntimePanel: View {
                 header
                 power
                 configuration
-                updateBanner
                 if let message = model.failure {
                     Label(message, systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange)
@@ -47,11 +50,9 @@ struct RuntimePanel: View {
                 }
                 PerformancePopover(model: model.performance)
                 Divider()
-                bottomActions
-                Button(action: model.quitUI) {
-                    Label(L("quit.title"), systemImage: "rectangle.portrait.and.arrow.forward")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }.buttonStyle(.plain).foregroundStyle(.secondary).help(L("quit.note"))
+                updateSection
+                Divider()
+                footerRow
             }
             .padding(16)
         }
@@ -61,6 +62,24 @@ struct RuntimePanel: View {
         .runtimeMotionScope()
         .id(languageVersion)
         .onReceive(NotificationCenter.default.publisher(for: .appLanguageChanged)) { _ in languageVersion += 1 }
+        .onAppear { syncUpToDateResult() }
+        .onChange(of: model.checkingUpdates) { _, checking in
+            if checking {
+                // A new check invalidates the transient "up to date" note.
+                upToDateHideTask?.cancel()
+                upToDateVisible = false
+            } else {
+                syncUpToDateResult()
+            }
+        }
+        .onChange(of: model.updateMessage) { _, message in
+            if message == nil {
+                upToDateHideTask?.cancel()
+                upToDateVisible = false
+            } else {
+                syncUpToDateResult()
+            }
+        }
     }
 
     private var installedChoices: [ASRModelChoice] {
@@ -146,76 +165,170 @@ struct RuntimePanel: View {
             .accessibilityElement(children: .combine)
     }
 
-    private var bottomActions: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Button { openSettings(nil) } label: {
-                    Label(L("settings.open"), systemImage: "gearshape")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(",", modifiers: .command)
+    private enum UpdateSectionState: Equatable {
+        case idle, checking, downloading, upToDate, available, error
+    }
 
-                Button(action: { model.checkForUpdates(manual: true) }) {
-                    HStack(spacing: 6) {
-                        if model.checkingUpdates {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        Text(L("update.check"))
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(model.checkingUpdates)
+    /// Derives the visible update state from the model's published properties.
+    /// `installUpdate` keeps `updateAvailableVersion` set until success, so the
+    /// downloading state must win over the available row. "Up to date" comes as
+    /// a localized message only; it is transient and hides itself after 4s.
+    private var updateSectionState: UpdateSectionState {
+        if model.checkingUpdates { return .checking }
+        if model.updating { return .downloading }
+        if model.updateAvailableVersion != nil { return .available }
+        if let message = model.updateMessage {
+            if message == L("update.latest") {
+                return upToDateVisible ? .upToDate : .idle
             }
-            if let message = model.updateMessage {
-                HStack(alignment: .top, spacing: 8) {
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    Button(action: model.dismissUpdateMessage) {
-                        Image(systemName: "xmark")
+            return .error
+        }
+        return .idle
+    }
+
+    /// Dedicated update section below the metrics: the header row carries the
+    /// section visual language and triggers `checkForUpdates(manual: true)`;
+    /// the result area underneath shows the check/install state.
+    private var updateSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                model.checkForUpdates(manual: true)
+            } label: {
+                HStack(spacing: 8) {
+                    Label(L("update.section"), systemImage: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 4)
+                    if model.checkingUpdates {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "chevron.right")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.borderless)
-                    .help(L("dismiss"))
-                    .accessibilityLabel(L("dismiss"))
                 }
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.checkingUpdates || model.updating)
+            .accessibilityLabel(L("update.section"))
+
+            updateResult
+                .animation(.easeInOut(duration: 0.2), value: updateSectionState)
+        }
+    }
+
+    /// Transient states (idle, checking, downloading, "up to date") reserve a
+    /// fixed 18pt row so the panel never resizes while they change; only the
+    /// persistent rows (available update, error) may change the height once.
+    @ViewBuilder
+    private var updateResult: some View {
+        switch updateSectionState {
+        case .idle:
+            Color.clear.frame(height: 18)
+        case .checking:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(L("update.checking"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(height: 18)
+        case .downloading:
+            HStack(spacing: 8) {
+                if let progress = model.updateProgress {
+                    ProgressView(value: min(max(progress, 0), 1)).controlSize(.small)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+                Text(downloadingText)
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.85)
+            }
+            .frame(height: 18)
+        case .upToDate:
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle")
+                    .font(.caption).foregroundStyle(.green)
+                Text(L("update.latest"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(height: 18)
+            .transition(.opacity)
+        case .available:
+            HStack(spacing: 8) {
+                Label(String(format: L("update.available"), model.updateAvailableVersion ?? ""), systemImage: "arrow.down.circle")
+                    .font(.caption).foregroundStyle(.blue)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button(L("update.install"), action: model.installUpdate)
+                    .controlSize(.small)
+                    .disabled(model.busy || model.updating)
+            }
+        case .error:
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+                Text(model.updateMessage ?? "")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
         }
     }
 
-    /// New-version banner: appears only when a newer GitHub release exists.
-    private var updateBanner: some View {
-        Group {
-            if model.updating {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L("update.downloading")).font(.caption).foregroundStyle(.secondary)
-                    if let progress = model.updateProgress {
-                        ProgressView(value: min(max(progress, 0), 1))
-                    } else {
-                        ProgressView().controlSize(.small)
-                    }
-                }
-                .padding(10)
-                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-            } else if let tag = model.updateAvailableVersion {
-                HStack {
-                    Label(String(format: L("update.available"), tag), systemImage: "arrow.down.circle")
-                        .font(.caption).foregroundStyle(.blue)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Button(L("update.install"), action: model.installUpdate)
-                        .controlSize(.small)
-                }
-                .padding(10)
-                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+    private var downloadingText: String {
+        if let tag = model.updateAvailableVersion {
+            return String(format: L("update.downloading.version"), tag)
+        }
+        return L("update.downloading")
+    }
+
+    /// The model signals "up to date" only through a localized message string,
+    /// so the view compares against the same `L("update.latest")` key to drive
+    /// the auto-hide. Errors stay persistent until the next manual check.
+    private func syncUpToDateResult() {
+        guard model.updateMessage == L("update.latest") else {
+            upToDateHideTask?.cancel()
+            return
+        }
+        upToDateVisible = true
+        scheduleUpToDateHide()
+    }
+
+    /// Fades the "up to date" note out after 4 seconds; the reserved row height
+    /// means the fade never moves surrounding content. `[weak model]` keeps the
+    /// timer from pinning the model past its lifetime.
+    private func scheduleUpToDateHide() {
+        upToDateHideTask?.cancel()
+        upToDateHideTask = Task { [weak model] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            guard let model, model.updateMessage == L("update.latest") else { return }
+            withAnimation(.easeOut(duration: 0.25)) { upToDateVisible = false }
+        }
+    }
+
+    /// Single footer row: Settings pinned left, Quit pinned right.
+    /// Quit stays enabled while busy on purpose — `quitUI` cancels the running
+    /// setup first; both are disabled while an update install is in flight.
+    private var footerRow: some View {
+        HStack(spacing: 12) {
+            Button { openSettings(nil) } label: {
+                Label(L("settings.open"), systemImage: "gearshape")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .keyboardShortcut(",", modifiers: .command)
+            .disabled(model.updating)
+
+            Button(action: model.quitUI) {
+                Label(L("quit.title"), systemImage: "rectangle.portrait.and.arrow.forward")
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help(L("quit.note"))
+            .disabled(model.updating)
         }
     }
 
