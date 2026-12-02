@@ -295,6 +295,13 @@
 "live.title" = "Транскрибация";
 "live.close" = "Закрыть и остановить запись";
 "live.copy" = "Скопировать текст";
+"live.copied" = "Текст скопирован";
+"live.correction.menu" = "Исправить и добавить в словарь…";
+"live.correction.title" = "Исправить написание";
+"live.correction.prompt" = "Как правильно написать «%@»?";
+"live.correction.save" = "Сохранить";
+"live.correction.changed" = "Правило сохранено, но выделенный текст изменился. Исправьте его повторно.";
+"live.starting" = "Запуск…";
 "live.start" = "Начать";
 "live.stop" = "Остановить";
 "live.stopping" = "Завершение…";

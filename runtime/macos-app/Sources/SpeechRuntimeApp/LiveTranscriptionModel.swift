@@ -8,6 +8,13 @@ import SpeechRuntimeCore
 @MainActor
 final class LiveTranscriptionModel: ObservableObject {
     @Published private(set) var text = ""
+
+    /// Apply only if the selected source is still present after dictionary I/O.
+    func applyCorrection(_ correction: LiveTranscriptCorrection) -> Bool {
+        guard let corrected = correction.applying(to: text) else { return false }
+        text = corrected
+        return true
+    }
     @Published private(set) var errorMessage: String?
     @Published private(set) var isRecording = false
     @Published private(set) var isStopping = false

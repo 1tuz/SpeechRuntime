@@ -20,6 +20,8 @@ No transcript is silently rewritten on an ASR or streaming route.
 
 ## Dictionary window
 
+In the live transcription window, select text and choose “Correct and add to dictionary…” from the context menu. The confirmed replacement is saved as a canonical spelling with the selection as an exact alias. The selected occurrence is updated after saving; dictionary conflicts are reported without overwriting existing rules.
+
 Open **Dictionary / Словарь** from the main panel or the status icon's context menu.
 Search the global term list; edit each term's canonical spelling and recognition variants.
 The whole document is a draft until **Save**. Selection changes retain edits.

@@ -23,10 +23,10 @@ final class LiveTranscriptionWindowController: NSObject, NSWindowDelegate {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.isReleasedWhenClosed = false
-        panel.isMovableByWindowBackground = true
+        panel.isMovableByWindowBackground = false
         panel.delegate = self
         panel.contentView = NSHostingView(rootView: LiveTranscriptView(model: model, start: start, close: { [weak self] in
-            self?.panel?.performClose(nil)
+            self?.panel?.close()
         }))
         panel.center()
         self.panel = panel
@@ -49,6 +49,9 @@ private struct LiveTranscriptView: View {
     let start: () -> Void
     let close: () -> Void
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var copied = false
+    @State private var copyFeedbackTask: Task<Void, Never>?
+    @State private var correctionError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -57,36 +60,52 @@ private struct LiveTranscriptView: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                     .help(L("live.close")).accessibilityLabel(L("live.close"))
                 Text(L("live.title")).font(.headline)
+                    .gesture(WindowDragGesture())
                 Spacer()
                 Button {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(model.text, forType: .string)
-                } label: { Image(systemName: "doc.on.doc") }
+                    if NSPasteboard.general.setString(model.text, forType: .string) {
+                        copied = true
+                        copyFeedbackTask?.cancel()
+                        copyFeedbackTask = Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 2_000_000_000)
+                            guard !Task.isCancelled else { return }
+                            copied = false
+                        }
+                    }
+                } label: {
+                    Label(L(copied ? "live.copied" : "live.copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .labelStyle(.iconOnly)
+                }
                     .buttonStyle(.borderless)
                     .disabled(model.text.isEmpty)
-                    .help(L("live.copy")).accessibilityLabel(L("live.copy"))
+                    .help(L(copied ? "live.copied" : "live.copy"))
+                    .accessibilityLabel(L(copied ? "live.copied" : "live.copy"))
             }
             Divider()
-            ScrollView {
-                Text(model.text.isEmpty ? L("live.empty") : model.text)
-                    .foregroundStyle(model.text.isEmpty ? .secondary : .primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-            }
+            TranscriptTextView(text: model.text, correct: correctSelection)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if let correctionError {
+                Label(correctionError, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let error = model.errorMessage {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
+                if copied {
+                    Text(L("live.copied")).font(.caption).foregroundStyle(.secondary)
+                }
                 Circle().fill(model.isRecording ? Color.red : Color.secondary).frame(width: 7, height: 7)
                     .accessibilityHidden(true)
-                Text(L(model.isStopping ? "live.stopping" : model.isRecording ? "live.recording" : "live.ready"))
+                Text(L(model.isStopping ? "live.stopping" : model.isStarting ? "live.starting" : model.isRecording ? "live.recording" : "live.ready"))
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button(model.isRecording ? L("live.stop") : L("live.start")) {
-                    if model.isRecording { model.stop() } else { start() }
+                Button(model.isRecording || model.isStarting ? L("live.stop") : L("live.start")) {
+                    if model.isRecording || model.isStarting { model.stop() } else { start() }
                 }
                 .disabled(model.isStopping)
                 .controlSize(.small)
@@ -96,6 +115,93 @@ private struct LiveTranscriptView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .liveGlass(reduceTransparency: reduceTransparency)
     }
+
+    private func correctSelection(_ range: NSRange) {
+        let snapshot = model.text
+        guard let selectedRange = Range(range, in: snapshot) else { return }
+        let selected = String(snapshot[selectedRange])
+        let dialog = NSAlert()
+        dialog.messageText = L("live.correction.title")
+        dialog.informativeText = String(format: L("live.correction.prompt"), selected)
+        dialog.addButton(withTitle: L("live.correction.save"))
+        dialog.addButton(withTitle: L("cancel"))
+        let field = NSTextField(string: selected)
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        dialog.accessoryView = field
+        guard dialog.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            let correction = try LiveTranscriptCorrection(text: snapshot, range: range, replacement: field.stringValue)
+            correctionError = nil
+            Task { @MainActor in
+                do {
+                    try await correction.save()
+                    if !model.applyCorrection(correction) {
+                        correctionError = L("live.correction.changed")
+                    }
+                } catch { correctionError = error.localizedDescription }
+            }
+        } catch { correctionError = error.localizedDescription }
+    }
+}
+
+private struct TranscriptTextView: NSViewRepresentable {
+    let text: String
+    let correct: (NSRange) -> Void
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        guard let view = scroll.documentView as? CorrectableTextView else {
+            // scrollableTextView creates an NSTextView, so install our subclass.
+            let replacement = CorrectableTextView(frame: scroll.contentView.bounds)
+            configure(replacement, scroll: scroll)
+            return scroll
+        }
+        configure(view, scroll: scroll)
+        return scroll
+    }
+
+    private func configure(_ view: CorrectableTextView, scroll: NSScrollView) {
+        view.isEditable = false
+        view.isSelectable = true
+        view.drawsBackground = false
+        view.font = .systemFont(ofSize: 13)
+        view.textColor = .labelColor
+        view.isVerticallyResizable = true
+        view.isHorizontallyResizable = false
+        view.autoresizingMask = [.width]
+        view.textContainer?.widthTracksTextView = true
+        view.correct = correct
+        scroll.documentView = view
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? CorrectableTextView else { return }
+        view.correct = correct
+        if view.string != text {
+            let selection = view.selectedRange()
+            view.string = text
+            if NSMaxRange(selection) <= (text as NSString).length { view.setSelectedRange(selection) }
+        }
+    }
+}
+
+private final class CorrectableTextView: NSTextView {
+    var correct: ((NSRange) -> Void)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        if selectedRange().length > 0 {
+            menu.addItem(.separator())
+            let item = NSMenuItem(title: L("live.correction.menu"), action: #selector(correctSelectedText), keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func correctSelectedText() { correct?(selectedRange()) }
 }
 
 private extension View {
