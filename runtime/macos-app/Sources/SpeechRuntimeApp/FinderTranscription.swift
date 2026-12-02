@@ -201,6 +201,10 @@ final class FinderTranscriptionQueue: ObservableObject {
             }
             scopedURLs.append((url, scoped))
         }
+        if activeID == nil && !runtimeCheckInFlight &&
+            jobs.allSatisfy({ FinderHUDMetrics.finishedStates.contains($0.state) }) {
+            jobs.removeAll()
+        }
         for (url, scoped) in scopedURLs {
             jobs.append(FinderJob(id: UUID(), source: url, model: model, normalizationOptions: nil, scopeActive: scoped))
         }
