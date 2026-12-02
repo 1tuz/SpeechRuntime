@@ -209,7 +209,7 @@ final class SetupWizardTests: XCTestCase {
         XCTAssertTrue(RuntimeCapabilities.streaming)
         XCTAssertFalse(RuntimeCapabilities.interim)
         XCTAssertTrue(RuntimeCapabilities.timestamps)
-        XCTAssertFalse(RuntimeCapabilities.diarization)
+        XCTAssertTrue(RuntimeCapabilities.diarization)
     }
 }
 
