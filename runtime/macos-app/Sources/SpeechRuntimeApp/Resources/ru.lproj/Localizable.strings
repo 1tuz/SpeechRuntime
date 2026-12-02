@@ -191,11 +191,12 @@
 "wizard.capabilities.title" = "Что смогут ваши приложения";
 "wizard.capabilities.body" = "Speech Runtime предоставляет приложениям следующие возможности.";
 "capability.streaming" = "Потоковые сессии: аудио отправляется по мере воспроизведения";
-"capability.interim" = "Промежуточные (живые) результаты";
+"capability.interim" = "Промежуточные гипотезы";
 "capability.timestamps" = "Метки времени токенов";
-"capability.diarization" = "Разделение дикторов";
+"capability.diarization" = "Диаризация говорящих после записи (опциональный Nemotron)";
 "capability.value.true" = "поддерживается";
 "capability.value.false" = "не поддерживается";
+"capability.value.modelDependent" = "зависит от модели";
 "wizard.ready.title" = "Настройка завершена";
 "wizard.ready.body" = "Всё готово к включению Speech Runtime. Модель скачивается при первом запуске.";
 "menu.openPanel" = "Открыть панель";

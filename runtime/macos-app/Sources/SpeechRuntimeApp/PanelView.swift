@@ -46,13 +46,7 @@ struct RuntimePanel: View {
                     compactMetric("ANE", value: RuntimeMetricFormat.bytes(model.neuralBytes), help: L("metric.aneHelp"))
                 }
                 Divider()
-                Button { openSettings(nil) } label: {
-                    HStack {
-                        Label(L("settings.open"), systemImage: "gearshape")
-                        Spacer(minLength: 4)
-                        Text("⌘,").foregroundStyle(.secondary)
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                bottomActions
                 Button(action: model.quitUI) {
                     Label(L("quit.title"), systemImage: "rectangle.portrait.and.arrow.forward")
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -147,6 +141,50 @@ struct RuntimePanel: View {
             Text(value).font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.85)
         }.frame(maxWidth: .infinity, alignment: .leading).help(help)
             .accessibilityElement(children: .combine)
+    }
+
+    private var bottomActions: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button { openSettings(nil) } label: {
+                    Label(L("settings.open"), systemImage: "gearshape")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(",", modifiers: .command)
+
+                Button(action: { model.checkForUpdates(manual: true) }) {
+                    HStack(spacing: 6) {
+                        if model.checkingUpdates {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        Text(L("update.check"))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(model.checkingUpdates)
+            }
+            if let message = model.updateMessage {
+                HStack(alignment: .top, spacing: 8) {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button(action: model.dismissUpdateMessage) {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(L("dismiss"))
+                    .accessibilityLabel(L("dismiss"))
+                }
+            }
+        }
     }
 
     /// New-version banner: appears only when a newer GitHub release exists.

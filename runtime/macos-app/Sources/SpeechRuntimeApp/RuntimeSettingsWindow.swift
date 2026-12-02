@@ -163,18 +163,6 @@ private struct RuntimeSettingsView: View {
                     .help(L("permissions.login.note"))
                 if model.loginNeedsApproval { Button(L("permissions.openSettings"), action: model.openLoginSettings) }
                 Toggle(L("update.auto"), isOn: Binding(get: { model.autoUpdate }, set: { model.autoUpdate = $0 }))
-                HStack {
-                    Button(L("update.check"), action: { model.checkForUpdates(manual: true) }).disabled(model.checkingUpdates)
-                    if model.checkingUpdates { ProgressView().controlSize(.small) }
-                }
-                if let message = model.updateMessage {
-                    HStack(alignment: .top) {
-                        Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button(action: model.dismissUpdateMessage) { Image(systemName: "xmark") }
-                            .buttonStyle(.borderless).help(L("dismiss")).accessibilityLabel(L("dismiss"))
-                    }
-                }
             }
         }.formStyle(.grouped)
     }

@@ -49,10 +49,10 @@ public enum RuntimeCapabilities: Sendable, Equatable {
     public static let streaming = true
     /// Only final results are produced; there are no interim/partial hypotheses.
     public static let interim = false
-    /// Final transcripts carry token timestamps.
+    /// Token timestamps are available only for models that emit them.
     public static let timestamps = true
-    /// No speaker diarization in this prototype.
-    public static let diarization = false
+    /// Optional post-recording diarization is available through Nemotron.
+    public static let diarization = true
 }
 
 public enum UpdateVersioning {

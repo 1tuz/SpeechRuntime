@@ -246,7 +246,7 @@ struct SetupWizardView: View {
                 .fixedSize(horizontal: false, vertical: true)
             capabilityRow(L("capability.streaming"), RuntimeCapabilities.streaming)
             capabilityRow(L("capability.interim"), RuntimeCapabilities.interim)
-            capabilityRow(L("capability.timestamps"), RuntimeCapabilities.timestamps)
+            capabilityAvailabilityRow(L("capability.timestamps"), L("capability.value.modelDependent"))
             capabilityRow(L("capability.diarization"), RuntimeCapabilities.diarization)
         }
     }
@@ -271,6 +271,17 @@ struct SetupWizardView: View {
             Spacer()
             Text(value ? L("capability.value.true") : L("capability.value.false"))
                 .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func capabilityAvailabilityRow(_ label: String, _ availability: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "circle.dotted").foregroundStyle(.secondary)
+            Text(label).font(.system(size: 13))
+            Spacer()
+            Text(availability).font(.caption).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))

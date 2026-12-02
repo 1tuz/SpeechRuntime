@@ -191,11 +191,12 @@
 "wizard.capabilities.title" = "What your apps can do";
 "wizard.capabilities.body" = "Speech Runtime offers these capabilities to your apps.";
 "capability.streaming" = "Session streaming: send audio while it plays out";
-"capability.interim" = "Interim (live) partial results";
+"capability.interim" = "Interim hypotheses";
 "capability.timestamps" = "Token timestamps";
-"capability.diarization" = "Speaker diarization";
+"capability.diarization" = "Post-recording speaker diarization (optional Nemotron)";
 "capability.value.true" = "supported";
 "capability.value.false" = "not supported";
+"capability.value.modelDependent" = "model-dependent";
 "wizard.ready.title" = "Setup complete";
 "wizard.ready.body" = "You are ready to turn on Speech Runtime. The service downloads the model on first use.";
 "menu.openPanel" = "Open panel";

@@ -5,6 +5,7 @@ UI="$(cd "$HERE/.." && pwd)"
 ROOT="$(cd "$UI/../.." && pwd)"
 OUT="${OUTPUT_DIR:-$ROOT/dist}"
 APP="$OUT/Speech Runtime.app"
+APP_ENTITLEMENTS="$UI/Resources/SpeechRuntimeApp.entitlements"
 IDENTITY="${SIGNING_IDENTITY:--}"
 
 [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || {
@@ -44,18 +45,29 @@ xcrun swift "$HERE/make-icon.swift" "$APP/Contents/Resources/AppIcon.icns"
 plutil -lint "$APP/Contents/Info.plist"
 
 sign_one() {
-  if [[ "$IDENTITY" == - ]]; then codesign --force --sign - "$1"
-  else codesign --force --options runtime --timestamp --sign "$IDENTITY" "$1"; fi
+  local target="$1"
+  local -a args=(--force)
+  if [[ "$IDENTITY" == - ]]; then
+    args+=(--sign -)
+  else
+    args+=(--options runtime --timestamp --sign "$IDENTITY")
+  fi
+  if [[ $# -ge 2 ]]; then args+=(--entitlements "$2"); fi
+  codesign "${args[@]}" "$target"
 }
 for NAME in sr-worker sr-model-prepare sr-model-inspect speech-runtime sr SpeechRuntimeApp; do
-  sign_one "$APP/Contents/MacOS/$NAME"
+  if [[ "$NAME" == SpeechRuntimeApp ]]; then
+    sign_one "$APP/Contents/MacOS/$NAME" "$APP_ENTITLEMENTS"
+  else
+    sign_one "$APP/Contents/MacOS/$NAME"
+  fi
 done
 for LIBRARY in "$APP/Contents/Frameworks"/lib*.dylib; do
   [[ ! -L "$LIBRARY" ]] || continue
   sign_one "$LIBRARY"
 done
 sign_one "$APP/Contents/MacOS/sr-media-decode"
-sign_one "$APP"
+sign_one "$APP" "$APP_ENTITLEMENTS"
 codesign --verify --deep --strict "$APP"
 
 # Check the signed app's resource lookup before packaging it.
