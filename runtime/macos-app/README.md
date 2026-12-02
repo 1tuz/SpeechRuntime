@@ -417,6 +417,17 @@ nor service startup installs or loads this component. Inference runs only for ex
 system-audio requests to the [diarization API](../docs/diarization-api.md). It does not
 modify the ASR worker or its idle-unload policy.
 
+### Speaker separation in recordings
+
+The recording window can optionally run Nemotron after capture ends when system
+sound is selected, including alongside the microphone. Only the system track is
+sent to Nemotron; microphone segments remain separate. The system track is held
+in memory for at most 35 minutes and released after processing. If the limit is
+exceeded, the component is unavailable, or processing fails, the transcript is
+preserved and a warning is shown. Speaker labels apply to whole VAD utterances;
+a single utterance containing multiple speakers cannot be split without word
+timings. Real meeting accuracy and long-recording resource use remain unmeasured.
+
 ### Live microphone enhancement
 
 The transcription window offers optional native macOS Voice Processing for the

@@ -81,6 +81,7 @@ private struct RuntimeSettingsView: View {
     @State private var connectionBasePath = ""
     @State private var connectionCorsOrigins = ""
     @State private var connectionRouteAliases = "{}"
+    @State private var connectionProfiles = "{}"
     @State private var connectionMessage: String?
     @State private var connectionError: String?
     @State private var connectionTesting = false
@@ -294,6 +295,15 @@ private struct RuntimeSettingsView: View {
                     Text(L("connection.routeAliases.help"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L("connection.profiles"))
+                    TextEditor(text: $connectionProfiles)
+                        .font(.system(.body, design: .monospaced))
+                        .frame(minHeight: 116, maxHeight: 180)
+                        .accessibilityLabel(L("connection.profiles"))
+                    Text(L("connection.profiles.help"))
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 LabeledContent(L(connectionPending ? "connection.pendingEndpoint" : "connection.endpoint"), value: connectionEndpoint)
                     .textSelection(.enabled)
                 if model.running && connectionPending {
@@ -434,6 +444,13 @@ private struct RuntimeSettingsView: View {
            let text = String(data: data, encoding: .utf8) {
             connectionRouteAliases = text
         }
+        if let profiles = values["profiles"] as? [String: Any],
+           let data = try? JSONSerialization.data(withJSONObject: profiles, options: [.prettyPrinted, .sortedKeys]),
+           let text = String(data: data, encoding: .utf8) {
+            connectionProfiles = text
+        } else {
+            connectionProfiles = "{}"
+        }
     }
 
     private func saveConnectionSettings() {
@@ -445,6 +462,10 @@ private struct RuntimeSettingsView: View {
                   let routeAliases = try JSONSerialization.jsonObject(with: data) as? [String: String] else {
                 throw AppFailure(L("connection.error.aliases"))
             }
+            guard let profileData = connectionProfiles.data(using: .utf8),
+                  let protocolProfiles = try JSONSerialization.jsonObject(with: profileData) as? [String: [String: [String: Any]]] else {
+                throw AppFailure(L("connection.error.profiles"))
+            }
             let origins = connectionCorsOrigins
                 .components(separatedBy: CharacterSet(charactersIn: ",\n"))
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -453,7 +474,8 @@ private struct RuntimeSettingsView: View {
                                                port: port,
                                                basePath: connectionBasePath,
                                                corsAllowedOrigins: origins,
-                                               routeAliases: routeAliases)
+                                               routeAliases: routeAliases,
+                                               protocolProfiles: protocolProfiles)
             connectionPending = model.running
             connectionMessage = L(model.running ? "connection.savedPending" : "connection.savedNextStart")
         } catch {
@@ -492,6 +514,7 @@ private struct RuntimeSettingsView: View {
         connectionBasePath = ""
         connectionCorsOrigins = ""
         connectionRouteAliases = "{}"
+        connectionProfiles = "{}"
         connectionError = nil
         connectionMessage = L("connection.resetReady")
     }

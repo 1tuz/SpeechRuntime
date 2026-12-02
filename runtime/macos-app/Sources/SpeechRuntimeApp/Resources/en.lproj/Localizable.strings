@@ -110,7 +110,10 @@
 "connection.copied" = "Endpoint copied.";
 "connection.reset" = "Reset fields";
 "connection.resetReady" = "Default listener values restored. Save to apply them.";
-"connection.capabilities" = "Limited JSON field-mapping profiles are configured in the configuration file. Streaming uses Speech Runtime sessions and long polling; SSE, WebSocket and OpenAI streaming are not provided.";
+"connection.capabilities" = "Named native/openai profiles map only allowlisted top-level JSON/query fields on supported text endpoints. Multipart file mapping and arbitrary transforms are unsupported. Streaming uses Speech Runtime sessions and long polling; SSE, WebSocket and OpenAI streaming are not provided.";
+"connection.profiles" = "Protocol profiles (JSON)";
+"connection.profiles.help" = "Edit the server.profiles JSON object with native/openai profiles. Each route maps METHOD /external-path to { target, requestFields, responseFields }. Example: { \"openai\": { \"POST /openai/text/format\": { \"target\": \"/v1/text/format\", \"requestFields\": { \"transcript\": \"text\" }, \"responseFields\": { \"formatted_text\": \"text\" } } } }. Only supported text JSON endpoints and allowlisted flat fields are accepted; the server validates each mapping before saving.";
+"connection.error.profiles" = "Profiles must be a JSON object containing only native/openai route mappings.";
 "connection.effectiveEndpoint" = "Current service endpoint";
 "connection.pendingEndpoint" = "Pending API endpoint";
 "connection.pendingNote" = "The listener settings are pending and will apply only after the service is stopped and started again.";
@@ -299,6 +302,13 @@
 "finder.notification.summaryDone" = "Transcription complete · processed: %d";
 "finder.notification.summaryFailed" = "Transcription finished with problems · failed: %d, complete: %d";
 "finder.normalize.note" = "For dictation and file transcription: replaces terms using the shared dictionary.";
+"live.nemotron.title" = "Separate speakers (Nemotron)";
+"live.nemotron.help" = "Runs after recording ends; system audio only; retains up to 35 minutes in memory.";
+"live.nemotron.speaker" = "Speaker %@";
+"live.nemotron.unavailable" = "Nemotron diarization failed: %@";
+"live.nemotron.tooLong" = "System audio exceeds the 35-minute Nemotron limit; transcript is preserved.";
+"live.nemotron.invalidTiming" = "System audio timestamps are missing or invalid; transcript is preserved.";
+"live.nemotron.notInstalled" = "Nemotron is not installed or is unavailable; transcript is preserved.";
 "transcript.cleanup.title" = "Collapse repeated spaces";
 "transcript.cleanup.help" = "Applies during dictionary normalization in dictation and file transcription. It only collapses repeated horizontal spaces; it does not change punctuation.";
 "transcript.paragraphPause.title" = "Start a new paragraph after";

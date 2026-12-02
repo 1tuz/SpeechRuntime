@@ -108,6 +108,15 @@ private struct LiveTranscriptView: View {
                     .help(L(copied ? "live.copied" : "live.copy"))
                     .accessibilityLabel(L(copied ? "live.copied" : "live.copy"))
             }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Toggle(L("live.nemotron.title"), isOn: $model.nemotronEnabled)
+                    .toggleStyle(.checkbox)
+                    .disabled(!model.audioSource.usesSystem || model.isRecording || model.isStarting || model.isStopping)
+                Text(L("live.nemotron.help"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Divider()
             TranscriptTextView(text: model.text, correct: correctSelection, suggestRepairs: suggestRepairs)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

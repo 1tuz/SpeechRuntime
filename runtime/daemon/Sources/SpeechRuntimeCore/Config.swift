@@ -38,10 +38,18 @@ public struct APIProtocolRoute: Sendable {
     /// Canonical field name to external field name.
     public let responseFields: [String: String]
 
+    public init(target: String, requestFields: [String: String], responseFields: [String: String]) {
+        self.target = target
+        self.requestFields = requestFields
+        self.responseFields = responseFields
+    }
+
     init(jsonObject: [String: Any]) {
-        target = jsonObject["target"] as? String ?? ""
-        requestFields = jsonObject["requestFields"] as? [String: String] ?? [:]
-        responseFields = jsonObject["responseFields"] as? [String: String] ?? [:]
+        self.init(
+            target: jsonObject["target"] as? String ?? "",
+            requestFields: jsonObject["requestFields"] as? [String: String] ?? [:],
+            responseFields: jsonObject["responseFields"] as? [String: String] ?? [:]
+        )
     }
 }
 

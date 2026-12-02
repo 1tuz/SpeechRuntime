@@ -274,7 +274,8 @@ final class AppModel: ObservableObject {
     /// Persist listener settings without replacing model or inference settings.
     /// A running listener keeps its current settings; changes are stored pending.
     func updateConnectionSettings(bindAddress: String, port: UInt16, basePath: String,
-                                  corsAllowedOrigins: [String], routeAliases: [String: String]) throws {
+                                  corsAllowedOrigins: [String], routeAliases: [String: String],
+                                  protocolProfiles: [String: [String: [String: Any]]]? = nil) throws {
         guard !busy else { throw AppFailure(L("connection.error.busy")) }
         let updated = try ConnectionSettingsConfiguration.updating(
             AppPaths.readConfiguration(),
@@ -283,6 +284,7 @@ final class AppModel: ObservableObject {
             basePath: basePath,
             corsAllowedOrigins: corsAllowedOrigins,
             routeAliases: routeAliases,
+            protocolProfiles: protocolProfiles,
             deferUntilNextStart: running
         )
         try AppPaths.writeConfigObject(updated)

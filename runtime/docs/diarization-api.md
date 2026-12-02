@@ -1,7 +1,7 @@
 # Post-transcription speaker annotation (optional)
 
-This API is for a future meeting client, **not** for SpeechCast/Handy dictation. It does
-not change the existing `wavo 0.4` ASR worker, Parakeet, VAD/endpointing, streaming events,
+This API is used for optional post-recording speaker annotation in the macOS app and
+is available to other clients. It does not change the existing `wavo 0.4` ASR worker, Parakeet, VAD/endpointing, streaming events,
 text normalization, or term substitutions. The pre-existing stream `source: mic/system`
 contract is unchanged.
 
@@ -12,7 +12,7 @@ contract is unchanged.
 - `mode: "source"`: label `mic` as `local` and `system` as `remote`. **No model is loaded**.
 - `mode: "nemotron"`: keep `mic` as `local`, assign `system` words to
   `remote:1`...`remote:8` based on Nemotron 3 speaker turns. A separate Wavo **0.6.0**
-  executable runs *after* ASR and exits on completion. It must never run for live dictation.
+  executable runs *after* ASR and exits on completion; it does not perform streaming diarization.
 
 Example of a source-only request:
 

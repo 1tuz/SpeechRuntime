@@ -78,6 +78,9 @@ final class LiveTranscriptionModel: ObservableObject {
             if oldValue != smartTurnEnabled { smartTurnAudioGeneration += 1 }
         }
     }
+    @Published var nemotronEnabled: Bool {
+        didSet { UserDefaults.standard.set(nemotronEnabled, forKey: "liveNemotronEnabled") }
+    }
     @Published private(set) var isRecording = false
     @Published private(set) var isStopping = false
     @Published private(set) var isStarting = false
@@ -88,6 +91,10 @@ final class LiveTranscriptionModel: ObservableObject {
     private var streamAPI: RuntimeClient?
     private var streamModel: String?
     private var paragraphPauseMs: UInt64 = 2_000
+    private var nemotronSessionEnabled = false
+    private var systemRecordingPCM = Data()
+    private var systemRecordingTooLong = false
+    private static let maximumSystemRecordingBytes = 35 * 60 * 16_000 * MemoryLayout<Int16>.size
     private var streamIDs: [AudioTrack: String] = [:]
     private var streamCursors: [AudioTrack: Int] = [:]
     private var transcriptSources: Set<AudioTrack> = []
@@ -119,6 +126,7 @@ final class LiveTranscriptionModel: ObservableObject {
             micProcessing = .none
         }
         smartTurnEnabled = UserDefaults.standard.bool(forKey: "liveSmartTurnEnabled")
+        nemotronEnabled = UserDefaults.standard.bool(forKey: "liveNemotronEnabled")
     }
 
     func start(model: String, normalize: Bool, cleanup: Bool = true, paragraphPauseMs: UInt64 = 2_000) {
@@ -132,6 +140,9 @@ final class LiveTranscriptionModel: ObservableObject {
         trackTimelineBroken = []
         dictionaryEnabled = normalize
         self.paragraphPauseMs = paragraphPauseMs
+        nemotronSessionEnabled = nemotronEnabled && audioSource.usesSystem
+        systemRecordingPCM.removeAll(keepingCapacity: false)
+        systemRecordingTooLong = false
         replacementCount = 0
         errorMessage = nil
         sourceSwitchError = false
@@ -224,6 +235,9 @@ final class LiveTranscriptionModel: ObservableObject {
                     guard let id = self.streamIDs[packet.track] else { continue }
                     if !packet.samples.isEmpty {
                         _ = try await api.streamAudio(stream: id, pcm: packet.samples)
+                        if packet.track == .system, self.nemotronSessionEnabled {
+                            self.appendSystemRecording(packet.samples)
+                        }
                     }
                     // Advance the track's head on the shared capture timeline so a
                     // final drained right after this push is placed where it was
@@ -296,6 +310,15 @@ final class LiveTranscriptionModel: ObservableObject {
                 guard ended.count == self.streamIDs.count else {
                     throw LiveCaptureError.message("Timed out waiting for the final transcript.")
                 }
+                if self.nemotronSessionEnabled {
+                    do {
+                        let diarizationClient = try RuntimeClient.local(requestTimeout: 600, resourceTimeout: 900)
+                        try await self.applyNemotronDiarization(using: diarizationClient)
+                    }
+                    catch {
+                        self.warningMessage = String(format: L("live.nemotron.unavailable"), error.localizedDescription)
+                    }
+                }
                 streamsEnded = true
             } catch is CancellationError {
                 // Starting was cancelled by the user.
@@ -317,6 +340,9 @@ final class LiveTranscriptionModel: ObservableObject {
             self.streamCursors = [:]
             self.streamAPI = nil
             self.streamModel = nil
+            self.nemotronSessionEnabled = false
+            self.systemRecordingPCM.removeAll(keepingCapacity: false)
+            self.systemRecordingTooLong = false
             self.isStarting = false
             self.awaitingPermission = false
             self.isRecording = false
@@ -462,8 +488,88 @@ final class LiveTranscriptionModel: ObservableObject {
     }
 
     private func renderedSegment(at index: Int) -> String {
-        guard transcriptSources.count > 1 else { return segments[index].text }
-        return "\(label(for: segments[index].track)): \(segments[index].text)"
+        let segment = segments[index]
+        if segment.track == .system, let speakerID = segment.speakerID,
+           speakerID.hasPrefix("remote:") {
+            let number = String(speakerID.dropFirst("remote:".count))
+            return String(format: L("live.nemotron.speaker"), number) + ": " + segment.text
+        }
+        guard transcriptSources.count > 1 else { return segment.text }
+        return "\(label(for: segment.track)): \(segment.text)"
+    }
+
+    private func appendSystemRecording(_ samples: [Float]) {
+        guard !systemRecordingTooLong else { return }
+        let incomingBytes = samples.count * MemoryLayout<Int16>.size
+        guard incomingBytes <= Self.maximumSystemRecordingBytes,
+              systemRecordingPCM.count <= Self.maximumSystemRecordingBytes - incomingBytes else {
+            systemRecordingTooLong = true
+            systemRecordingPCM.removeAll(keepingCapacity: false)
+            return
+        }
+        for sample in samples {
+            let clamped = min(max(sample.isFinite ? sample : 0, -1), 1)
+            var value = Int16((clamped * Float(Int16.max)).rounded()).littleEndian
+            withUnsafeBytes(of: &value) { systemRecordingPCM.append(contentsOf: $0) }
+        }
+    }
+
+    private func applyNemotronDiarization(using client: RuntimeClient) async throws {
+        guard !systemRecordingTooLong else {
+            throw LiveCaptureError.message(L("live.nemotron.tooLong"))
+        }
+        let systemIndices = segments.indices.filter { segments[$0].track == .system }
+        guard !systemIndices.isEmpty, !systemRecordingPCM.isEmpty else {
+            throw LiveCaptureError.message(L("live.nemotron.invalidTiming"))
+        }
+        let requestSegments: [[String: Any]] = try systemIndices.map { index in
+            let segment = segments[index]
+            guard let start = segment.speechStartMs, let end = segment.lastVoiceMs, end > start else {
+                throw LiveCaptureError.message(L("live.nemotron.invalidTiming"))
+            }
+            return ["source": "system", "start_ms": start, "end_ms": end, "text": segment.rawText]
+        }
+        let status = try await client.diarizationStatus()
+        let modes = status["modes"] as? [String: Any]
+        let nemotron = modes?["nemotron"] as? [String: Any]
+        guard nemotron?["available"] as? Bool == true,
+              nemotron?["model_available"] as? Bool == true else {
+            throw LiveCaptureError.message(L("live.nemotron.notInstalled"))
+        }
+        let reply = try await client.diarize(segments: requestSegments, mode: "nemotron",
+                                             systemWAV: makeSystemWAV(), systemAudioOffsetMs: 0)
+        guard let turns = reply["turns"] as? [[String: Any]], !turns.isEmpty,
+              let annotated = reply["segments"] as? [[String: Any]],
+              annotated.count == systemIndices.count else {
+            throw LiveCaptureError.message(L("live.nemotron.invalidTiming"))
+        }
+        for (position, index) in systemIndices.enumerated() {
+            guard annotated[position]["source"] as? String == "system" else {
+                throw LiveCaptureError.message(L("live.nemotron.invalidTiming"))
+            }
+            segments[index].speakerID = annotated[position]["speaker_id"] as? String
+        }
+        rebuildText()
+    }
+
+    private func makeSystemWAV() -> Data {
+        var wav = Data(capacity: 44 + systemRecordingPCM.count)
+        let dataSize = UInt32(systemRecordingPCM.count)
+        let riffSize = dataSize + 36
+        wav.append(contentsOf: "RIFF".utf8)
+        wav.appendLittleEndian(riffSize)
+        wav.append(contentsOf: "WAVEfmt ".utf8)
+        wav.appendLittleEndian(UInt32(16))
+        wav.appendLittleEndian(UInt16(1))
+        wav.appendLittleEndian(UInt16(1))
+        wav.appendLittleEndian(UInt32(16_000))
+        wav.appendLittleEndian(UInt32(32_000))
+        wav.appendLittleEndian(UInt16(2))
+        wav.appendLittleEndian(UInt16(16))
+        wav.append(contentsOf: "data".utf8)
+        wav.appendLittleEndian(dataSize)
+        wav.append(systemRecordingPCM)
+        return wav
     }
 
     private func separatorBetween(_ first: Int, _ second: Int) -> String {
@@ -519,6 +625,13 @@ enum LiveCaptureError: LocalizedError {
     var errorDescription: String? { if case let .message(value) = self { return value }; return nil }
 }
 
+private extension Data {
+    mutating func appendLittleEndian<T: FixedWidthInteger>(_ value: T) {
+        var littleEndian = value.littleEndian
+        Swift.withUnsafeBytes(of: &littleEndian) { append(contentsOf: $0) }
+    }
+}
+
 /// Exclusive microphone input processing for live capture.
 enum MicrophoneProcessingMode: String, CaseIterable {
     case none
@@ -538,7 +651,7 @@ struct TranscriptSegment: Identifiable, Equatable {
     let speechStartMs: UInt64?
     let lastVoiceMs: UInt64?
     let endReason: String?
-    let speakerID: String?
+    var speakerID: String?
     let rawText: String
     var text: String
 }
