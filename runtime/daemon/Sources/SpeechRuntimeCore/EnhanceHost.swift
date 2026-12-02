@@ -65,6 +65,7 @@ public actor EnhanceHost {
     static let requestTimeout: TimeInterval = 120
     public static let maxOneShotSamples = 16_000 * 600
     public static let maxPushSamples = 16_000 * 60
+    static let maxStreams = 16
     static let streamIdleSeconds: TimeInterval = 900
 
     /// Files every compiled LocalVQE bundle must contain; the sidecar re-checks
@@ -98,6 +99,7 @@ public actor EnhanceHost {
     /// racing an inference.
     private var lockFD: Int32 = -1
     private var streams: [String: Stream] = [:]
+    private var openingStreams = 0
     private var restarts = 0
     /// Requests still executing in the child, including canceled/timed-out waiters.
     /// The sidecar has no cancellation operation, so only a reply or process exit
@@ -500,6 +502,13 @@ public actor EnhanceHost {
     // MARK: - Streams
 
     public func streamOpen(bundle: URL) async throws -> String {
+        // Expire abandoned sessions before enforcing the per-process stream cap.
+        sweepStaleStreams()
+        guard streams.count + openingStreams < Self.maxStreams else {
+            throw ResourceLimitError("enhancement stream limit reached; close an idle stream and retry")
+        }
+        openingStreams += 1
+        defer { openingStreams -= 1 }
         try await ensureLoaded(bundle: bundle)
         let id = UUID().uuidString
         _ = try await request(["op": "stream_open", "stream": id], timeout: Self.requestTimeout)

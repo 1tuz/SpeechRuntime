@@ -489,11 +489,9 @@ final class EnhanceAPITests: XCTestCase {
     func testBodyLimitReturnsTheDocumentedCaps() {
         XCTAssertEqual(Router.bodyLimit(for: "POST", path: "/v1/audio/enhance"), Router.enhanceBodyBytes)
         XCTAssertEqual(Router.bodyLimit(for: "POST", path: "/v1/enhance/streams/audio"), Router.enhanceBodyBytes)
-        XCTAssertEqual(Router.bodyLimit(for: "POST", path: "/v1/audio/align"), Router.alignBodyBytes)
         XCTAssertEqual(Router.bodyLimit(for: "POST", path: "/v1/audio/diarization"), Router.diarizationBodyBytes)
         XCTAssertEqual(Router.bodyLimit(for: "POST", path: "/v1/audio/transcriptions"), HTTPServer.Limits.bodyBytes)
         XCTAssertEqual(Router.enhanceBodyBytes, 128 * 1024 * 1024)
-        XCTAssertEqual(Router.alignBodyBytes, 32 * 1024 * 1024)
     }
 
     // MARK: - Features listing
@@ -501,18 +499,6 @@ final class EnhanceAPITests: XCTestCase {
     func testFeaturesReportAvailabilityFromFilesAndDocumentedConstants() async throws {
         let router = makeRouter()
         let payload = try json(await router.handle(request("GET", "/v1/audio/features")))
-        let alignment = try XCTUnwrap(payload["word_alignment"] as? [String: Any])
-        XCTAssertEqual(alignment["available"] as? Bool,
-                       FileManager.default.fileExists(atPath: Paths.alignmentModel.path),
-                       "availability must come from the asset, not a constant")
-        XCTAssertEqual(alignment["loaded"] as? Bool, false)
-        XCTAssertEqual(alignment["model"] as? String, "gigaam-multilingual-ctc")
-        XCTAssertEqual(alignment["engine"] as? String, "GigaAM Multilingual CTC")
-        XCTAssertEqual(alignment["backend"] as? String, "gpu")
-        XCTAssertEqual(alignment["resolution_ms"] as? Int, 40)
-        XCTAssertEqual(alignment["max_audio_ms"] as? Int, 25000)
-        XCTAssertEqual(alignment["languages"] as? [String], ["ru", "en", "kk", "ky", "uz"])
-
         let enhancement = try XCTUnwrap(payload["enhancement"] as? [String: Any])
         XCTAssertEqual(enhancement["available"] as? Bool, false,
                        "no sidecar binary is configured, so the feature is unavailable")

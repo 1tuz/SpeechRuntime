@@ -172,7 +172,7 @@ final class SetupWizardTests: XCTestCase {
         XCTAssertEqual(NemotronDiarizationSpec.totalBytes, 17_422_551 + 108_674_112)
     }
     func testOptionalComponentCountIsSixWithNemotronLast() {
-        XCTAssertEqual(OptionalComponent.allCases.count, 6)
+        XCTAssertEqual(OptionalComponent.allCases.count, 5)
         XCTAssertEqual(OptionalComponent.allCases.last, .nemotronDiarization)
     }
     func testOptionalAssetsHavePinnedIntegrityMetadata() throws {
@@ -185,13 +185,6 @@ final class SetupWizardTests: XCTestCase {
         XCTAssertEqual(OptionalComponent.weSpeaker.asset?.bytes, 26_530_309)
         XCTAssertNil(OptionalComponent.localVQE.asset)
         XCTAssertNil(OptionalComponent.lsEEND.asset)
-        // Forced alignment is a real pinned single-file GGUF, never a moving tag.
-        let alignment = try XCTUnwrap(OptionalComponent.forcedAlignment.asset)
-        XCTAssertTrue(alignment.isValid)
-        XCTAssertEqual(alignment.bytes, 711_746_112)
-        XCTAssertTrue(alignment.url.absoluteString
-            .contains("39b8d193ff3109455867211425fc8db89914fb84"))
-        XCTAssertFalse(alignment.url.absoluteString.contains("/resolve/main/"))
     }
     func testLocalVqeSpecPinsTheVerifiedBundle() throws {
         XCTAssertEqual(LocalVqeSpec.files.count, 4)
@@ -225,7 +218,6 @@ final class SetupWizardTests: XCTestCase {
     func testResidentOptionalModelsNameTheirDaemonModel() {
         XCTAssertEqual(OptionalComponent.smartTurn.residentModel, "smart-turn")
         XCTAssertEqual(OptionalComponent.localVQE.residentModel, "local-vqe")
-        XCTAssertEqual(OptionalComponent.forcedAlignment.residentModel, "gigaam-multilingual-ctc")
         XCTAssertNil(OptionalComponent.weSpeaker.residentModel)
         XCTAssertNil(OptionalComponent.lsEEND.residentModel)
         XCTAssertNil(OptionalComponent.nemotronDiarization.residentModel)

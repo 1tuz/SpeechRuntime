@@ -38,6 +38,11 @@ final class LiveTranscriptionModel: ObservableObject {
     private var engine: AVAudioEngine?
     private var capture: LiveAudioCapture?
     private var systemCapture: SystemAudioCapture?
+    private var streamAPI: RuntimeClient?
+    private var streamModel: String?
+    private var streamIDs: [AudioTrack: String] = [:]
+    private var streamCursors: [AudioTrack: Int] = [:]
+    private var transcriptSources: Set<AudioTrack> = []
     /// The last source whose inputs started; a failed switch returns to it.
     private var appliedSource: AudioSource?
     private var task: Task<Void, Never>?
@@ -59,13 +64,17 @@ final class LiveTranscriptionModel: ObservableObject {
         errorMessage = nil
         sourceSwitchError = false
         warningMessage = nil
+        transcriptSources = []
+        streamIDs = [:]
+        streamCursors = [:]
+        streamModel = model
         generation += 1
         let currentGeneration = generation
         awaitingPermission = audioSource.usesMicrophone
         task = Task { [weak self] in
             guard let self else { return }
             var client: RuntimeClient?
-            var streamID: String?
+            var streamsEnded = false
             do {
                 // Microphone permission is asked only when the selected source uses it;
                 // macOS asks for system audio permission when that capture starts.
@@ -79,24 +88,20 @@ final class LiveTranscriptionModel: ObservableObject {
                 let opener = try RuntimeClient.local(requestTimeout: 120, resourceTimeout: 120)
                 let api = try RuntimeClient.local(requestTimeout: 30, resourceTimeout: 45)
                 client = api
-                let opened = try await opener.openStream(model: model)
-                guard let id = opened["stream"] as? String else {
-                    throw LiveCaptureError.message("The service did not return a stream identifier.")
-                }
-                streamID = id
+                self.streamAPI = opener
+                try await self.ensureStreams(for: self.audioSource)
                 try Task.checkCancellation()
-                // One sink for the whole session: inputs attach to and detach from it
-                // when the source changes, so the stream to the service is not interrupted.
                 let capture = LiveAudioCapture(mode: audioSource)
                 self.capture = capture
                 try await self.startAudioSources(capture)
                 try Task.checkCancellation()
                 self.isStarting = false
                 self.isRecording = true
-                var cursor = 0
-                @MainActor func drain(_ wait: Double) async throws -> Bool {
+                @MainActor func drain(_ track: AudioTrack, _ wait: Double) async throws -> Bool {
+                    guard let id = self.streamIDs[track] else { return true }
+                    let cursor = self.streamCursors[track, default: 0]
                     let response = try await api.events(stream: id, since: cursor, wait: wait)
-                    cursor = response["next"] as? Int ?? cursor
+                    self.streamCursors[track] = response["next"] as? Int ?? cursor
                     for event in response["events"] as? [[String: Any]] ?? [] {
                         let data = event["data"] as? [String: Any] ?? [:]
                         if event["event"] as? String == "error" {
@@ -119,27 +124,35 @@ final class LiveTranscriptionModel: ObservableObject {
                                 let edits = response["edits"] as? [[String: Any]] ?? []
                                 replacementCount += edits.filter { ($0["reason"] as? String) == "dictionary alias" }.count
                             } catch {
-                                if !self.text.isEmpty { self.text += " " }
-                                self.text += raw
+                                self.append(raw, from: track)
                                 throw error
                             }
                         }
-                        if !self.text.isEmpty { self.text += " " }
-                        self.text += result
+                        self.append(result, from: track)
                     }
                     return response["ended"] as? Bool == true
                 }
-                for await samples in capture.samples {
+                for await packet in capture.samples {
                     try Task.checkCancellation()
-                    if !samples.isEmpty { _ = try await api.streamAudio(stream: id, pcm: samples) }
-                    _ = try await drain(0)
+                    guard let id = self.streamIDs[packet.track] else { continue }
+                    if !packet.samples.isEmpty { _ = try await api.streamAudio(stream: id, pcm: packet.samples) }
+                    for track in AudioTrack.allCases where self.streamIDs[track] != nil {
+                        _ = try await drain(track, 0)
+                    }
                 }
                 if let failure = capture.failure { throw failure }
-                _ = try await api.endStream(id)
+                for id in self.streamIDs.values { _ = try await api.endStream(id) }
                 let deadline = Date().addingTimeInterval(120)
-                var ended = false
-                while !ended && Date() < deadline { ended = try await drain(0.2) }
-                guard ended else { throw LiveCaptureError.message("Timed out waiting for the final transcript.") }
+                var ended = Set<AudioTrack>()
+                while ended.count < self.streamIDs.count && Date() < deadline {
+                    for track in AudioTrack.allCases where self.streamIDs[track] != nil && !ended.contains(track) {
+                        if try await drain(track, 0.2) { ended.insert(track) }
+                    }
+                }
+                guard ended.count == self.streamIDs.count else {
+                    throw LiveCaptureError.message("Timed out waiting for the final transcript.")
+                }
+                streamsEnded = true
             } catch is CancellationError {
                 // Starting was cancelled by the user.
             } catch {
@@ -153,7 +166,13 @@ final class LiveTranscriptionModel: ObservableObject {
             self.systemCapture = nil
             self.capture = nil
             self.appliedSource = nil
-            if let client, let streamID { _ = try? await client.cancelStream(streamID) }
+            if !streamsEnded, let client {
+                for id in self.streamIDs.values { _ = try? await client.cancelStream(id) }
+            }
+            self.streamIDs = [:]
+            self.streamCursors = [:]
+            self.streamAPI = nil
+            self.streamModel = nil
             self.isStarting = false
             self.awaitingPermission = false
             self.isRecording = false
@@ -231,6 +250,7 @@ final class LiveTranscriptionModel: ObservableObject {
                         throw LiveCaptureError.message(L("live.microphone.denied"))
                     }
                 }
+                try await self.ensureStreams(for: self.audioSource)
                 try await self.startAudioSources(capture)
                 if self.sourceSwitchError {
                     self.errorMessage = nil
@@ -249,6 +269,49 @@ final class LiveTranscriptionModel: ObservableObject {
             }
         }
     }
+
+    private func append(_ value: String, from track: AudioTrack) {
+        guard !value.isEmpty else { return }
+        let hadOneSource = transcriptSources.count == 1
+        let isFirstFinalFromThisSource = transcriptSources.insert(track).inserted
+        if hadOneSource && isFirstFinalFromThisSource {
+            // Earlier text may contain accepted user corrections. Prefix it in place
+            // instead of rebuilding it from cached ASR segments.
+            if let previousTrack = transcriptSources.first(where: { $0 != track }) {
+                let previousLabel = previousTrack == .microphone
+                    ? L("live.track.microphone") : L("live.track.system")
+                text = "\(previousLabel): \(text)"
+            }
+        }
+        if transcriptSources.count > 1 {
+            if !text.isEmpty { text += "\n\n" }
+            let label = track == .microphone ? L("live.track.microphone") : L("live.track.system")
+            text += "\(label): \(value)"
+        } else {
+            if !text.isEmpty { text += " " }
+            text += value
+        }
+    }
+
+    private func ensureStreams(for source: AudioSource) async throws {
+        guard let api = streamAPI, let model = streamModel else { return }
+        for track in Self.tracks(for: source) where streamIDs[track] == nil {
+            let opened = try await api.openStream(model: model, config: ["source": track.sourceTag])
+            guard let id = opened["stream"] as? String else {
+                throw LiveCaptureError.message("The service did not return a stream identifier.")
+            }
+            streamIDs[track] = id
+            streamCursors[track] = 0
+        }
+    }
+
+    private static func tracks(for source: AudioSource) -> [AudioTrack] {
+        switch source {
+        case .microphone: [.microphone]
+        case .system: [.system]
+        case .microphoneAndSystem: [.microphone, .system]
+        }
+    }
 }
 
 enum LiveCaptureError: LocalizedError {
@@ -256,25 +319,32 @@ enum LiveCaptureError: LocalizedError {
     var errorDescription: String? { if case let .message(value) = self { return value }; return nil }
 }
 
-/// One sink for the ASR stream. The microphone arrives in its hardware format
-/// and is converted here; system audio is already canonical. The mode decides
-/// what is forwarded. The audio callback is serial. A bounded stream avoids
+enum AudioTrack: String, CaseIterable, Hashable, Sendable {
+    case microphone, system
+    var sourceTag: String { self == .microphone ? "mic" : "system" }
+}
+
+struct LiveAudioPacket: Sendable {
+    let track: AudioTrack
+    let samples: [Float]
+}
+
+/// Keeps the microphone and system audio in separate canonical sample streams.
+/// The audio callbacks are serial per source. A bounded stream avoids
 /// unlimited memory use if the daemon cannot keep up; overflow ends the session
 /// rather than losing audio.
 final class LiveAudioCapture: @unchecked Sendable {
-    let samples: AsyncStream<[Float]>
-    private let continuation: AsyncStream<[Float]>.Continuation
+    let samples: AsyncStream<LiveAudioPacket>
+    private let continuation: AsyncStream<LiveAudioPacket>.Continuation
     private var normalizer: AudioNormalizer?
     private let lock = NSLock()
     private var storedFailure: Error?
     private var mode: AudioSource
-    /// Canonical system samples waiting for the next microphone chunk.
-    private var pendingSystem: [Float] = []
     var failure: Error? { lock.lock(); defer { lock.unlock() }; return storedFailure }
 
     init(mode: AudioSource) {
         self.mode = mode
-        var saved: AsyncStream<[Float]>.Continuation!
+        var saved: AsyncStream<LiveAudioPacket>.Continuation!
         samples = AsyncStream(bufferingPolicy: .bufferingOldest(128)) { saved = $0 }
         continuation = saved
     }
@@ -288,7 +358,6 @@ final class LiveAudioCapture: @unchecked Sendable {
     func setMode(_ value: AudioSource) {
         lock.lock(); defer { lock.unlock() }
         mode = value
-        pendingSystem.removeAll(keepingCapacity: true)
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
@@ -297,16 +366,8 @@ final class LiveAudioCapture: @unchecked Sendable {
         do {
             let microphone = try normalizer.append(buffer)
             switch mode {
-            case .microphone: yield(microphone)
-            case .microphoneAndSystem:
-                // Microphone chunks set the pace; system audio is drained alongside them.
-                // Halving keeps the sum in range when both sources are loud.
-                let shared = min(microphone.count, pendingSystem.count)
-                var mixed = microphone
-                for index in 0..<shared { mixed[index] = (microphone[index] + pendingSystem[index]) / 2 }
-                for index in shared..<microphone.count { mixed[index] = microphone[index] / 2 }
-                pendingSystem.removeFirst(shared)
-                yield(mixed)
+            case .microphone: yield(.microphone, microphone)
+            case .microphoneAndSystem: yield(.microphone, microphone)
             case .system: break
             }
         } catch { storedFailure = error; continuation.finish() }
@@ -316,12 +377,8 @@ final class LiveAudioCapture: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         guard storedFailure == nil, !data.isEmpty else { return }
         switch mode {
-        case .system: yield(data)
-        case .microphoneAndSystem:
-            pendingSystem.append(contentsOf: data)
-            // The two sources run on different clocks; never lag behind by more than a second.
-            let limit = Int(AudioNormalizer.outputSampleRate)
-            if pendingSystem.count > limit { pendingSystem.removeFirst(pendingSystem.count - limit) }
+        case .system: yield(.system, data)
+        case .microphoneAndSystem: yield(.system, data)
         case .microphone: break
         }
     }
@@ -336,14 +393,14 @@ final class LiveAudioCapture: @unchecked Sendable {
     func finish() {
         lock.lock(); defer { lock.unlock() }
         do {
-            if let tail = try normalizer?.finish(), !tail.isEmpty { yield(tail) }
+            if let tail = try normalizer?.finish(), !tail.isEmpty { yield(.microphone, tail) }
         } catch { storedFailure = error }
         continuation.finish()
     }
 
-    private func yield(_ data: [Float]) {
+    private func yield(_ track: AudioTrack, _ data: [Float]) {
         guard !data.isEmpty else { return }
-        if case .dropped = continuation.yield(data) {
+        if case .dropped = continuation.yield(LiveAudioPacket(track: track, samples: data)) {
             storedFailure = LiveCaptureError.message(L("live.audio.overflow"))
             continuation.finish()
         }

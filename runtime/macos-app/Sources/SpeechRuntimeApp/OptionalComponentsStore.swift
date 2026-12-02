@@ -5,7 +5,7 @@ import Foundation
 import RuntimeUIModel
 
 /// Download manager for *optional weight files*, not a pretend inference backend.
-/// Smart Turn, forced alignment and LocalVQE have daemon inference backends;
+/// Smart Turn and LocalVQE have daemon inference backends;
 /// WeSpeaker and LS-EEND still do not. The managed installs (Nemotron
 /// diarization, LocalVQE) carry their own flock lifecycle; see
 /// NemotronManagedInstall and LocalVqeManagedInstall.

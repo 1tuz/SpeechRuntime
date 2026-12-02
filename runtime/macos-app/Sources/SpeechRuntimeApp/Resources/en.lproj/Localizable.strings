@@ -146,9 +146,6 @@
 "optional.ls-eend.title" = "LS-EEND diarization";
 "optional.ls-eend.detail" = "Live speaker separation. Not available yet.";
 "optional.ls-eend.size" = "multiple model files";
-"optional.forced-alignment.title" = "Forced alignment";
-"optional.forced-alignment.detail" = "Refined word boundaries for a known transcript. GigaAM Multilingual CTC: Russian, English and Latin script.";
-"optional.forced-alignment.size" = "~712 MB weights";
 "optional.status.planned" = "not available yet";
 "optional.status.verifying" = "verifying checksum";
 "optional.status.notInstalled" = "not installed";
@@ -334,6 +331,8 @@
 "live.source" = "Audio source";
 "live.source.microphone" = "Microphone";
 "live.source.microphoneAndSystem" = "Microphone + System Audio";
+"live.track.microphone" = "Microphone";
+"live.track.system" = "System audio";
 "live.source.system" = "System Audio";
 "live.source.help" = "Where the transcribed audio comes from. Applies at once, even while recording.";
 "live.microphone.denied" = "Microphone access denied. Allow access in System Settings.";

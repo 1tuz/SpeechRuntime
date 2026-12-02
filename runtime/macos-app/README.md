@@ -92,7 +92,6 @@ Speech Runtime.app/Contents/MacOS/
   Models/parakeet-ultra-Q8_0.gguf
   Models/gigaam-v4-rnnt-e2e-q8.gguf
   parakeet-receipt.json
-  OptionalModels/forced-alignment-gigaam-multilingual-large-ctc-Q8_0.gguf
   OptionalModels/local-vqe/localvqe-v1.3-4.8M-16ms.mlmodelc/
   com.speechruntime.agent.plist
   daemon.log
@@ -394,23 +393,19 @@ See `SOURCES.md` for the ready-made APIs/components evaluated. No Keepresso sour
 ## Optional components
 
 The optional-models step and Settings section manage Smart Turn, LocalVQE,
-forced alignment and Nemotron 3 Diarization; all four install pinned weights
+and Nemotron 3 Diarization; all three install pinned assets
 and have a working backend. Experimental WeSpeaker weights remain on disk but
 are not managed through these screens, and LS-EEND stays unavailable.
 
 - Smart Turn v3.2 is served by `POST /v1/audio/turn` from its pinned CPU ONNX
   weights (8,679,182 bytes, SHA-256 `2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f`).
-- Forced alignment is served by `POST /v1/audio/align` from the pinned
-  GigaAM Multilingual CTC GGUF, installed as
-  `OptionalModels/forced-alignment-gigaam-multilingual-large-ctc-Q8_0.gguf`
-  (711,746,112 bytes, SHA-256 `db9dc408b9afaafbecc062d2b00a33038db86e212098ce1b3732c6e453e2d4c9`).
 - LocalVQE is served by `POST /v1/audio/enhance` through the bundled `sr-enhance`
   sidecar, reading the managed four-file Core ML bundle installed under
   `OptionalModels/local-vqe/` with its sibling `local-vqe.lock`.
 
 WeSpeaker and LS-EEND remain without an inference backend; downloading their
 weights still does not enable them. Removing a component with a resident model
-(Smart Turn, forced alignment, LocalVQE) first asks the daemon to unload that
+(Smart Turn, LocalVQE) first asks the daemon to unload that
 model, best effort: a stopped daemon or an unknown model name never blocks removal.
 After an app update the running daemon is still the previous version until the
 service is turned off and on again; until then the new endpoints answer 404 and

@@ -243,8 +243,6 @@ public final class HTTPServer: @unchecked Sendable {
                 return WorkerClient.transcribeBudget + 5
             case ("POST", "/v1/audio/diarization"):
                 return DiarizationHost.timeoutSeconds + 5
-            case ("POST", "/v1/audio/align"):
-                return WorkerClient.alignTimeout + 5
             case ("POST", "/v1/audio/enhance"):
                 return EnhanceHost.loadTimeout + EnhanceHost.requestTimeout + 5
             case ("POST", "/v1/enhance/streams"), ("POST", "/v1/enhance/streams/audio"),

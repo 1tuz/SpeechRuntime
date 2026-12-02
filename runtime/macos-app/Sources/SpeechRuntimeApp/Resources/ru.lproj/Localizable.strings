@@ -146,9 +146,6 @@
 "optional.ls-eend.title" = "Диаризация LS-EEND";
 "optional.ls-eend.detail" = "Разделение говорящих в реальном времени. Пока недоступно.";
 "optional.ls-eend.size" = "набор файлов моделей";
-"optional.forced-alignment.title" = "Точное выравнивание слов";
-"optional.forced-alignment.detail" = "Уточнение начала и конца слов по готовому тексту. GigaAM Multilingual CTC: русский, английский и латиница.";
-"optional.forced-alignment.size" = "≈712 МБ весов";
 "optional.status.planned" = "пока недоступно";
 "optional.status.verifying" = "проверка контрольной суммы";
 "optional.status.notInstalled" = "не установлено";
@@ -334,6 +331,8 @@
 "live.source" = "Источник звука";
 "live.source.microphone" = "Микрофон";
 "live.source.microphoneAndSystem" = "Микрофон + системный звук";
+"live.track.microphone" = "Микрофон";
+"live.track.system" = "Системный звук";
 "live.source.system" = "Системный звук";
 "live.source.help" = "Откуда брать звук для распознавания. Применяется сразу, даже во время записи.";
 "live.microphone.denied" = "Нет доступа к микрофону. Разрешите доступ в Системных настройках.";

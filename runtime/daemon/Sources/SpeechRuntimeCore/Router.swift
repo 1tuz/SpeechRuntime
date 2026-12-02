@@ -60,7 +60,6 @@ public struct Router: Sendable {
             case ("POST", "/v1/audio/turn"): return try await turn(request)
             case ("GET", "/v1/audio/features"): return await audioFeatures()
             case ("POST", "/v1/audio/diarization"): return try await diarize(request)
-            case ("POST", "/v1/audio/align"): return try await align(request)
             case ("POST", "/v1/audio/enhance"): return try await enhance(request)
             case ("POST", "/v1/enhance/streams"): return try await enhanceStreamOpen(request)
             case ("POST", "/v1/enhance/streams/audio"): return try await enhanceStreamAudio(request)
@@ -173,12 +172,10 @@ public struct Router: Sendable {
     /// Per-route caps for the audio-carrying optional routes. A one-shot
     /// enhancement, a stream push and a meeting WAV are sent as base64 inside
     /// JSON, so 4/3 expansion applies: 128 MiB of raw body allows ~96 MiB of
-    /// audio, which covers the 600 s one-shot limit with headroom. Alignment
-    /// is capped at 25 s, so a 32 MiB body is ample. The global 256 MiB body
+    /// audio, which covers the 600 s one-shot limit with headroom. The global 256 MiB body
     /// cap and the timeouts of every other route stay untouched.
     static let diarizationBodyBytes = 128 * 1024 * 1024
     static let enhanceBodyBytes = 128 * 1024 * 1024
-    static let alignBodyBytes = 32 * 1024 * 1024
 
     /// The body cap a route's `Content-Length` is checked against at parse time,
     /// before the body even arrives.
@@ -190,8 +187,6 @@ public struct Router: Sendable {
             return diarizationBodyBytes
         case ("POST", "/v1/audio/enhance"), ("POST", "/v1/enhance/streams/audio"):
             return enhanceBodyBytes
-        case ("POST", "/v1/audio/align"):
-            return alignBodyBytes
         default:
             return HTTPServer.Limits.bodyBytes
         }
@@ -315,7 +310,7 @@ public struct Router: Sendable {
         if model == EnhanceHost.modelName {
             return .json(["model": model, "result": try await enhance.unload()])
         }
-        if model == "smart-turn" || model == "gigaam-multilingual-ctc" {
+        if model == "smart-turn" {
             do {
                 return .json(["model": model, "result": try await worker.unload(model: model)])
             } catch let error as RuntimeError where error.description.contains("is not loaded") {
@@ -416,13 +411,11 @@ public struct Router: Sendable {
     /// reads the truth from the listing instead of discovering it by failure.
     /// `available` always comes from the files on disk, never a constant.
     private func audioFeatures() async -> HTTPResponse {
-        let alignmentPath = alignmentToolchain().model
         let optional = (try? await worker.stats())?["optional_models"] as? [[String: Any]] ?? []
         func loaded(_ model: String) -> Bool {
             optional.first { $0["model"] as? String == model }?["loaded"] as? Bool ?? false
         }
         let turnModel = "smart-turn"
-        let alignmentModel = "gigaam-multilingual-ctc"
         let bundle = enhancementBundle()
         return .json([
             "turn_detection": [
@@ -430,16 +423,6 @@ public struct Router: Sendable {
                 "loaded": loaded(turnModel),
                 "model": "smart-turn-v3.2",
                 "window_ms": 8000,
-            ] as [String: Any],
-            "word_alignment": [
-                "available": FileManager.default.fileExists(atPath: alignmentPath),
-                "loaded": loaded(alignmentModel),
-                "model": alignmentModel,
-                "engine": "GigaAM Multilingual CTC",
-                "backend": config().alignmentBackend,
-                "resolution_ms": 40,
-                "max_audio_ms": 25000,
-                "languages": ["ru", "en", "kk", "ky", "uz"],
             ] as [String: Any],
             "enhancement": [
                 "available": FileManager.default.isExecutableFile(atPath: enhance.binaryPath)
@@ -476,57 +459,6 @@ public struct Router: Sendable {
         var payload = try await worker.turn(pcm: audio.samples, model: model, path: path)
         payload["wall_ms"] = Int(Date().timeIntervalSince(started) * 1000)
         log("turn audio_ms=\(audio.samples.count * 1000 / 16_000) complete=\(payload["is_turn_complete"] ?? "?")")
-        return .json(payload)
-    }
-
-    // MARK: - Forced alignment (explicit optional operation, never on the ASR path)
-
-    /// Resolves the forced-alignment model and backend: an explicit `alignment`
-    /// config wins, otherwise the managed optional component.
-    private func alignmentToolchain() -> (model: String, backend: String) {
-        let settings = config()
-        let model = settings.alignmentModel.isEmpty ? Paths.alignmentModel.path : settings.alignmentModel
-        return (model, settings.alignmentBackend)
-    }
-
-    /// Word timestamps for an existing transcript over the client's audio. Every
-    /// guard runs before any worker IPC, so a bad request never reaches the model.
-    private func align(_ request: HTTPRequest) async throws -> HTTPResponse {
-        let body = try Self.body(request, limit: Self.alignBodyBytes)
-        let model = body["model"] as? String ?? "gigaam-multilingual-ctc"
-        guard model == "gigaam-multilingual-ctc" else {
-            throw RuntimeError.message("unknown alignment model \(model); use gigaam-multilingual-ctc")
-        }
-        let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !text.isEmpty else { throw RuntimeError.message("field \"text\" is required") }
-        guard text.count <= 4000 else {
-            throw RuntimeError.message("text is longer than 4000 characters")
-        }
-        let toolchain = alignmentToolchain()
-        guard ["auto", "cpu", "gpu", "ane"].contains(toolchain.backend) else {
-            throw RuntimeError.message("alignment.backend must be auto, cpu, gpu or ane")
-        }
-        let audioBytes = try audioData(request, body: body, field: "audio_base64")
-        let audio = try Audio.normalize(
-            body: audioBytes,
-            rawFormat: body["sample_format"] as? String,
-            sampleRate: try inputSampleRate(request, body: body, audio: audioBytes),
-            channelCount: try inputChannelCount(request, body: body, audio: audioBytes)
-        )
-        guard !audio.samples.isEmpty else { throw RuntimeError.message("empty audio") }
-        let audioMs = audio.samples.count * 1000 / 16_000
-        guard audioMs <= 25_000 else {
-            throw RuntimeError.message("audio is \(audioMs) ms; word alignment takes at most 25000 ms")
-        }
-        guard FileManager.default.fileExists(atPath: toolchain.model) else {
-            throw RuntimeError.message("alignment model is not installed; install the optional component")
-        }
-        let started = Date()
-        var payload = try await worker.align(
-            pcm: audio.samples, text: text, model: model, path: toolchain.model, backend: toolchain.backend)
-        payload["wall_ms"] = Int(Date().timeIntervalSince(started) * 1000)
-        payload["resolution_ms"] = 40
-        log("align words=\((payload["words"] as? [[String: Any]])?.count ?? 0) audio_ms=\(audioMs) wall_ms=\(payload["wall_ms"] ?? 0)")
         return .json(payload)
     }
 

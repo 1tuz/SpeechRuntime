@@ -129,25 +129,6 @@ public struct RuntimeClient: Sendable {
         try await send("GET", "/v1/diarization")
     }
 
-    /// Optional forced alignment of an existing transcript; never on the ASR path.
-    /// `audio` is WAV or raw PCM. Raw audio defaults to 16 kHz mono; callers can
-    /// provide `sampleRate` and `channelCount` for other interleaved formats.
-    public func align(
-        audio: Data,
-        text: String,
-        model: String? = nil,
-        sampleFormat: String? = nil,
-        sampleRate: Double? = nil,
-        channelCount: Int? = nil
-    ) async throws -> [String: Any] {
-        var body: [String: Any] = ["text": text, "audio_base64": audio.base64EncodedString()]
-        if let model { body["model"] = model }
-        if let sampleFormat { body["sample_format"] = sampleFormat }
-        if let sampleRate { body["sample_rate"] = sampleRate }
-        if let channelCount { body["channel_count"] = channelCount }
-        return try await send("POST", "/v1/audio/align", body: try JSONSerialization.data(withJSONObject: body))
-    }
-
     /// Optional one-shot speech enhancement (JSON form with base64 audio).
     /// `mic`/`reference` are WAV files or raw PCM; raw defaults to 16 kHz mono.
     public func enhance(

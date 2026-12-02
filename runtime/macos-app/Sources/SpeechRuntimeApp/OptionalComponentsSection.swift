@@ -11,7 +11,7 @@ struct OptionalComponentsSection: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(L("optional.section.title"))
                 .font(.system(size: 13, weight: .semibold))
-            ForEach([OptionalComponent.smartTurn, .localVQE, .forcedAlignment, .nemotronDiarization]) { component in
+            ForEach([OptionalComponent.smartTurn, .localVQE, .nemotronDiarization]) { component in
                 row(component)
             }
         }

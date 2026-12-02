@@ -7,7 +7,6 @@ public enum OptionalComponent: String, CaseIterable, Hashable, Identifiable, Sen
     case weSpeaker = "we-speaker"
     case localVQE = "local-vqe"
     case lsEEND = "ls-eend"
-    case forcedAlignment = "forced-alignment"
     case nemotronDiarization = "nemotron-diarization"
 
     public var id: String { rawValue }
@@ -20,7 +19,6 @@ public enum OptionalComponent: String, CaseIterable, Hashable, Identifiable, Sen
         case .weSpeaker: "person.2.wave.2"
         case .localVQE: "waveform.path"
         case .lsEEND: "person.3.sequence"
-        case .forcedAlignment: "text.word.spacing"
         case .nemotronDiarization: "person.2"
         }
     }
@@ -40,11 +38,6 @@ public enum OptionalComponent: String, CaseIterable, Hashable, Identifiable, Sen
                 fileName: "voxceleb_resnet34_LM.onnx", bytes: 26_530_309,
                 sha256: "7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068",
                 urlString: "https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/resolve/main/voxceleb_resnet34_LM.onnx")
-        case .forcedAlignment:
-            return OptionalAssetSpec(
-                fileName: "gigaam-multilingual-large-ctc-Q8_0.gguf", bytes: 711_746_112,
-                sha256: "db9dc408b9afaafbecc062d2b00a33038db86e212098ce1b3732c6e453e2d4c9",
-                urlString: "https://huggingface.co/vladkens/gigaam-multilingual-large-ctc-gguf/resolve/39b8d193ff3109455867211425fc8db89914fb84/gigaam-multilingual-large-ctc-Q8_0.gguf")
         case .localVQE, .lsEEND:
             // LocalVQE is a managed Core ML bundle (LocalVqeSpec/LocalVqeManagedInstall);
             // LS-EEND still has no driver.
@@ -60,7 +53,6 @@ public enum OptionalComponent: String, CaseIterable, Hashable, Identifiable, Sen
         switch self {
         case .smartTurn: "smart-turn"
         case .localVQE: "local-vqe"
-        case .forcedAlignment: "gigaam-multilingual-ctc"
         case .weSpeaker, .lsEEND, .nemotronDiarization: nil
         }
     }

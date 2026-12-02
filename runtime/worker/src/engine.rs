@@ -52,13 +52,6 @@ pub enum Response {
     },
     Failed { message: String },
     Cancelled,
-    /// Forced word alignment from the aligner thread (see `align`).
-    Aligned {
-        words: Vec<crate::align::Word>,
-        inference_ms: f64,
-        queue_ms: u64,
-        audio_ms: u64,
-    },
 }
 
 #[derive(Debug, Clone)]
@@ -359,7 +352,6 @@ fn is_unprepared_ane_load(backend: &Backend, error: &wavo::Error) -> bool {
 /// in place by compiling the same installed GGUF once and retrying. No download and no model
 /// substitution: `prepare` uses the exact file the load named. Any other load error is returned
 /// untouched, and `Ok(false)` (no Neural Engine on this machine) keeps the original error.
-/// Also shared with the aligner's load path.
 pub(crate) fn prepare_and_retry(
     path: &Path,
     backend: Backend,

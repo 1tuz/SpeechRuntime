@@ -35,14 +35,13 @@ word timestamps through this runtime.
 Optional TTS and Nemotron diarization integrations require separately installed
 components and configuration. Three further optional operations are explicit
 endpoints backed by separately installed, pinned assets: Smart Turn end-of-turn
-detection (`POST /v1/audio/turn`), forced word alignment of a transcript the
-client already has (`POST /v1/audio/align`, GigaAM Multilingual CTC) and speech
-enhancement with LocalVQE (`POST /v1/audio/enhance` and `/v1/enhance/streams`).
+detection (`POST /v1/audio/turn`) and speech enhancement with LocalVQE
+(`POST /v1/audio/enhance` and `/v1/enhance/streams`).
 None of them runs on the transcription or streaming path; a client calls them by
 name and `GET /v1/audio/features` reports what is installed. WeSpeaker and LS-EEND
 inference are not implemented; downloading related optional assets does not
-enable those features. Boundary accuracy of the aligner and the audio quality of
-the enhancer have not been measured on our own recordings yet.
+enable those features. The audio quality of the enhancer has not been measured
+on our own recordings yet.
 
 ## Install
 

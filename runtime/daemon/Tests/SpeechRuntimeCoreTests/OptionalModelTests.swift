@@ -2,10 +2,8 @@ import Foundation
 import XCTest
 @testable import SpeechRuntimeCore
 
-/// Optional models the worker keeps resident on its own (Smart Turn, forced
-/// alignment) are not declared ASR models, so they have no `Resident` entry.
-/// They must still follow the idle policy: one call must not pin an aligner's
-/// 712 MB of weights in memory until the worker restarts.
+/// Smart Turn is not declared as an ASR model, so it has no `Resident` entry.
+/// It still follows the idle policy after explicit use.
 final class OptionalModelTests: XCTestCase {
     private var directory: URL!
     private var worker: WorkerClient?
@@ -15,7 +13,7 @@ final class OptionalModelTests: XCTestCase {
         if let directory { try? FileManager.default.removeItem(at: directory) }
     }
 
-    /// Records every operation, answers `turn`/`align`, and models residency with a
+    /// Records every operation, answers `turn`, and models residency with a
     /// marker file: `unload` succeeds only while the marker exists.
     private func startWorker() async throws -> WorkerClient {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -31,7 +29,6 @@ final class OptionalModelTests: XCTestCase {
             printf '%s %s\n' "$op" "$model" >> calls
             case $op in
                 turn) touch resident; result='{"probability":0.1,"is_turn_complete":false,"inference_ms":1,"audio_ms":62}' ;;
-                align) touch resident; result='{"words":[{"word":"hi","start_ms":0,"end_ms":40}]}' ;;
                 unload)
                     if [ -f resident ]; then
                         rm -f resident; result='{"unloaded":"'"$model"'"}'
@@ -71,15 +68,6 @@ final class OptionalModelTests: XCTestCase {
         // Nothing is tracked any more: a second sweep must not talk to the worker again.
         await client.unloadIdleModels(after: 0, keeping: [])
         XCTAssertEqual(calls().filter { $0 == "unload smart-turn" }.count, 1)
-    }
-
-    func testAlignerIsUnloadedAfterIdle() async throws {
-        let client = try await startWorker()
-        _ = try await client.align(pcm: [0], text: "hi", model: "gigaam-multilingual-ctc", path: "/pinned.gguf", backend: "gpu")
-        XCTAssertTrue(resident())
-        await client.unloadIdleModels(after: 0, keeping: [])
-        XCTAssertFalse(resident())
-        XCTAssertEqual(calls().last, "unload gigaam-multilingual-ctc")
     }
 
     func testRecentUseKeepsTheModelResident() async throws {
