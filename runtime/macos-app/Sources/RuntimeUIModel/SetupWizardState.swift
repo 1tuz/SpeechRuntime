@@ -5,11 +5,12 @@ import Foundation
 public struct SetupWizardState: Sendable, Equatable {
     public enum Step: Int, CaseIterable, Sendable, Equatable {
         case welcome = 0
-        case login = 1
-        case idle = 2
-        case capabilities = 3
-        case optionalModels = 4
-        case ready = 5
+        case permissions = 1
+        case login = 2
+        case idle = 3
+        case capabilities = 4
+        case optionalModels = 5
+        case ready = 6
     }
 
     public private(set) var step: Step = .welcome

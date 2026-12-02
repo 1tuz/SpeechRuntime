@@ -131,6 +131,17 @@
 "wizard.login.status.enabled" = "Approved: opens at login.";
 "wizard.login.status.approval" = "Waiting for approval in System Settings.";
 "wizard.login.status.disabled" = "Not enabled. You can turn it on later in Settings.";
+"wizard.permissions.title" = "Audio access";
+"wizard.permissions.body" = "macOS asks for microphone and system audio access separately. You can allow both now so dictation works on the first try, or do it later.";
+"wizard.permissions.mic" = "Microphone";
+"wizard.permissions.mic.note" = "Needed to transcribe your own speech.";
+"wizard.permissions.systemAudio" = "System audio";
+"wizard.permissions.systemAudio.note" = "Needed to transcribe sound from apps and calls. macOS gates it behind the screen recording permission.";
+"wizard.permissions.grant" = "Allow...";
+"wizard.permissions.status.granted" = "Granted";
+"wizard.permissions.status.denied" = "Denied";
+"wizard.permissions.status.pending" = "Not requested";
+"wizard.permissions.restartNote" = "A screen recording grant only takes effect after the app restarts: if you allowed it just now, restart Speech Runtime before capturing system audio.";
 "wizard.idle.title" = "Idle unload";
 "wizard.idle.body" = "After this much silence the ASR model is unloaded from memory and loaded again on demand.";
 "wizard.capabilities.title" = "What your apps can do";

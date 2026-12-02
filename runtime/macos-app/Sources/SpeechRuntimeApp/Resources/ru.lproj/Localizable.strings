@@ -131,6 +131,17 @@
 "wizard.login.status.enabled" = "Разрешено: открывается при входе.";
 "wizard.login.status.approval" = "Ожидает разрешения в Системных настройках.";
 "wizard.login.status.disabled" = "Не включено. Можно включить позже в настройках.";
+"wizard.permissions.title" = "Доступ к звуку";
+"wizard.permissions.body" = "macOS запрашивает доступ к микрофону и системному звуку по отдельности. Разрешите их сейчас, чтобы диктовка заработала с первого раза, или сделайте это позже.";
+"wizard.permissions.mic" = "Микрофон";
+"wizard.permissions.mic.note" = "Нужен для расшифровки вашей речи.";
+"wizard.permissions.systemAudio" = "Системный звук";
+"wizard.permissions.systemAudio.note" = "Нужен для расшифровки звука приложений и звонков. macOS выдаёт его через разрешение на запись экрана.";
+"wizard.permissions.grant" = "Разрешить...";
+"wizard.permissions.status.granted" = "Разрешён";
+"wizard.permissions.status.denied" = "Отклонён";
+"wizard.permissions.status.pending" = "Не запрашивалось";
+"wizard.permissions.restartNote" = "Разрешение на запись экрана macOS применяет только после перезапуска приложения: если вы только что его выдали, перезапустите Speech Runtime перед захватом системного звука.";
 "wizard.idle.title" = "Выгрузка при простое";
 "wizard.idle.body" = "После такого периода тишины модель выгружается из памяти и загрузится снова по запросу.";
 "wizard.capabilities.title" = "Что смогут ваши приложения";

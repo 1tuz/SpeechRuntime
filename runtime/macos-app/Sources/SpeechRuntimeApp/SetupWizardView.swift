@@ -13,6 +13,11 @@ struct SetupWizardView: View {
     @State private var languageSelection: AppLanguage = .storedValue()
     @State private var loginToggle = false
     @State private var idleChoice = 15
+    @State private var micStatus = AudioPermissions.Status.notDetermined
+    @State private var systemAudioStatus = AudioPermissions.Status.notDetermined
+    // After one declined system prompt macOS will not show it again; the row then
+    // routes to System Settings instead of re-arming a dead-end button.
+    @State private var systemAudioPromptShown = false
     @State private var languageVersion = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -41,6 +46,7 @@ struct SetupWizardView: View {
             Group {
                 switch state.step {
                 case .welcome: welcomeStep
+                case .permissions: permissionsStep
                 case .login: loginStep
                 case .idle: idleStep
                 case .capabilities: capabilitiesStep
@@ -95,6 +101,98 @@ struct SetupWizardView: View {
             .labelsHidden()
             Text(L("language.note")).font(.caption2).foregroundStyle(.secondary)
         }
+    }
+
+    /// Pre-requests audio permissions. Without this step the system prompt first
+    /// appears mid-session, and a screen recording grant additionally requires an
+    /// app relaunch before system audio capture works at all.
+    private var permissionsStep: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(L("wizard.permissions.title")).font(.system(size: 20, weight: .semibold))
+            Text(L("wizard.permissions.body")).font(.system(size: 13)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            microphoneRow
+            systemAudioRow
+            Text(L("wizard.permissions.restartNote")).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .onAppear { refreshPermissionStatuses() }
+    }
+
+    private var microphoneRow: some View {
+        permissionCard(
+            title: L("wizard.permissions.mic"),
+            note: L("wizard.permissions.mic.note"),
+            status: micStatus,
+            actionTitle: micStatus == .granted ? nil
+                : (micStatus == .denied ? L("permissions.openSettings") : L("wizard.permissions.grant"))
+        ) {
+            if micStatus == .denied {
+                AudioPermissions.openPrivacySettings("Privacy_Microphone")
+            } else {
+                Task { @MainActor in
+                    _ = await AudioPermissions.requestMicrophone()
+                    micStatus = AudioPermissions.microphone()
+                }
+            }
+        }
+    }
+
+    private var systemAudioRow: some View {
+        permissionCard(
+            title: L("wizard.permissions.systemAudio"),
+            note: L("wizard.permissions.systemAudio.note"),
+            status: systemAudioStatus,
+            actionTitle: systemAudioStatus == .granted ? nil
+                : (systemAudioPromptShown ? L("permissions.openSettings") : L("wizard.permissions.grant"))
+        ) {
+            if systemAudioPromptShown && systemAudioStatus != .granted {
+                AudioPermissions.openPrivacySettings("Privacy_ScreenCapture")
+            } else {
+                AudioPermissions.requestSystemAudio()
+                systemAudioPromptShown = true
+                systemAudioStatus = AudioPermissions.systemAudio()
+            }
+        }
+    }
+
+    private func permissionCard(
+        title: String, note: String, status: AudioPermissions.Status, actionTitle: String?, action: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .medium))
+                Text(note).font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            statusLabel(status)
+            if let actionTitle {
+                Button(actionTitle, action: action)
+                    .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func statusLabel(_ status: AudioPermissions.Status) -> some View {
+        switch status {
+        case .granted:
+            Label(L("wizard.permissions.status.granted"), systemImage: "checkmark.circle")
+                .font(.caption).foregroundStyle(.green)
+        case .denied:
+            Label(L("wizard.permissions.status.denied"), systemImage: "xmark.circle")
+                .font(.caption).foregroundStyle(.red)
+        case .notDetermined:
+            Label(L("wizard.permissions.status.pending"), systemImage: "minus.circle")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func refreshPermissionStatuses() {
+        micStatus = AudioPermissions.microphone()
+        systemAudioStatus = AudioPermissions.systemAudio()
     }
 
     private var loginStep: some View {
