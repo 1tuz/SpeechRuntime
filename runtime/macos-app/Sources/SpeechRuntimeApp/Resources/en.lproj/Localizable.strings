@@ -339,4 +339,5 @@
 "live.microphone.denied" = "Microphone access denied. Allow access in System Settings.";
 "live.microphone.missing" = "No microphone input is available.";
 "live.systemAudio.denied" = "System audio is unavailable. Allow Speech Runtime to record the screen and system audio in System Settings → Privacy & Security.";
+"live.systemAudio.noDisplay" = "System audio is unavailable: no display was found for capture.";
 "live.audio.overflow" = "Transcription could not keep up with the audio.";

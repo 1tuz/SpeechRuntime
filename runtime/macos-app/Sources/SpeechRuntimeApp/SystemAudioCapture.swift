@@ -21,9 +21,10 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     }
 
     func start() async throws {
+      do {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first else {
-            throw LiveCaptureError.message(L("live.systemAudio.denied"))
+            throw LiveCaptureError.message(L("live.systemAudio.noDisplay"))
         }
         let configuration = SCStreamConfiguration()
         configuration.capturesAudio = true
@@ -37,6 +38,13 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
         try await stream.startCapture()
         store(stream)
+      } catch {
+        let failure = error as NSError
+        if failure.domain == SCStreamErrorDomain && failure.code == SCStreamError.Code.userDeclined.rawValue {
+            throw LiveCaptureError.message(L("live.systemAudio.denied"))
+        }
+        throw error
+      }
     }
 
     func stop() {

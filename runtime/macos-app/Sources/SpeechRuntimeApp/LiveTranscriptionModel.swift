@@ -43,6 +43,8 @@ final class LiveTranscriptionModel: ObservableObject {
     private var task: Task<Void, Never>?
     private var generation = 0
     private var awaitingPermission = false
+    private var sourceSwitchError = false
+    private var restoringAudioSource = false
 
     init() {
         audioSource = AudioSource(rawValue: UserDefaults.standard.string(forKey: "liveAudioSource") ?? "") ?? .microphone
@@ -55,6 +57,7 @@ final class LiveTranscriptionModel: ObservableObject {
         dictionaryEnabled = normalize
         replacementCount = 0
         errorMessage = nil
+        sourceSwitchError = false
         warningMessage = nil
         generation += 1
         let currentGeneration = generation
@@ -218,16 +221,31 @@ final class LiveTranscriptionModel: ObservableObject {
 
     private func audioSourceChanged() {
         UserDefaults.standard.set(audioSource.rawValue, forKey: "liveAudioSource")
+        guard !restoringAudioSource else { return }
         guard isRecording, let capture else { return }
         Task { [weak self] in
             guard let self else { return }
             do {
+                if self.audioSource.usesMicrophone, self.engine == nil {
+                    guard await AVCaptureDevice.requestAccess(for: .audio) else {
+                        throw LiveCaptureError.message(L("live.microphone.denied"))
+                    }
+                }
                 try await self.startAudioSources(capture)
+                if self.sourceSwitchError {
+                    self.errorMessage = nil
+                    self.sourceSwitchError = false
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 self.errorMessage = error.localizedDescription
+                self.sourceSwitchError = true
                 // Keep transcribing from the inputs that already work.
-                if let previous = self.appliedSource, previous != self.audioSource { self.audioSource = previous }
+                if let previous = self.appliedSource, previous != self.audioSource {
+                    self.restoringAudioSource = true
+                    self.audioSource = previous
+                    self.restoringAudioSource = false
+                }
             }
         }
     }

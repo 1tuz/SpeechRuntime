@@ -15,7 +15,8 @@ final class DictionaryWindowController: NSWindowController, NSWindowDelegate {
         model = viewModel
         let window = NSWindow(contentViewController: NSHostingController(rootView: DictionaryWindowView(model: viewModel)))
         window.title = L("dictionary.title")
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
         window.isOpaque = false
         window.backgroundColor = .clear
         window.setContentSize(NSSize(width: 860, height: 600))
@@ -112,9 +113,9 @@ private struct DictionaryWindowView: View {
         }
         .background {
             if liquidGlassEnabled && !reduceTransparency {
-                DictionaryWindowMaterial()
+                DictionaryWindowMaterial().ignoresSafeArea()
             } else {
-                Color(nsColor: .windowBackgroundColor)
+                Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
             }
         }
         .id(languageVersion)
@@ -336,6 +337,8 @@ private struct DictionaryEntryEditor: View {
     let addVariant: (DictionaryPreviewSuggestion) -> Void
     @State private var advanced = false
     @FocusState private var canonicalFocused: Bool
+    @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         ScrollView {
@@ -363,7 +366,7 @@ private struct DictionaryEntryEditor: View {
                             model.draft.entries.first { $0.id == entry.id }?.aliases.joined(separator: "\n") ?? ""
                         }, set: { model.updateEntry(entry.id, \.aliases, to: Self.splitAliases($0)) }))
                         .font(.body).scrollContentBackground(.hidden).padding(6).frame(minHeight: 88, maxHeight: 112)
-                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                        .background(liquidGlassEnabled && !reduceTransparency ? Color.primary.opacity(0.06) : Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.12)))
                         .accessibilityLabel(L("dictionary.aliases"))
                         Text(L("dictionary.aliases.help")).font(.caption).foregroundStyle(.secondary)
@@ -435,6 +438,8 @@ private struct DictionaryEntryEditor: View {
 private struct DictionaryPhrasePreview: View {
     @ObservedObject var model: DictionaryWindowModel
     let addVariant: (DictionaryPreviewSuggestion) -> Void
+    @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -444,7 +449,10 @@ private struct DictionaryPhrasePreview: View {
                 if model.previewBusy { ProgressView().controlSize(.mini) }
             }
             TextField(L("dictionary.preview.input"), text: $model.previewInput, axis: .vertical)
-                .textFieldStyle(.roundedBorder).lineLimit(2...4)
+                .textFieldStyle(.plain).lineLimit(2...4)
+                .padding(8)
+                .background(liquidGlassEnabled && !reduceTransparency ? Color.primary.opacity(0.06) : Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.12)))
                 .accessibilityLabel(L("dictionary.preview.input"))
             if let error = model.previewError {
                 Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
@@ -481,7 +489,7 @@ private struct DictionaryPhrasePreview: View {
             }
         }
         .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .background(liquidGlassEnabled && !reduceTransparency ? Color.primary.opacity(0.04) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.06)))
     }
 }

@@ -74,7 +74,9 @@ private struct LiveTranscriptView: View {
                 Button(action: close) { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                     .help(L("live.close")).accessibilityLabel(L("live.close"))
-                Text(L("live.title")).font(.headline)
+                Spacer(minLength: 10)
+                    .frame(height: 22)
+                    .contentShape(Rectangle())
                     .gesture(WindowDragGesture())
                 AudioSourceControl(selection: $model.audioSource)
                     .frame(width: 108, height: 22)
