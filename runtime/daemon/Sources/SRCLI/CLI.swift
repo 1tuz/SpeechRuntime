@@ -18,7 +18,6 @@ struct CLI {
             case "load": try await load(arguments)
             case "unload": try await unload(arguments)
             case "transcribe": try await transcribe(arguments)
-            case "align": try await align(arguments)
             case "enhance": try await enhance(arguments)
             case "features": try await features()
             case "stream": try await stream(arguments)
@@ -49,8 +48,6 @@ struct CLI {
           load <model> [--backend auto|gpu|ane]
           unload <model>
           transcribe <file.wav> --model <name> [--language ru] [--window-ms N] [--priority batch|interactive]
-          align <file.wav> --text "<transcript>"
-                                         word timestamps for an existing transcript
           enhance <in.wav> [--reference <far-end.wav>] [--out <out.wav>]
                                          speech enhancement; writes <in>.enhanced.wav by default
           features                       availability of the optional audio features
@@ -195,25 +192,6 @@ struct CLI {
         let asrMs = result["asr_ms"] as? Int ?? 0
         print("audio \(audioMs) ms, asr \(asrMs) ms, wall \(wall) ms, rtf \(String(format: "%.3f", Double(asrMs) / Double(max(audioMs, 1))))")
         print(result["text"] as? String ?? "")
-    }
-
-    /// Word timestamps for an existing transcript: one line per word plus a latency summary.
-    static func align(_ arguments: [String]) async throws {
-        guard let path = arguments.first, !path.hasPrefix("--") else {
-            throw RuntimeError.message("usage: sr align <file.wav> --text \"<transcript>\"")
-        }
-        guard let text = option("--text", in: arguments) else {
-            throw RuntimeError.message("--text is required")
-        }
-        let wav = try Data(contentsOf: URL(fileURLWithPath: path))
-        let started = Date()
-        let result = try await client().align(audio: wav, text: text)
-        let wall = Int(Date().timeIntervalSince(started) * 1000)
-        let words = result["words"] as? [[String: Any]] ?? []
-        for word in words {
-            print("\(word["start_ms"] ?? 0)–\(word["end_ms"] ?? 0) \(word["word"] ?? "")")
-        }
-        print("words \(words.count), inference \(result["inference_ms"] ?? "?") ms, wall \(wall) ms")
     }
 
     /// One-shot speech enhancement: writes the enhanced WAV and prints the latency summary.

@@ -69,7 +69,6 @@ sr health
 sr models
 sr transcribe recording.wav --model gigaam --priority batch
 sr features
-sr align recording.wav --text "the transcript you already have"
 sr enhance recording.wav --out recording.enhanced.wav
 ```
 
