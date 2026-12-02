@@ -83,9 +83,6 @@ private struct LiveTranscriptView: View {
                     .frame(height: 22)
                     .contentShape(Rectangle())
                     .gesture(WindowDragGesture())
-                AudioSourceControl(selection: $model.audioSource)
-                    .frame(width: 108, height: 22)
-                Spacer()
                 Button {
                     NSPasteboard.general.clearContents()
                     if NSPasteboard.general.setString(model.text, forType: .string) {
@@ -108,14 +105,9 @@ private struct LiveTranscriptView: View {
                     .help(L(copied ? "live.copied" : "live.copy"))
                     .accessibilityLabel(L(copied ? "live.copied" : "live.copy"))
             }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Toggle(L("live.nemotron.title"), isOn: $model.nemotronEnabled)
-                    .toggleStyle(.checkbox)
-                    .disabled(!model.audioSource.usesSystem || model.isRecording || model.isStarting || model.isStopping)
-                Text(L("live.nemotron.help"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            .overlay {
+                AudioSourceControl(selection: $model.audioSource)
+                    .frame(width: 108, height: 22)
             }
             Divider()
             TranscriptTextView(text: model.text, correct: correctSelection, suggestRepairs: suggestRepairs)
@@ -173,7 +165,11 @@ private struct LiveTranscriptView: View {
                     Toggle(L("live.smart-turn.toggle"), isOn: $model.smartTurnEnabled)
                         .toggleStyle(.checkbox)
                         .font(.caption)
-                        .help(L("live.smart-turn.help"))
+                        .disabled(model.isRecording || model.isStarting || model.isStopping)
+                } else {
+                    Toggle(L("live.nemotron.title"), isOn: $model.nemotronEnabled)
+                        .toggleStyle(.checkbox)
+                        .font(.caption)
                         .disabled(model.isRecording || model.isStarting || model.isStopping)
                 }
                 Spacer()
