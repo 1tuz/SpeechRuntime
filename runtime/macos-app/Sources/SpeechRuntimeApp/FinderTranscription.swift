@@ -77,6 +77,8 @@ enum FinderHUDMetrics {
 struct FinderNormalizationResponse: Sendable {
     let text: String
     let warnings: [String]
+    /// Replacements made by dictionary rules; whitespace cleanup is not counted.
+    var editCount: Int = 0
 }
 
 struct FinderOutputFailure: LocalizedError {

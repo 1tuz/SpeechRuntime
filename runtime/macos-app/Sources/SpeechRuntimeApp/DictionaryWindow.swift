@@ -158,9 +158,26 @@ private struct DictionaryWindowView: View {
                     Button(L("dictionary.external.keep"), action: model.keepDraft)
                 }
             }
+            if !lintSummary.isEmpty && !model.lintDismissed {
+                notice(lintSummary, symbol: "exclamationmark.triangle", color: .orange) {
+                    Button(L("dictionary.dismiss")) { model.lintDismissed = true }
+                }
+            }
         }
         .padding(.horizontal, 16)
-        .padding(.top, model.errorMessage != nil || model.fileWarning != nil || (model.externalChange && !model.externalNoticeDismissed) ? 12 : 0)
+        .padding(.top, model.errorMessage != nil || model.fileWarning != nil || (model.externalChange && !model.externalNoticeDismissed)
+                         || (!lintSummary.isEmpty && !model.lintDismissed) ? 12 : 0)
+    }
+
+    /// Warnings for the whole draft; hints are shown inside the entry editor.
+    private var lintSummary: String {
+        let ids = Set(model.draft.entries.map(\.id))
+        let warnings = model.lintIssues.filter { $0.severity == .warning && !Set($0.entryIDs).isDisjoint(with: ids) }
+        guard !warnings.isEmpty else { return "" }
+        let shown = warnings.prefix(4).map { model.lintText($0) }
+        var lines = [String(format: L("dictionary.lint.title"), warnings.count)] + shown
+        if warnings.count > shown.count { lines.append(String(format: L("dictionary.lint.more"), warnings.count - shown.count)) }
+        return lines.joined(separator: "\n")
     }
 
     private func notice<Actions: View>(_ message: String, symbol: String, color: Color, @ViewBuilder actions: () -> Actions) -> some View {
@@ -322,12 +339,34 @@ private struct DictionaryEntryEditor: View {
                         Text(L("dictionary.aliases")).font(.callout.weight(.medium))
                         TextEditor(text: Binding(get: {
                             model.draft.entries.first { $0.id == entry.id }?.aliases.joined(separator: "\n") ?? ""
-                        }, set: { model.updateEntry(entry.id, \.aliases, to: $0.components(separatedBy: "\n")) }))
+                        }, set: { model.updateEntry(entry.id, \.aliases, to: Self.splitAliases($0)) }))
                         .font(.body).scrollContentBackground(.hidden).padding(6).frame(minHeight: 88, maxHeight: 112)
                         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.12)))
                         .accessibilityLabel(L("dictionary.aliases"))
                         Text(L("dictionary.aliases.help")).font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(model.lintIssues.filter { $0.entryIDs.contains(entry.id) }) { issue in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(model.lintText(issue))
+                                .font(.caption)
+                                .foregroundStyle(issue.severity == .warning ? Color.orange : Color.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let suggestion = issue.suggestion, !suggestion.isEmpty {
+                                switch issue.code {
+                                case .unusualSpelling, .capitalization:
+                                    Button(String(format: L("dictionary.lint.fixSpelling"), suggestion)) {
+                                        model.applySpelling(entry.id, suggestion)
+                                    }.controlSize(.small)
+                                case .phraseOverlap:
+                                    Button(String(format: L("dictionary.lint.addVariant"), suggestion)) {
+                                        model.addAlias(entry.id, suggestion)
+                                    }.controlSize(.small)
+                                default:
+                                    EmptyView()
+                                }
+                            }
+                        }
                     }
                     Toggle(L("dictionary.enabled"), isOn: binding(\.enabled))
                         .toggleStyle(.switch).controlSize(.small)
@@ -352,6 +391,13 @@ private struct DictionaryEntryEditor: View {
     private func binding<Value>(_ keyPath: WritableKeyPath<DictionaryEntry, Value>) -> Binding<Value> {
         Binding(get: { model.draft.entries.first { $0.id == entry.id }?[keyPath: keyPath] ?? entry[keyPath: keyPath] },
                 set: { model.updateEntry(entry.id, keyPath, to: $0) })
+    }
+
+    /// One variant per line; a pasted comma or semicolon separates variants too,
+    /// because a comma inside a term can never match. Whitespace is left alone so
+    /// a space can still be typed inside a multi-word variant.
+    private static func splitAliases(_ text: String) -> [String] {
+        text.components(separatedBy: CharacterSet(charactersIn: "\n,;")).filter { !$0.isEmpty }
     }
 
     private var canonicalProblem: String? {

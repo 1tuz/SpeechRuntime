@@ -94,7 +94,9 @@ actor RuntimeAPI {
               let warnings = object["warnings"] as? [String] else {
             throw AppFailure(L("error.response"))
         }
-        return FinderNormalizationResponse(text: text, warnings: warnings)
+        let edits = object["edits"] as? [[String: Any]] ?? []
+        return FinderNormalizationResponse(text: text, warnings: warnings,
+                                           editCount: edits.filter { ($0["reason"] as? String) == "dictionary alias" }.count)
     }
     private func send(_ path: String, body: [String: Any]? = nil,
                       authenticated: Bool = true, timeout: TimeInterval = 8) async throws -> Data {

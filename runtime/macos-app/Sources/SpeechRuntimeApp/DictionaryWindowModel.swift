@@ -30,6 +30,9 @@ final class DictionaryWindowModel: ObservableObject {
     @Published private(set) var previewWarnings: [String] = []
     @Published private(set) var previewError: String?
     @Published private(set) var previewBusy = false
+    /// Advisory findings about the sanitized draft, recomputed with the preview.
+    @Published private(set) var lintIssues: [DictionaryIssue] = []
+    @Published var lintDismissed = false
 
     let store: DictionaryStore
     var fileURL: URL { store.url }
@@ -123,6 +126,33 @@ final class DictionaryWindowModel: ObservableObject {
     }
 
     func keepDraft() { externalNoticeDismissed = true }
+
+    /// One-click fixes for lint findings; both only edit the draft.
+    func applySpelling(_ id: String, _ spelling: String) {
+        updateEntry(id, \.canonical, to: spelling)
+    }
+
+    func addAlias(_ id: String, _ alias: String) {
+        guard canEdit, let index = draft.entries.firstIndex(where: { $0.id == id }),
+              !draft.entries[index].aliases.contains(where: {
+                  $0.compare(alias, options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX")) == .orderedSame
+              }) else { return }
+        draft.entries[index].aliases.append(alias)
+        edited()
+    }
+
+    func lintText(_ issue: DictionaryIssue) -> String {
+        let t = issue.terms
+        switch issue.code {
+        case .nearDuplicateCanonical: return String(format: L("dictionary.lint.nearDuplicateCanonical"), t[0], t[1])
+        case .unusualSpelling: return String(format: L("dictionary.lint.unusualSpelling"), t[0], t[1])
+        case .capitalization: return String(format: L("dictionary.lint.capitalization"), t[0], t[1])
+        case .unreachableTerm: return String(format: L("dictionary.lint.unreachableTerm"), t[0])
+        case .separatorCollision: return String(format: L("dictionary.lint.separatorCollision"), t[0], t[1])
+        case .phraseOverlap: return String(format: L("dictionary.lint.phraseOverlap"), t[0], t[1], t[2])
+        case .duplicateTerm: return String(format: L("dictionary.lint.duplicateTerm"), t[0], t[1])
+        }
+    }
 
     func discardChanges() {
         draft = baseline
@@ -242,6 +272,7 @@ final class DictionaryWindowModel: ObservableObject {
     private func edited() {
         editGeneration += 1
         errorMessage = nil
+        lintDismissed = false
         schedulePreview()
     }
 
@@ -275,12 +306,13 @@ final class DictionaryWindowModel: ObservableObject {
             do {
                 try await Task.sleep(nanoseconds: 200_000_000)
                 guard let self, self.active else { return }
-                let result = try await self.previewProcessor.normalize(text, document: document, repairs: repairs)
+                let output = try await self.previewProcessor.normalize(text, document: document, repairs: repairs)
                 guard !Task.isCancelled, self.active, generation == self.previewGeneration else { return }
-                self.previewOutput = result.text
-                self.previewSuggestionCount = result.suggestions.count
-                self.previewSuggestions = result.suggestions.prefix(4).map { DictionaryPreviewSuggestion($0, generation: generation) }
-                self.previewWarnings = result.warnings.map { warning in
+                self.previewOutput = output.result.text
+                self.previewSuggestionCount = output.result.suggestions.count
+                self.previewSuggestions = output.result.suggestions.prefix(4).map { DictionaryPreviewSuggestion($0, generation: generation) }
+                self.lintIssues = output.lint
+                self.previewWarnings = output.result.warnings.map { warning in
                     if warning.hasPrefix("Similarity suggestions skipped:") { return L("dictionary.preview.warning.limit") }
                     if warning == "Similarity proposals capped at 64." { return L("dictionary.preview.warning.similarCap") }
                     if warning == "Repair proposals capped at 64." { return L("dictionary.preview.warning.repairCap") }
@@ -322,9 +354,17 @@ final class DictionaryWindowModel: ObservableObject {
         case DictionaryError.changed: return L("dictionary.error.changed")
         case DictionaryError.unsafeFile: return L("dictionary.error.unsafeFile")
         case DictionaryError.tooLarge: return L("dictionary.error.tooLarge")
+        case DictionaryError.invalid(let detail):
+            // The library names the two conflicting terms in its English detail.
+            if detail.hasPrefix(Self.conflictPrefix) {
+                return L("dictionary.error.conflict") + " " + detail.dropFirst(Self.conflictPrefix.count)
+            }
+            return L("dictionary.error.invalid") + " " + detail
         default: return error.localizedDescription
         }
     }
+
+    private static let conflictPrefix = "conflicting terms across dictionary entries"
 }
 
 struct DictionaryPreviewSuggestion: Identifiable {
@@ -346,10 +386,11 @@ struct DictionaryPreviewSuggestion: Identifiable {
 /// Preview computation is serialized off the UI actor. Superseded tasks exit
 /// before normalization and cannot overwrite a newer draft's result.
 private actor DictionaryPreviewProcessor {
-    func normalize(_ text: String, document: DictionaryDocument, repairs: Bool) throws -> NormalizationResult {
+    func normalize(_ text: String, document: DictionaryDocument, repairs: Bool) throws -> (result: NormalizationResult, lint: [DictionaryIssue]) {
         try Task.checkCancellation()
-        return try TranscriptNormalizer.normalize(text, document: document, cleanup: true,
-                                                  suggestSimilar: true, suggestRepairs: repairs)
+        let lint = DictionaryLint.issues(in: document)
+        return (try TranscriptNormalizer.normalize(text, document: document, cleanup: true,
+                                                    suggestSimilar: true, suggestRepairs: repairs), lint)
     }
 }
 

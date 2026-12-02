@@ -34,6 +34,8 @@ struct LiveTranscriptCorrection {
     }
 
     /// Optimistic compare-and-save protects unsaved or external dictionary edits.
+    /// A replacement that already exists — as a canonical spelling or as a variant
+    /// of one — joins that entry instead of creating a conflicting one.
     func save(store: DictionaryStore = DictionaryStore()) async throws {
         let snapshot = try await store.load(createIfMissing: true)
         guard snapshot.warning == nil else { throw Failure.invalidDictionary }
@@ -41,17 +43,23 @@ struct LiveTranscriptCorrection {
         let originalKey = Self.key(original)
         let replacementKey = Self.key(replacement)
         guard originalKey != replacementKey else { throw Failure.sameTerm }
-        if let index = document.entries.firstIndex(where: { $0.enabled && Self.key($0.canonical) == replacementKey }) {
+        let target: String
+        if let index = document.entries.firstIndex(where: { $0.enabled && Self.key($0.canonical) == replacementKey })
+            ?? document.entries.firstIndex(where: { $0.enabled && $0.aliases.contains { Self.key($0) == replacementKey } }) {
+            // The selection already spells the term; there is nothing to teach.
+            guard originalKey != Self.key(document.entries[index].canonical) else { throw Failure.sameTerm }
             if !document.entries[index].aliases.contains(where: { Self.key($0) == originalKey }) {
                 document.entries[index].aliases.append(original)
             }
+            target = document.entries[index].canonical
         } else {
             document.entries.append(DictionaryEntry(id: UUID().uuidString, canonical: replacement, aliases: [original]))
+            target = replacement
         }
         try document.validate()
         let preview = try TranscriptNormalizer.normalize(source, document: document, cleanup: false)
         guard preview.edits.contains(where: {
-            $0.start == range.location && $0.length == range.length && $0.to == replacement
+            $0.start == range.location && $0.length == range.length && $0.to == target
         }) else { throw Failure.unmatchedSelection }
         _ = try await store.save(document, expected: snapshot.sourceData)
     }
@@ -66,10 +74,10 @@ struct LiveTranscriptCorrection {
         case invalidSelection, invalidDictionary, sameTerm, unmatchedSelection
         var errorDescription: String? {
             switch self {
-            case .invalidSelection: return "Select a word or phrase without surrounding whitespace and enter a replacement."
-            case .invalidDictionary: return "The dictionary is invalid or unreadable; it was not changed."
-            case .sameTerm: return "The selected text and replacement are equivalent for dictionary matching."
-            case .unmatchedSelection: return "Select complete words without punctuation; this rule cannot match the selected text."
+            case .invalidSelection: return L("live.correction.error.invalidSelection")
+            case .invalidDictionary: return L("live.correction.error.invalidDictionary")
+            case .sameTerm: return L("live.correction.error.sameTerm")
+            case .unmatchedSelection: return L("live.correction.error.unmatchedSelection")
             }
         }
     }

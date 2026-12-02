@@ -4,10 +4,24 @@ import Combine
 import Foundation
 import SpeechRuntimeCore
 
+/// Where the dictation audio comes from.
+enum AudioSource: String, CaseIterable, Identifiable {
+    case microphone, microphoneAndSystem, system
+    var id: String { rawValue }
+    var usesMicrophone: Bool { self != .system }
+    var usesSystem: Bool { self != .microphone }
+}
+
 /// A microphone client of the same authenticated streaming API used by `sr`.
 @MainActor
 final class LiveTranscriptionModel: ObservableObject {
     @Published private(set) var text = ""
+    /// Whether the shared dictionary is applied to this session, and how many
+    /// replacements it has made so far.
+    @Published private(set) var dictionaryEnabled = false
+    @Published private(set) var replacementCount = 0
+    /// Applied at once, also in the middle of a session.
+    @Published var audioSource: AudioSource { didSet { audioSourceChanged() } }
 
     /// Apply only if the selected source is still present after dictionary I/O.
     func applyCorrection(_ correction: LiveTranscriptCorrection) -> Bool {
@@ -22,27 +36,40 @@ final class LiveTranscriptionModel: ObservableObject {
     @Published private(set) var isStarting = false
 
     private var engine: AVAudioEngine?
-    private var capture: MicrophoneCapture?
+    private var capture: LiveAudioCapture?
+    private var systemCapture: SystemAudioCapture?
+    /// The last source whose inputs started; a failed switch returns to it.
+    private var appliedSource: AudioSource?
     private var task: Task<Void, Never>?
     private var generation = 0
     private var awaitingPermission = false
+
+    init() {
+        audioSource = AudioSource(rawValue: UserDefaults.standard.string(forKey: "liveAudioSource") ?? "") ?? .microphone
+    }
 
     func start(model: String, normalize: Bool) {
         guard !isStarting, !isRecording, !isStopping else { return }
         isStarting = true
         text = ""
+        dictionaryEnabled = normalize
+        replacementCount = 0
         errorMessage = nil
         warningMessage = nil
         generation += 1
         let currentGeneration = generation
-        awaitingPermission = true
+        awaitingPermission = audioSource.usesMicrophone
         task = Task { [weak self] in
             guard let self else { return }
             var client: RuntimeClient?
             var streamID: String?
             do {
-                guard await AVCaptureDevice.requestAccess(for: .audio) else {
-                    throw LiveCaptureError.message("Microphone access denied. Allow access in System Settings.")
+                // Microphone permission is asked only when the selected source uses it;
+                // macOS asks for system audio permission when that capture starts.
+                if audioSource.usesMicrophone {
+                    guard await AVCaptureDevice.requestAccess(for: .audio) else {
+                        throw LiveCaptureError.message(L("live.microphone.denied"))
+                    }
                 }
                 try Task.checkCancellation()
                 self.awaitingPermission = false
@@ -55,19 +82,12 @@ final class LiveTranscriptionModel: ObservableObject {
                 }
                 streamID = id
                 try Task.checkCancellation()
-                let engine = AVAudioEngine()
-                let input = engine.inputNode
-                let format = input.outputFormat(forBus: 0)
-                guard format.sampleRate > 0, format.channelCount > 0 else {
-                    throw LiveCaptureError.message("No microphone input is available.")
-                }
-                let capture = try MicrophoneCapture(format: format)
-                self.engine = engine
+                // One sink for the whole session: inputs attach to and detach from it
+                // when the source changes, so the stream to the service is not interrupted.
+                let capture = LiveAudioCapture(mode: audioSource)
                 self.capture = capture
-                input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
-                    capture.append(buffer)
-                }
-                try engine.start()
+                try await self.startAudioSources(capture)
+                try Task.checkCancellation()
                 self.isStarting = false
                 self.isRecording = true
                 var cursor = 0
@@ -93,6 +113,8 @@ final class LiveTranscriptionModel: ObservableObject {
                                     throw LiveCaptureError.message("Dictionary normalization returned an invalid response.")
                                 }
                                 result = normalized
+                                let edits = response["edits"] as? [[String: Any]] ?? []
+                                replacementCount += edits.filter { ($0["reason"] as? String) == "dictionary alias" }.count
                             } catch {
                                 if !self.text.isEmpty { self.text += " " }
                                 self.text += raw
@@ -123,10 +145,11 @@ final class LiveTranscriptionModel: ObservableObject {
                 }
             }
             guard self.generation == currentGeneration else { return }
-            self.engine?.inputNode.removeTap(onBus: 0)
-            self.engine?.stop()
-            self.engine = nil
+            self.stopMicrophone()
+            self.systemCapture?.stop()
+            self.systemCapture = nil
             self.capture = nil
+            self.appliedSource = nil
             if let client, let streamID { _ = try? await client.cancelStream(streamID) }
             self.isStarting = false
             self.awaitingPermission = false
@@ -153,56 +176,159 @@ final class LiveTranscriptionModel: ObservableObject {
         guard isRecording, !isStopping else { return }
         isStopping = true
         isRecording = false
+        stopMicrophone()
+        systemCapture?.stop()
+        systemCapture = nil
+        capture?.finish()
+    }
+
+    /// Starts the inputs the selected source still lacks before stopping the
+    /// others, so a failed switch never leaves the session without audio.
+    private func startAudioSources(_ capture: LiveAudioCapture) async throws {
+        if audioSource.usesMicrophone, engine == nil {
+            let engine = AVAudioEngine()
+            let input = engine.inputNode
+            let format = input.outputFormat(forBus: 0)
+            guard format.sampleRate > 0, format.channelCount > 0 else {
+                throw LiveCaptureError.message(L("live.microphone.missing"))
+            }
+            try capture.attachMicrophone(format: format)
+            input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+                capture.append(buffer)
+            }
+            do { try engine.start() } catch { input.removeTap(onBus: 0); throw error }
+            self.engine = engine
+        }
+        if audioSource.usesSystem, systemCapture == nil {
+            let system = SystemAudioCapture(handler: { capture.appendSystem($0) }, failure: { capture.fail($0) })
+            try await system.start()
+            systemCapture = system
+        }
+        capture.setMode(audioSource)
+        if !audioSource.usesMicrophone { stopMicrophone() }
+        if !audioSource.usesSystem { systemCapture?.stop(); systemCapture = nil }
+        appliedSource = audioSource
+    }
+
+    private func stopMicrophone() {
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
-        capture?.finish()
+    }
+
+    private func audioSourceChanged() {
+        UserDefaults.standard.set(audioSource.rawValue, forKey: "liveAudioSource")
+        guard isRecording, let capture else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.startAudioSources(capture)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.errorMessage = error.localizedDescription
+                // Keep transcribing from the inputs that already work.
+                if let previous = self.appliedSource, previous != self.audioSource { self.audioSource = previous }
+            }
+        }
     }
 }
 
-private enum LiveCaptureError: LocalizedError {
+enum LiveCaptureError: LocalizedError {
     case message(String)
     var errorDescription: String? { if case let .message(value) = self { return value }; return nil }
 }
 
-/// The audio callback is serial. A bounded stream avoids unlimited memory use if
-/// the daemon cannot keep up; overflow ends the session rather than losing audio.
-private final class MicrophoneCapture: @unchecked Sendable {
+/// One sink for the ASR stream. The microphone arrives in its hardware format
+/// and is converted here; system audio is already canonical. The mode decides
+/// what is forwarded. The audio callback is serial. A bounded stream avoids
+/// unlimited memory use if the daemon cannot keep up; overflow ends the session
+/// rather than losing audio.
+final class LiveAudioCapture: @unchecked Sendable {
     let samples: AsyncStream<[Float]>
     private let continuation: AsyncStream<[Float]>.Continuation
-    private let normalizer: AudioNormalizer
+    private var normalizer: AudioNormalizer?
     private let lock = NSLock()
     private var storedFailure: Error?
+    private var mode: AudioSource
+    /// Canonical system samples waiting for the next microphone chunk.
+    private var pendingSystem: [Float] = []
     var failure: Error? { lock.lock(); defer { lock.unlock() }; return storedFailure }
 
-    init(format: AVAudioFormat) throws {
-        normalizer = try AudioNormalizer(inputFormat: format)
+    init(mode: AudioSource) {
+        self.mode = mode
         var saved: AsyncStream<[Float]>.Continuation!
         samples = AsyncStream(bufferingPolicy: .bufferingOldest(128)) { saved = $0 }
         continuation = saved
     }
 
+    /// Creates the microphone converter once per session; the format must not change after.
+    func attachMicrophone(format: AVAudioFormat) throws {
+        lock.lock(); defer { lock.unlock() }
+        if normalizer == nil { normalizer = try AudioNormalizer(inputFormat: format) }
+    }
+
+    func setMode(_ value: AudioSource) {
+        lock.lock(); defer { lock.unlock() }
+        mode = value
+        pendingSystem.removeAll(keepingCapacity: true)
+    }
+
     func append(_ buffer: AVAudioPCMBuffer) {
         lock.lock(); defer { lock.unlock() }
-        guard storedFailure == nil else { return }
+        guard storedFailure == nil, let normalizer else { return }
         do {
-            let data = try normalizer.append(buffer)
-            if case .dropped = continuation.yield(data) {
-                storedFailure = LiveCaptureError.message("Transcription could not keep up with the microphone.")
-                continuation.finish()
+            let microphone = try normalizer.append(buffer)
+            switch mode {
+            case .microphone: yield(microphone)
+            case .microphoneAndSystem:
+                // Microphone chunks set the pace; system audio is drained alongside them.
+                // Halving keeps the sum in range when both sources are loud.
+                let shared = min(microphone.count, pendingSystem.count)
+                var mixed = microphone
+                for index in 0..<shared { mixed[index] = (microphone[index] + pendingSystem[index]) / 2 }
+                for index in shared..<microphone.count { mixed[index] = microphone[index] / 2 }
+                pendingSystem.removeFirst(shared)
+                yield(mixed)
+            case .system: break
             }
         } catch { storedFailure = error; continuation.finish() }
+    }
+
+    func appendSystem(_ data: [Float]) {
+        lock.lock(); defer { lock.unlock() }
+        guard storedFailure == nil, !data.isEmpty else { return }
+        switch mode {
+        case .system: yield(data)
+        case .microphoneAndSystem:
+            pendingSystem.append(contentsOf: data)
+            // The two sources run on different clocks; never lag behind by more than a second.
+            let limit = Int(AudioNormalizer.outputSampleRate)
+            if pendingSystem.count > limit { pendingSystem.removeFirst(pendingSystem.count - limit) }
+        case .microphone: break
+        }
+    }
+
+    func fail(_ error: Error) {
+        lock.lock(); defer { lock.unlock() }
+        guard storedFailure == nil else { return }
+        storedFailure = error
+        continuation.finish()
     }
 
     func finish() {
         lock.lock(); defer { lock.unlock() }
         do {
-            let tail = try normalizer.finish()
-            if !tail.isEmpty, case .dropped = continuation.yield(tail) {
-                storedFailure = LiveCaptureError.message("Transcription could not keep up with the microphone.")
-            }
+            if let tail = try normalizer?.finish(), !tail.isEmpty { yield(tail) }
         } catch { storedFailure = error }
         continuation.finish()
+    }
+
+    private func yield(_ data: [Float]) {
+        guard !data.isEmpty else { return }
+        if case .dropped = continuation.yield(data) {
+            storedFailure = LiveCaptureError.message(L("live.audio.overflow"))
+            continuation.finish()
+        }
     }
 }
 #endif

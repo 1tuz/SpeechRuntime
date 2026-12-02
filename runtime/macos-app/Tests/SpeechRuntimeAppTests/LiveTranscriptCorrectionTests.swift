@@ -27,6 +27,21 @@ final class LiveTranscriptCorrectionTests: XCTestCase {
         XCTAssertEqual(before.sourceData, after.sourceData)
     }
 
+    func testReplacementThatIsAnExistingVariantJoinsThatEntry() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = DictionaryStore(url: directory.appendingPathComponent("dictionary.json"))
+        try await LiveTranscriptCorrection(text: "кавка", range: NSRange(location: 0, length: 5), replacement: "Kafka").save(store: store)
+        // «кавка» already names Kafka, so the new spelling joins that entry instead of conflicting.
+        try await LiveTranscriptCorrection(text: "кафка", range: NSRange(location: 0, length: 5), replacement: "кавка").save(store: store)
+        let snapshot = try await store.load()
+        let entry = try XCTUnwrap(snapshot.document.entries.first { $0.canonical == "Kafka" })
+        XCTAssertEqual(entry.aliases, ["кавка", "кафка"])
+        XCTAssertFalse(snapshot.document.entries.contains { $0.canonical == "кавка" })
+        // The three starter entries plus the one created here.
+        XCTAssertEqual(snapshot.document.entries.count, 4)
+    }
+
     func testRejectsSubstringAndPunctuationThatCannotMatch() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

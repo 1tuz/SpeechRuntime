@@ -90,10 +90,15 @@ final class FinderDecoderTests: XCTestCase {
         let task = Task {
             try await FinderMediaDecoder.decodeWithFFmpeg(input, helper: helper) { _ in }
         }
-        for _ in 0..<100 where !FileManager.default.fileExists(atPath: ready.path) {
+        // A cold hosted runner can need several seconds to spawn python3. Only the
+        // cancellation bound below is what this test measures.
+        for _ in 0..<2_000 where !FileManager.default.fileExists(atPath: ready.path) {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "Unresponsive decoder helper did not start")
+        guard FileManager.default.fileExists(atPath: ready.path) else {
+            task.cancel()
+            return XCTFail("Unresponsive decoder helper did not start within 20 seconds")
+        }
         let start = Date()
         task.cancel()
         do {

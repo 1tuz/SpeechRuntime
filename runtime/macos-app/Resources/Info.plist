@@ -15,6 +15,7 @@
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Speech Runtime uses the microphone to transcribe your speech locally.</string>
+  <key>NSSystemAudioUsageDescription</key><string>Speech Runtime captures system audio only when you choose it as the dictation source, and transcribes it locally.</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>NSServices</key><array><dict>
     <key>NSMenuItem</key><dict><key>default</key><string>Transcribe with Speech Runtime</string></dict>

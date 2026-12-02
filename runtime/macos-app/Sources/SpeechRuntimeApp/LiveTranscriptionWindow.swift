@@ -16,11 +16,12 @@ final class LiveTranscriptionWindowController: NSObject, NSWindowDelegate {
             panel.orderFrontRegardless()
             return
         }
-        let panel = LiveTranscriptPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360),
+        let panel = LiveTranscriptPanel(contentRect: NSRect(x: 0, y: 0, width: 660, height: 360),
                                         styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
-        panel.minSize = NSSize(width: 340, height: 240)
+        // The header carries the audio source control next to the title.
+        panel.minSize = NSSize(width: 560, height: 240)
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        panel.maxSize = NSSize(width: max(340, visible.width - 32), height: max(240, visible.height - 32))
+        panel.maxSize = NSSize(width: max(560, visible.width - 32), height: max(240, visible.height - 32))
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -75,6 +76,15 @@ private struct LiveTranscriptView: View {
                     .help(L("live.close")).accessibilityLabel(L("live.close"))
                 Text(L("live.title")).font(.headline)
                     .gesture(WindowDragGesture())
+                // A segmented control with text labels is the system control for a few
+                // mutually exclusive modes; it changes the input at once.
+                Picker(L("live.source"), selection: $model.audioSource) {
+                    Text(L("live.source.microphone")).tag(AudioSource.microphone)
+                    Text(L("live.source.microphoneAndSystem")).tag(AudioSource.microphoneAndSystem)
+                    Text(L("live.source.system")).tag(AudioSource.system)
+                }
+                .pickerStyle(.segmented).controlSize(.small).fixedSize()
+                .help(L("live.source.help"))
                 Spacer()
                 Button {
                     NSPasteboard.general.clearContents()
@@ -122,6 +132,13 @@ private struct LiveTranscriptView: View {
                     .accessibilityHidden(true)
                 Text(L(model.isStopping ? "live.stopping" : model.isStarting ? "live.starting" : model.isRecording ? "live.recording" : "live.ready"))
                     .font(.caption).foregroundStyle(.secondary)
+                // The dictionary switch lives in the panel settings; the window only
+                // shows whether it is on and what it has done in this session.
+                Text(model.dictionaryEnabled
+                     ? String(format: L("live.dictionary.replacements"), model.replacementCount)
+                     : L("live.dictionary.off"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .help(L("live.dictionary.help"))
                 Spacer()
                 Button(model.isRecording || model.isStarting ? L("live.stop") : L("live.start")) {
                     if model.isRecording || model.isStarting { model.stop() } else { start() }
