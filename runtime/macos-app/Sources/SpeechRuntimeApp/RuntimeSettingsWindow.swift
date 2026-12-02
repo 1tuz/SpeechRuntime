@@ -108,7 +108,10 @@ private struct RuntimeSettingsView: View {
                     .help(L("appearance.animations.note"))
             }
             Section(L("settings.group.launch")) {
-                Toggle(L("permissions.login.title"), isOn: Binding(get: { model.loginEnabled }, set: model.setLogin))
+                // Closure, not a bare `model.setLogin` reference: a direct method
+                // reference loses its MainActor isolation and trips the SDK's
+                // "@isolated(any) @Sendable" conversion warning on the CI toolchain.
+                Toggle(L("permissions.login.title"), isOn: Binding(get: { model.loginEnabled }, set: { model.setLogin($0) }))
                     .help(L("permissions.login.note"))
                 if model.loginNeedsApproval { Button(L("permissions.openSettings"), action: model.openLoginSettings) }
                 Toggle(L("update.auto"), isOn: Binding(get: { model.autoUpdate }, set: { model.autoUpdate = $0 }))
