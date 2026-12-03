@@ -196,7 +196,9 @@ final class FinderQueueWindowController: NSObject {
 
     private func toggleExpanded() {
         expanded.toggle()
-        layout()
+        // SwiftUI applies the view's expanded state after this action returns.
+        // Measuring immediately uses the old content and clips the card.
+        DispatchQueue.main.async { [weak self] in self?.layout() }
     }
 
     /// Rebuilds the window frame from the SwiftUI ideal size: the top edge
