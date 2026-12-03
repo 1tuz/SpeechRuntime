@@ -107,6 +107,25 @@ public enum TranscriptNormalizer {
         }
     }
 
+    /// Keep the compiled lookup tables for repeated finals in one process.
+    /// Compare the full document: external edits may leave `revision` unchanged.
+    private final class RuleIndexCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var document: DictionaryDocument?
+        private var index: RuleIndex?
+
+        func index(for current: DictionaryDocument) throws -> RuleIndex {
+            lock.lock(); defer { lock.unlock() }
+            if document == current, let index { return index }
+            let built = try RuleIndex(current.entries.filter(\.enabled))
+            document = current
+            index = built
+            return built
+        }
+    }
+
+    private static let ruleIndexCache = RuleIndexCache()
+
     /// Several enabled entries claiming one relaxed form make it ambiguous.
     private static func unambiguous(_ bucket: [Rule]?) -> Rule? {
         guard let bucket, bucket.allSatisfy({ $0.entryID == bucket[0].entryID }) else { return nil }
@@ -227,7 +246,7 @@ public enum TranscriptNormalizer {
         guard allTokens.count <= maxTokens else { throw DictionaryError.invalid("transcript has too many tokens") }
         let protected = try protectedRanges(text, length: ns.length)
         let protectedTokens = allTokens.map { intersects($0.start..<$0.end, protected) }
-        let ruleIndex = try RuleIndex(document.entries.filter(\.enabled))
+        let ruleIndex = try ruleIndexCache.index(for: document)
 
         var edits: [TextEdit] = []
         var consumed = Set<Int>()

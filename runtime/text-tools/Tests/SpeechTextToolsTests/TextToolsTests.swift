@@ -3,6 +3,29 @@ import XCTest
 @testable import SpeechTextTools
 
 final class TextToolsTests: XCTestCase {
+    func testDictionaryAllowsMoreThanOneThousandTermsWithinBound() throws {
+        let entries = (0..<1_100).map { index in
+            DictionaryEntry(id: "term-\(index)", canonical: "Tool\(index)", aliases: [])
+        }
+        XCTAssertNoThrow(try DictionaryDocument(entries: entries).validate())
+        let overflow = (1...DictionaryDocument.maximumEntries).map { index in
+            DictionaryEntry(id: "extra-\(index)", canonical: "Extra\(index)", aliases: [])
+        }
+        XCTAssertThrowsError(try DictionaryDocument(entries: [entries[0]] + overflow).validate())
+    }
+
+    func testIndexRebuildsAfterSameRevisionContentChange() throws {
+        let before = DictionaryDocument(revision: 7, entries: [
+            .init(id: "fastapi", canonical: "FastAPI", aliases: ["фаст апи"]),
+        ])
+        let after = DictionaryDocument(revision: 7, entries: [
+            .init(id: "fastapi", canonical: "FastAPI", aliases: ["быстрый апи"]),
+        ])
+        XCTAssertEqual(try TranscriptNormalizer.normalize("фаст апи", document: before).text, "FastAPI")
+        XCTAssertEqual(try TranscriptNormalizer.normalize("фаст апи", document: after).text, "фаст апи")
+        XCTAssertEqual(try TranscriptNormalizer.normalize("быстрый апи", document: after).text, "FastAPI")
+    }
+
     func testExactAliasesPreserveMixedCaseAndReplaceTechnicalTerms() throws {
         let document = DictionaryDocument(entries: [
             .init(id: "helm", canonical: "Helm", aliases: ["хельм"]),

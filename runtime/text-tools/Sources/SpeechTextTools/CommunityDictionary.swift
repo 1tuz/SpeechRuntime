@@ -12,7 +12,7 @@ public struct CommunityDictionaryCache: Codable, Equatable, Sendable {
         self.enabled = enabled; self.etag = etag; self.document = document; self.checkedAt = checkedAt
     }
 
-    public static let maximumBytes = 1_048_576
+    public static let maximumBytes = DictionaryStore.maximumBytes
     public static var defaultURL: URL {
         DictionaryStore.defaultURL.deletingLastPathComponent().appendingPathComponent("community-dictionary-cache.json")
     }
@@ -42,7 +42,7 @@ public struct CommunityDictionaryCache: Codable, Equatable, Sendable {
 
     /// Local entries, including explicitly disabled entries, reserve their terms.
     /// A remote entry can never introduce fuzzy matching or override a local rule.
-    /// Respect the existing schema's 1000-term ceiling; do not silently raise it.
+    /// Respect the same bounded limits as the editable dictionary.
     public static func merged(local: DictionaryDocument, community: DictionaryDocument?) throws -> DictionaryDocument {
         try local.validate()
         guard let community else { return local }
@@ -67,7 +67,7 @@ public struct CommunityDictionaryCache: Codable, Equatable, Sendable {
             }
             guard !aliases.isEmpty else { continue }
             if let index = sameCanonical {
-                guard count + aliases.count <= 1000 else { continue }
+                guard count + aliases.count <= DictionaryDocument.maximumTerms else { continue }
                 // Do not turn a remote alias into a fuzzy suggestion via a
                 // personal rule whose fuzzy option is enabled. Keep such a
                 // rule completely local instead.
@@ -76,7 +76,8 @@ public struct CommunityDictionaryCache: Codable, Equatable, Sendable {
                 count += aliases.count; occupied.formUnion(seen)
                 continue
             }
-            guard count + aliases.count + 1 <= 1000, result.entries.count < 1000 else { continue }
+            guard count + aliases.count + 1 <= DictionaryDocument.maximumTerms,
+                  result.entries.count < DictionaryDocument.maximumEntries else { continue }
             var id = "community-" + entry.id
             if id.count > 64 || usedIDs.contains(id) {
                 // No random IDs: identical input produces identical output.

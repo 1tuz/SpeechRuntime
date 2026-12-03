@@ -43,7 +43,7 @@ reload and reapply the intended changes. Cooperating app instances use a file lo
 an unrelated editor that ignores it can still race the final filesystem rename.
 Close the external editor or finish its save before saving from the window.
 
-The file is bounded to 1 MiB, written atomically with owner-only permissions and
+The file is bounded to 4 MiB, written atomically with owner-only permissions and
 validated before use. File saving does not write recordings, models, or caches.
 Deletion of the dictionary disables its rules until a file is created again.
 The last-valid copy is in memory only; it is not a hidden permanent backup.
@@ -298,7 +298,7 @@ applies unchanged with a warning.
 `CommunityDictionaryCache.merged(local:community:)` keeps the personal document
 authoritative: personal rules (including disabled ones, which reserve their
 terms) always win, community aliases never enable fuzzy suggestions, the
-1000-term ceiling and deterministic IDs hold, and a community entry may only add
+5000-term ceiling and deterministic IDs hold, and a community entry may only add
 aliases to an existing personal canonical or arrive as a whole new entry. Unit
 tests: `CommunityDictionaryTests`.
 

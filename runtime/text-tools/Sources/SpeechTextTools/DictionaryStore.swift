@@ -6,6 +6,7 @@ import Glibc
 #endif
 
 public actor DictionaryStore {
+    public nonisolated static let maximumBytes = 4_194_304
     public nonisolated let url: URL
     public nonisolated static var defaultURL: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/SpeechRuntime/dictionary.json")
@@ -61,7 +62,7 @@ public actor DictionaryStore {
         try saved.validate()
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(saved)
-        guard data.count <= 1_048_576 else { throw DictionaryError.tooLarge }
+        guard data.count <= Self.maximumBytes else { throw DictionaryError.tooLarge }
         let dir = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let temp = dir.appendingPathComponent(".dictionary-\(UUID().uuidString).tmp")
@@ -104,13 +105,13 @@ public actor DictionaryStore {
         var st = stat()
         guard fstat(fd, &st) == 0 else { throw DictionaryError.io(String(cString: strerror(errno))) }
         guard (st.st_mode & S_IFMT) == S_IFREG else { throw DictionaryError.unsafeFile }
-        guard st.st_size <= 1_048_576 else { throw DictionaryError.tooLarge }
+        guard st.st_size <= Self.maximumBytes else { throw DictionaryError.tooLarge }
         var data = Data(), buffer = [UInt8](repeating: 0, count: 16_384)
         while true {
             let n = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
             if n == 0 { break }
             if n < 0 { if errno == EINTR { continue }; throw DictionaryError.io(String(cString: strerror(errno))) }
-            guard data.count + n <= 1_048_576 else { throw DictionaryError.tooLarge }
+            guard data.count + n <= Self.maximumBytes else { throw DictionaryError.tooLarge }
             data.append(contentsOf: buffer[0..<n])
         }
         return data

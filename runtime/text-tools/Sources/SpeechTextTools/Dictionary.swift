@@ -14,6 +14,8 @@ public struct DictionaryEntry: Codable, Equatable, Identifiable, Sendable {
 }
 
 public struct DictionaryDocument: Codable, Equatable, Sendable {
+    public static let maximumEntries = 5_000
+    public static let maximumTerms = 5_000
     public var version: Int
     public var revision: Int
     public var entries: [DictionaryEntry]
@@ -33,7 +35,7 @@ public struct DictionaryDocument: Codable, Equatable, Sendable {
     public func validate() throws {
         guard version == 1 else { throw DictionaryError.invalid("unsupported schema version \(version)") }
         guard revision >= 0 else { throw DictionaryError.invalid("revision must be non-negative") }
-        guard entries.count <= 1000 else { throw DictionaryError.invalid("at most 1000 entries are allowed") }
+        guard entries.count <= Self.maximumEntries else { throw DictionaryError.invalid("at most \(Self.maximumEntries) entries are allowed") }
         var ids = Set<String>()
         var terms: [String: (id: String, term: String)] = [:]
         var termCount = 0
@@ -45,7 +47,7 @@ public struct DictionaryDocument: Codable, Equatable, Sendable {
             }
             for term in [entry.canonical] + entry.aliases {
                 termCount += 1
-                guard termCount <= 1_000 else { throw DictionaryError.invalid("at most 1000 terms are allowed") }
+                guard termCount <= Self.maximumTerms else { throw DictionaryError.invalid("at most \(Self.maximumTerms) terms are allowed") }
                 if entry.enabled {
                     let key = Self.key(term)
                     guard !key.isEmpty else { throw DictionaryError.invalid("terms must contain a letter or digit") }
@@ -79,7 +81,7 @@ public enum DictionaryError: Error, LocalizedError {
         case .invalid(let s): return "Invalid dictionary: \(s)"
         case .changed: return "Dictionary changed since it was loaded; reload before saving."
         case .unsafeFile: return "Dictionary path must be a regular, non-symlink file."
-        case .tooLarge: return "Dictionary exceeds the 1 MiB limit."
+        case .tooLarge: return "Dictionary exceeds the 4 MiB limit."
         case .busy: return "Another dictionary operation is in progress."
         case .io(let s): return "Dictionary I/O failed: \(s)"
         }
