@@ -1,3 +1,5 @@
+<p align="center"><img src="Attach/hero.svg" alt="Speech Runtime — локальные речевые модели для ваших приложений" width="100%"></p>
+
 # Speech Runtime
 
 [English](README.md)
@@ -19,10 +21,16 @@ loopback API. Клиенты явно выбирают модель и опер�
 - Инференс выполняется локально. Интернет нужен установщику и для загрузки файлов
   моделей; аудиозапросы не отправляются в облако.
 
+## Интерфейс
+
+<p align="center"><img src="Attach/menu-status.png" alt="Управление Speech Runtime в строке меню" width="340"></p>
+
+В настройках можно управлять моделями и сравнивать их на одном аудиофайле. Файлы также можно отправлять на распознавание через Finder. Скриншот показывает более раннюю версию приложения.
+
 ## Текущая поддержка
 
-Основная модель приложения — GigaAM v3 e2e RNNT Q8_0 (`gigaam`), возвращённая
-из первоначального каталога. NVIDIA Parakeet Ultra Q8_0 также доступна.
+Основная модель приложения — GigaAM v4 E2E RNN-T Q8 (`gigaam-v4-rnnt`). Также доступны
+NVIDIA Parakeet Ultra Q8_0 и tinyasr EN/RU/UK INT4.
 Загрузки закреплены ревизией, размером и SHA-256. Демон можно настроить на
 другие модели, поддерживаемые воркером. Поддержка зависит от файла модели и
 выбранного вычислительного backend.
@@ -62,7 +70,7 @@ macOS](runtime/macos-app/README.md): обновление, дополнител�
 export PATH="$HOME/Applications/Speech Runtime.app/Contents/MacOS:$PATH"
 sr health
 sr models
-sr transcribe recording.wav --model gigaam --priority batch
+sr transcribe recording.wav --model gigaam-v4-rnnt --priority batch
 ```
 
 Другие приложения могут использовать локальный HTTP API по адресу

@@ -1,6 +1,6 @@
 <div align="center">
 
-# Speech Runtime
+<img src="Attach/hero.svg" alt="Speech Runtime — local speech models shared by your apps" width="100%">
 
 **One local speech service. One model installation. Every app can use it.**
 
@@ -10,14 +10,6 @@
 
 Speech Runtime runs speech models locally on macOS and makes them available to independent apps through a private API. Choose the model and operation in the client; the runtime manages model loading and isolated streaming sessions.
 
-<p align="center">
-  <img src="Attach/menu-status.png" alt="Speech Runtime menu app showing service status, selected model, compute backend, and memory use" width="320">
-  &nbsp;&nbsp;
-  <img src="Attach/model-settings.png" alt="Speech Runtime settings showing installed recognition models and model retention" width="560">
-</p>
-
-<p align="center"><sub>Control the local service from the menu bar and manage installed models in Settings.</sub></p>
-
 ## What you can do
 
 - Share one locally loaded speech model across independent client applications.
@@ -25,23 +17,36 @@ Speech Runtime runs speech models locally on macOS and makes them available to i
 - Use the native macOS app or the bundled `sr` command-line client.
 - Keep audio processing on the Mac. The installer and model manager use the network to download app and model files; audio requests are handled locally.
 - Normalize transcripts with a personal dictionary.
+- Transcribe audio files from Finder and compare installed models in Settings.
 
 Clients choose the model and operation explicitly. Unknown model names return an error instead of silently switching models. The runtime does not capture audio, choose a model based on speech content, or manage an application's transcript workflow.
 
-## Screenshots
+## App tour
 
-<table>
-  <tr>
-    <td align="center" width="50%"><img src="Attach/setup-permissions.png" alt="Setup wizard explaining separate microphone and system-audio permissions" width="100%"><br><sub>Setup explains microphone and system-audio permissions separately.</sub></td>
-    <td align="center" width="50%"><img src="Attach/live-dictation.png" alt="Live dictation window with audio-source controls and recording status" width="100%"><br><sub>Live dictation controls and recording status.</sub></td>
-  </tr>
-</table>
+### Menu bar
 
-The screenshots show real application interfaces. Available models and some labels may change between releases.
+Start the service and choose a model from the menu bar.
+
+<p align="center"><img src="Attach/menu-status.png" alt="Speech Runtime menu bar controls" width="340"></p>
+
+### Model settings
+
+Manage installed recognition models and model retention.
+
+<p align="center"><img src="Attach/model-settings.png" alt="Recognition model settings" width="760"></p>
+
+### Live dictation and setup
+
+Choose the audio source in the dictation window. The setup wizard explains microphone and system-audio permissions.
+
+<p align="center"><img src="Attach/live-dictation.png" alt="Live dictation window" width="700"></p>
+<p align="center"><img src="Attach/setup-permissions.png" alt="Audio permissions in setup" width="570"></p>
+
+Screenshots show earlier application versions; available models and labels may differ.
 
 ## Models and limits
 
-The app's primary model is GigaAM v4 E2E RNN-T Q8 (`gigaam-v4-rnnt`); NVIDIA Parakeet Ultra Q8_0 is also available. Downloads are pinned by revision, size, and SHA-256. The daemon can also be configured with additional models supported by its worker, depending on the model files and compute backend.
+The app's primary model is GigaAM v4 E2E RNN-T Q8 (`gigaam-v4-rnnt`); NVIDIA Parakeet Ultra Q8_0 and tinyasr EN/RU/UK INT4 are also available. Downloads are pinned by revision, size, and SHA-256. The daemon can also be configured with additional models supported by its worker, depending on the model files and compute backend.
 
 Streaming sessions return finalized utterances; interim hypotheses are not currently available. Some models provide token timestamps, which are not guaranteed to be word boundaries. GigaAM-v4 RNN-T does not expose word timestamps through this runtime.
 
@@ -66,7 +71,7 @@ The `sr` client is inside the app bundle. Add it to `PATH` if you want to use it
 export PATH="$HOME/Applications/Speech Runtime.app/Contents/MacOS:$PATH"
 sr health
 sr models
-sr transcribe recording.wav --model gigaam --priority batch
+sr transcribe recording.wav --model gigaam-v4-rnnt --priority batch
 sr features
 ```
 
