@@ -702,7 +702,7 @@ final class LiveTranscriptionModel: ObservableObject {
         UserDefaults.standard.set(audioSource.rawValue, forKey: "liveAudioSource")
         smartTurnAudioGeneration += 1
         guard !restoringAudioSource else { return }
-        guard isRecording, let capture else { return }
+        guard isRecording, capture != nil else { return }
         if sourceSwitchInFlight {
             if let target = sourceSwitchTarget, target != audioSource {
                 restoringAudioSource = true; audioSource = target; restoringAudioSource = false
@@ -740,7 +740,7 @@ final class LiveTranscriptionModel: ObservableObject {
                 try Task.checkCancellation()
                 try await self.ensureStreams(for: target)
                 try Task.checkCancellation()
-                guard self.generation == switchGeneration, self.isRecording else { return }
+                guard self.generation == switchGeneration, self.isRecording, let capture = self.capture else { return }
                 try await self.startAudioSources(capture)
                 if self.sourceSwitchError {
                     self.errorMessage = nil

@@ -161,7 +161,7 @@ extension MicrophoneDeviceCapture: AVCaptureAudioDataOutputSampleBufferDelegate 
         let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
             sampleBuffer,
             bufferListSizeNeededOut: nil,
-            bufferListOut: UnsafeMutableAudioBufferListPointer(list),
+            bufferListOut: list,
             bufferListSize: listByteCount,
             blockBufferAllocator: kCFAllocatorDefault,
             blockBufferMemoryAllocator: kCFAllocatorDefault,
@@ -171,7 +171,7 @@ extension MicrophoneDeviceCapture: AVCaptureAudioDataOutputSampleBufferDelegate 
         guard status == noErr else { return }
         // The list points into `blockBuffer`; keep it alive for the conversion.
         _ = withExtendedLifetime(blockBuffer) {
-            guard let converted = Self.convert(UnsafePointer(mutating: list), frames: frames,
+            guard let converted = Self.convert(UnsafePointer(list), frames: frames,
                                                 source: sourceFormat, target: target, cache: &converters) else {
                 failure(LiveCaptureError.message(L("live.mic.device.format")))
                 return
@@ -214,6 +214,20 @@ extension MicrophoneDeviceCapture: AVCaptureAudioDataOutputSampleBufferDelegate 
         guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(frames)) else {
             return nil
         }
+        guard let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(frames)) else {
+            return nil
+        }
+        input.frameLength = AVAudioFrameCount(frames)
+        let sourceBuffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list))
+        let inputBuffers = UnsafeMutableAudioBufferListPointer(input.mutableAudioBufferList)
+        guard sourceBuffers.count == inputBuffers.count else { return nil }
+        for index in sourceBuffers.indices {
+            let sourceBuffer = sourceBuffers[index]
+            let inputBuffer = inputBuffers[index]
+            guard let sourceData = sourceBuffer.mData, let inputData = inputBuffer.mData,
+                  sourceBuffer.mDataByteSize <= inputBuffer.mDataByteSize else { return nil }
+            memcpy(inputData, sourceData, Int(sourceBuffer.mDataByteSize))
+        }
         output.frameLength = 0
         var fed = false
         let status = converter.convert(to: output, error: nil) { _, inputStatus in
@@ -223,7 +237,7 @@ extension MicrophoneDeviceCapture: AVCaptureAudioDataOutputSampleBufferDelegate 
             }
             fed = true
             inputStatus.pointee = .haveData
-            return list
+            return input
         }
         guard status != .error, output.frameLength > 0 else { return nil }
         return output
