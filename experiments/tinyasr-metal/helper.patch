@@ -1,0 +1,12 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -12 +12 @@
+-tinyasr = { path = "../upstream" }
++tinyasr = { path = "..", features = ["gpu-experiment"] }
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -47,0 +48 @@
++    let started = std::time::Instant::now();
+@@ -48,0 +50,2 @@
++    let (attempts, successes) = tinyasr::gpu_counts();
++    eprintln!("tiny-gpu elapsed_ms={:.3} attempts={attempts} successes={successes}", started.elapsed().as_secs_f64() * 1000.0);

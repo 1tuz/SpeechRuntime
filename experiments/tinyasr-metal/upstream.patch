@@ -1,0 +1,59 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -13,0 +14 @@
++gpu-experiment = []
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -751,0 +752,19 @@
++#[cfg(all(feature = "std", feature = "gpu-experiment"))]
++static GPU_FIRST_LAYER: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
++#[cfg(all(feature = "std", feature = "gpu-experiment"))]
++static GPU_ATTEMPTS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
++#[cfg(all(feature = "std", feature = "gpu-experiment"))]
++static GPU_SUCCESSES: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
++
++#[cfg(all(feature = "std", feature = "gpu-experiment"))]
++#[allow(unsafe_code)]
++unsafe extern "C" {
++    fn tiny_gpu_forward(x: *mut f32, rows: usize) -> i32;
++}
++
++#[cfg(all(feature = "std", feature = "gpu-experiment"))]
++pub fn gpu_counts() -> (usize, usize) {
++    use core::sync::atomic::Ordering;
++    (GPU_ATTEMPTS.load(Ordering::Relaxed), GPU_SUCCESSES.load(Ordering::Relaxed))
++}
++
+@@ -752,0 +772 @@
++    #[allow(unsafe_code)]
+@@ -766 +786,23 @@
+-        self.ff1.add_to(x, t);
++        #[cfg(all(feature = "std", feature = "gpu-experiment"))]
++        let gpu_done = {
++            use core::sync::atomic::Ordering;
++            let enabled = std::env::var_os("TINY_GPU").is_some_and(|v| v == "1");
++            if enabled && t > 0 && x.len() == t * 192 {
++                let ptr = self as *const Layer as usize;
++                let _ = GPU_FIRST_LAYER.compare_exchange(0, ptr, Ordering::SeqCst, Ordering::SeqCst);
++                if GPU_FIRST_LAYER.load(Ordering::SeqCst) == ptr {
++                    GPU_ATTEMPTS.fetch_add(1, Ordering::Relaxed);
++                    // Work on a copy: even a partially failing accelerator cannot corrupt CPU fallback.
++                    let mut candidate = x.clone();
++                    let status = unsafe { tiny_gpu_forward(candidate.as_mut_ptr(), t) };
++                    if status == 0 {
++                        GPU_SUCCESSES.fetch_add(1, Ordering::Relaxed);
++                        *x = candidate;
++                        true
++                    } else { false }
++                } else { false }
++            } else { false }
++        };
++        #[cfg(not(all(feature = "std", feature = "gpu-experiment")))]
++        let gpu_done = false;
++        if !gpu_done { self.ff1.add_to(x, t); }
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -222,0 +223,3 @@
++
++#[cfg(all(feature = "std", feature = "gpu-experiment"))]
++pub fn gpu_counts() -> (usize, usize) { model::gpu_counts() }
