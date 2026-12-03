@@ -34,7 +34,7 @@ final class FinderNormalizationTests: XCTestCase {
         }
         XCTAssertTrue(normalizationFailed)
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("failed Raw.txt").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("failed Transcribed.txt").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("Transcribit.txt").path))
         let failedJob = FinderJob(id: UUID(), source: failedSource, model: "test", state: .failed)
         let failureSummary = FinderHUDMetrics.completionNotification(jobs: [failedJob])
         XCTAssertEqual(failureSummary.titleKey, "finder.notification.failed")
@@ -42,17 +42,12 @@ final class FinderNormalizationTests: XCTestCase {
 
         let collisionSource = directory.appendingPathComponent("collision.wav")
         try Data([2]).write(to: collisionSource)
-        let existingOutput = directory.appendingPathComponent("collision Transcribed.txt")
+        let existingOutput = directory.appendingPathComponent("Transcribit.txt")
         try Data("keep".utf8).write(to: existingOutput)
-        var collisionFailed = false
-        do {
-            _ = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: collisionSource, options: options) { _ in
-                FinderNormalizationResponse(text: "normalized", warnings: [])
-            }
-        } catch {
-            collisionFailed = true
+        let collisionResult = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: collisionSource, options: options) { _ in
+            FinderNormalizationResponse(text: "normalized", warnings: [])
         }
-        XCTAssertTrue(collisionFailed)
+        XCTAssertEqual(collisionResult.outputURL.lastPathComponent, "Transcribit 1.txt")
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("collision Raw.txt").path))
         XCTAssertEqual(try String(contentsOf: existingOutput, encoding: .utf8), "keep")
 
@@ -61,7 +56,7 @@ final class FinderNormalizationTests: XCTestCase {
         let successful = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: successSource, options: options) { _ in
             return FinderNormalizationResponse(text: "normalized text\n", warnings: ["Dictionary warning."])
         }
-        XCTAssertEqual(successful.outputURL.lastPathComponent, "success Transcribed.txt")
+        XCTAssertEqual(successful.outputURL.lastPathComponent, "Transcribit 2.txt")
         XCTAssertEqual(try String(contentsOf: successful.outputURL, encoding: .utf8), "normalized text\n")
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("success Raw.txt").path))
         XCTAssertEqual(successful.warnings, ["Dictionary warning."])

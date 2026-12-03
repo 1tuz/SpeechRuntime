@@ -221,7 +221,7 @@ each file; it does not mix or separately process additional tracks.
 Dictionary normalization is enabled by default on a new installation; a previously saved
 choice to turn it off is preserved, and the settings toggle remains available. With
 normalization disabled, the ASR transcript is saved beside its source as UTF-8
-`<source stem> Transcribed.txt`. With normalization enabled, the app verifies that the endpoint
+`Transcribit.txt` (or `Transcribit 1.txt`, `Transcribit 2.txt`, etc. if the name exists). With normalization enabled, the app verifies that the endpoint
 returns the matching `raw_text`, then saves only normalized `text` to that same output name. The
 output uses owner-only permissions and atomic no-overwrite creation. The media source is never
 changed. If normalization fails or the output path already exists, the job reports failure and

@@ -575,9 +575,7 @@ final class FinderTranscriptionQueue: ObservableObject {
         return data
     }
 
-    nonisolated static func writeTranscript(_ text: String, for source: URL, suffix: String = "Transcribed") throws -> URL {
-        let destination = source.deletingLastPathComponent()
-            .appendingPathComponent(source.deletingPathExtension().lastPathComponent + " \(suffix).txt")
+    nonisolated static func writeTranscript(_ text: String, for source: URL) throws -> URL {
         let temporary = source.deletingLastPathComponent().appendingPathComponent(".speech-runtime-\(UUID().uuidString).tmp")
         let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else { throw outputFailure(source: source, code: errno) }
@@ -598,12 +596,17 @@ final class FinderTranscriptionQueue: ObservableObject {
         }
         guard fsync(descriptor) == 0 else { throw outputFailure(source: source, code: errno) }
         try Task.checkCancellation()
-        guard renameatx_np(AT_FDCWD, temporary.path, AT_FDCWD, destination.path, UInt32(RENAME_EXCL)) == 0 else {
-            if errno == EEXIST { throw AppFailure(String(format: L("finder.error.collision"), destination.lastPathComponent)) }
-            throw outputFailure(source: source, code: errno)
+        var index = 0
+        while true {
+            let name = index == 0 ? "Transcribit.txt" : "Transcribit \(index).txt"
+            let destination = source.deletingLastPathComponent().appendingPathComponent(name)
+            if renameatx_np(AT_FDCWD, temporary.path, AT_FDCWD, destination.path, UInt32(RENAME_EXCL)) == 0 {
+                keepTemporary = false
+                return destination
+            }
+            guard errno == EEXIST else { throw outputFailure(source: source, code: errno) }
+            index += 1
         }
-        keepTemporary = false
-        return destination
     }
 
     private nonisolated static func outputFailure(source: URL, code: Int32) -> FinderOutputFailure {
