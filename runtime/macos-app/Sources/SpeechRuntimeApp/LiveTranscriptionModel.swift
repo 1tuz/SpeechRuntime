@@ -142,19 +142,17 @@ final class LiveTranscriptionModel: ObservableObject {
     private var streamModel: String?
     private var paragraphPauseMs: UInt64 = 2_000
     private var nemotronSessionEnabled = false
+    private var streamingSpeakerTimeline = StreamingSpeakerTimeline()
+    private var streamingDiarizationDone = false
+    private var streamingDiarizationActive = false
     private var systemRecordingPCM = Data()
     private var systemRecordingTooLong = false
     private static let maximumSystemRecordingBytes = 35 * 60 * 16_000 * MemoryLayout<Int16>.size
     private var streamIDs: [AudioTrack: String] = [:]
     private var streamCursors: [AudioTrack: Int] = [:]
     private var transcriptSources: Set<AudioTrack> = []
-    /// Per-track ends of the last inserted final and of the most recently pushed
-    /// audio, on the shared capture timeline. A broken converter timeline
-    /// (discontinuity, missing timestamps) marks the track so its finals fall
-    /// back to arrival order instead of inventing positions.
-    private var trackFinalEnd: [AudioTrack: TimeInterval] = [:]
-    private var trackHead: [AudioTrack: TimeInterval] = [:]
-    private var trackTimelineBroken: Set<AudioTrack> = []
+    /// Maps each stream's VAD sample offsets to the shared capture clock.
+    private var trackTimelines: [AudioTrack: AudioTimelineMap] = [:]
     private var segmentCounter = 0
     /// The last source whose inputs started; a failed switch returns to it.
     private var appliedSource: AudioSource?
@@ -262,12 +260,14 @@ final class LiveTranscriptionModel: ObservableObject {
         text = ""
         segments = []
         segmentCounter = 0
-        trackFinalEnd = [:]
-        trackHead = [:]
-        trackTimelineBroken = []
+        trackTimelines = [:]
         dictionaryEnabled = normalize
         self.paragraphPauseMs = paragraphPauseMs
-        nemotronSessionEnabled = nemotronEnabled && audioSource.usesSystem
+        // The user may switch to a system-audio source during this session.
+        nemotronSessionEnabled = nemotronEnabled
+        streamingSpeakerTimeline = StreamingSpeakerTimeline()
+        streamingDiarizationDone = false
+        streamingDiarizationActive = false
         systemRecordingPCM.removeAll(keepingCapacity: false)
         systemRecordingTooLong = false
         replacementCount = 0
@@ -318,7 +318,7 @@ final class LiveTranscriptionModel: ObservableObject {
                 self.resetSignalDiagnostics()
                 self.isStarting = false
                 self.isRecording = true
-                @MainActor func drain(_ track: AudioTrack, _ wait: Double, end: TimeInterval?) async throws -> Bool {
+                @MainActor func drain(_ track: AudioTrack, _ wait: Double) async throws -> Bool {
                     guard let id = self.streamIDs[track] else { return true }
                     let cursor = self.streamCursors[track, default: 0]
                     let response = try await api.events(stream: id, since: cursor, wait: wait)
@@ -337,6 +337,27 @@ final class LiveTranscriptionModel: ObservableObject {
                         if name == "error" || name == "cancelled" {
                             throw LiveCaptureError.message(data["message"] as? String ?? L("live.error.events"))
                         }
+                        if track == .system, name == "speaker_turn" {
+                            guard let speaker = data["speaker"] as? Int,
+                                  let start = data["start_ms"] as? Int,
+                                  let end = data["end_ms"] as? Int,
+                                  self.streamingSpeakerTimeline.append(speaker: speaker, startMs: start, endMs: end) else {
+                                self.warningMessage = String(format: L("live.nemotron.unavailable"), L("live.nemotron.invalidTiming"))
+                                continue
+                            }
+                            self.updateStreamingSpeakerLabels()
+                            continue
+                        }
+                        if track == .system, name == "diarization_done" {
+                            self.streamingDiarizationDone = true
+                            continue
+                        }
+                        if track == .system, name == "diarization_error" {
+                            self.streamingDiarizationDone = true
+                            self.streamingDiarizationActive = false
+                            self.warningMessage = String(format: L("live.nemotron.unavailable"), data["message"] as? String ?? L("live.error.events"))
+                            continue
+                        }
                         if name == "speech_start" { self.speechTracks.insert(track) }
                         if name == "speech_start" || name == "final" {
                             captureLog.info("Recognition event track=\(track.rawValue, privacy: .public) type=\(name, privacy: .public)")
@@ -349,7 +370,7 @@ final class LiveTranscriptionModel: ObservableObject {
                         self.speechTracks.insert(track)
                         // Publish the recognized text before optional remote formatting.
                         let segmentID = self.segmentCounter
-                        self.append(raw, rawText: raw, from: track, end: end, streamID: id,
+                        self.append(raw, rawText: raw, from: track, streamID: id,
                                     speechStartMs: data["speech_start_ms"] as? UInt64,
                                     lastVoiceMs: data["last_voice_ms"] as? UInt64,
                                     endReason: data["end_reason"] as? String,
@@ -420,7 +441,7 @@ final class LiveTranscriptionModel: ObservableObject {
                                 self.signalWarningShown = false
                             }
                             for track in AudioTrack.allCases where self.streamIDs[track] != nil {
-                                let ended = try await drain(track, 0, end: self.currentTimelineEnd(for: track))
+                                let ended = try await drain(track, 0)
                                 if ended, self.isRecording, !self.isStopping {
                                     throw LiveCaptureError.message(L("live.error.endedEarly"))
                                 }
@@ -441,6 +462,11 @@ final class LiveTranscriptionModel: ObservableObject {
                         throw LiveCaptureError.message(L("live.error.noStream"))
                     }
                     if !packet.samples.isEmpty {
+                        // Register before awaiting the response: the independent
+                        // poller can receive a final while this request is in flight.
+                        self.trackTimelines[packet.track, default: AudioTimelineMap()].append(
+                            startSample: self.sentSamples[packet.track, default: 0],
+                            count: packet.samples.count, captureTime: packet.captureTime)
                         let acknowledgement = try await api.streamAudio(stream: id, pcm: packet.samples)
                         guard acknowledgement["stream"] as? String == id,
                               let total = acknowledgement["samples"] as? Int,
@@ -454,16 +480,6 @@ final class LiveTranscriptionModel: ObservableObject {
                         if packet.track == .system, self.nemotronSessionEnabled {
                             self.appendSystemRecording(packet.samples)
                         }
-                    }
-                    // Advance the track's head on the shared capture timeline so a
-                    // final drained right after this push is placed where it was
-                    // spoken, not when the HTTP answer arrived.
-                    if let time = packet.captureTime {
-                        self.trackHead[packet.track] = time + Double(packet.samples.count) / 16_000
-                    } else {
-                        // No timestamp means the converter timeline broke; the
-                        // track's finals fall back to arrival order.
-                        self.trackTimelineBroken.insert(packet.track)
                     }
                     // Auto-completion is limited to microphone-only dictation. A pause
                     // in a meeting or system-audio track must not stop the whole session.
@@ -525,11 +541,15 @@ final class LiveTranscriptionModel: ObservableObject {
                 var ended = Set<AudioTrack>()
                 while ended.count < self.streamIDs.count && Date() < deadline {
                     for track in AudioTrack.allCases where self.streamIDs[track] != nil && !ended.contains(track) {
-                        if try await drain(track, 0.2, end: self.currentTimelineEnd(for: track)) { ended.insert(track) }
+                        if try await drain(track, 0.2) { ended.insert(track) }
                     }
                 }
                 guard ended.count == self.streamIDs.count else {
                     throw LiveCaptureError.message("Timed out waiting for the final transcript.")
+                }
+                if self.streamingDiarizationActive, !self.streamingDiarizationDone {
+                    self.streamingDiarizationActive = false
+                    self.warningMessage = L("live.nemotron.streamingUnavailable")
                 }
                 if self.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let stats = capture.signalSnapshot()
@@ -543,7 +563,8 @@ final class LiveTranscriptionModel: ObservableObject {
                         self.warningMessage = L("live.error.noFinal")
                     }
                 }
-                if self.nemotronSessionEnabled {
+                if self.nemotronSessionEnabled, !self.streamingDiarizationActive,
+                   !self.systemRecordingPCM.isEmpty || self.systemRecordingTooLong {
                     do {
                         let diarizationClient = try RuntimeClient.local(requestTimeout: 600, resourceTimeout: 900)
                         try await self.applyNemotronDiarization(using: diarizationClient)
@@ -825,30 +846,46 @@ final class LiveTranscriptionModel: ObservableObject {
         }
     }
 
-    /// Inserts a final in spoken order. Bounds come from the same track: the
-    /// start is where the previous final ended, the end is the head of pushed
-    /// audio when the answer was drained. Segments without a timeline keep
-    /// arrival order at the end; accepted corrections live inside their own
-    /// segment, so a late insertion never overwrites them.
-    private func append(_ value: String, rawText: String, from track: AudioTrack, end: TimeInterval?, streamID: String,
+    /// Uses each utterance's VAD offsets, not the current audio head when an
+    /// asynchronous final happens to arrive.
+    private func append(_ value: String, rawText: String, from track: AudioTrack, streamID: String,
                         speechStartMs: UInt64?, lastVoiceMs: UInt64?, endReason: String?, speakerID: String?) {
         guard !value.isEmpty else { return }
         transcriptSources.insert(track)
-        // A track's first timed final anchors at its end: the start on this track
-        // is unknown, but the end still orders it against other tracks.
-        let start = end == nil ? nil : (trackFinalEnd[track] ?? end)
+        let timeline = trackTimelines[track]
+        let start = speechStartMs.flatMap { timeline?.time(atMilliseconds: $0) }
+        let end = lastVoiceMs.flatMap { timeline?.time(atMilliseconds: $0) }
+        let liveSpeaker: String?
+        if track == .system, let first = speechStartMs, let last = lastVoiceMs,
+           first <= UInt64(Int.max), last <= UInt64(Int.max) {
+            liveSpeaker = streamingSpeakerTimeline.speakerID(startMs: Int(first), endMs: Int(last))
+        } else {
+            liveSpeaker = nil
+        }
         let segment = TranscriptSegment(id: segmentCounter, track: track, start: start, end: end,
                                         streamID: streamID, speechStartMs: speechStartMs,
                                         lastVoiceMs: lastVoiceMs, endReason: endReason,
-                                        speakerID: speakerID, rawText: rawText, text: value)
+                                        speakerID: liveSpeaker ?? speakerID, rawText: rawText, text: value)
         segmentCounter += 1
         segments.append(segment)
-        segments.sort {
-            let lhs = $0.start ?? .infinity, rhs = $1.start ?? .infinity
-            return lhs == rhs ? $0.id < $1.id : lhs < rhs
-        }
-        trackFinalEnd[track] = end
+        segments.sort(by: TranscriptSegment.spokenBefore)
         rebuildText()
+    }
+
+    /// Speaker events can follow a final transcript; update labels without
+    /// changing text corrections or the established spoken order.
+    private func updateStreamingSpeakerLabels() {
+        var changed = false
+        for index in segments.indices where segments[index].track == .system {
+            guard let first = segments[index].speechStartMs, let last = segments[index].lastVoiceMs,
+                  first <= UInt64(Int.max), last <= UInt64(Int.max),
+                  let speaker = streamingSpeakerTimeline.speakerID(startMs: Int(first), endMs: Int(last)) else { continue }
+            if segments[index].speakerID != speaker {
+                segments[index].speakerID = speaker
+                changed = true
+            }
+        }
+        if changed { rebuildText() }
     }
 
     private func label(for track: AudioTrack) -> String {
@@ -961,18 +998,13 @@ final class LiveTranscriptionModel: ObservableObject {
         text = joined
     }
 
-    /// End of the most recently pushed audio for the track, or nil when its
-    /// timeline is broken — finals then keep arrival order.
-    private func currentTimelineEnd(for track: AudioTrack) -> TimeInterval? {
-        trackTimelineBroken.contains(track) ? nil : trackHead[track]
-    }
-
     private func ensureStreams(for source: AudioSource) async throws {
         guard let api = streamAPI, let model = streamModel else {
             throw LiveCaptureError.message(L("live.error.noStream"))
         }
         for track in Self.tracks(for: source) where streamIDs[track] == nil {
-            let opened = try await api.openStream(model: model, config: ["source": track.sourceTag])
+            let config = ["source": track.sourceTag]
+            let opened = try await api.openStream(model: model, config: config)
             guard let id = opened["stream"] as? String, !id.isEmpty else {
                 throw LiveCaptureError.message("The service did not return a stream identifier.")
             }
@@ -1009,10 +1041,7 @@ enum MicrophoneProcessingMode: String, CaseIterable {
     case appleVoice
 }
 
-/// One final utterance with its approximate place on the shared capture
-/// timeline (seconds since the track's first timestamped buffer). Bounds are
-/// the previous and current final edges of the same track; both are nil when
-/// the timeline is unavailable.
+/// One final utterance with its VAD bounds mapped to the shared host clock.
 struct TranscriptSegment: Identifiable, Equatable {
     let id: Int
     let track: AudioTrack
@@ -1025,6 +1054,11 @@ struct TranscriptSegment: Identifiable, Equatable {
     var speakerID: String?
     let rawText: String
     var text: String
+
+    static func spokenBefore(_ lhs: TranscriptSegment, _ rhs: TranscriptSegment) -> Bool {
+        let left = lhs.start ?? .infinity, right = rhs.start ?? .infinity
+        return left == right ? lhs.id < rhs.id : left < right
+    }
 }
 
 enum AudioTrack: String, CaseIterable, Hashable, Sendable {

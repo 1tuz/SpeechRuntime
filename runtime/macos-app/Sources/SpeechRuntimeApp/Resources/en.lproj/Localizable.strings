@@ -375,7 +375,8 @@
 "finder.notification.summaryFailed" = "Transcription finished with problems · failed: %d, complete: %d";
 "finder.normalize.note" = "For dictation and file transcription: replaces terms using the shared dictionary.";
 "live.nemotron.title" = "Separate speakers (Nemotron)";
-"live.nemotron.help" = "Runs after recording ends; system audio only; retains up to 35 minutes in memory.";
+"live.nemotron.help" = "Labels speakers in system audio during recording when supported. Otherwise runs after stopping; retains up to 35 minutes in memory.";
+"live.nemotron.streamingUnavailable" = "Live speaker separation is unavailable; the recording will be processed after stopping.";
 "live.nemotron.speaker" = "Speaker %@";
 "live.nemotron.unavailable" = "Nemotron diarization failed: %@";
 "live.nemotron.tooLong" = "System audio exceeds the 35-minute Nemotron limit; transcript is preserved.";

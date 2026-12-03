@@ -421,7 +421,14 @@ modify the ASR worker or its idle-unload policy.
 
 The recording window can optionally run Nemotron after capture ends when system
 sound is selected, including alongside the microphone. Only the system track is
-sent to Nemotron; microphone segments remain separate. The system track is held
+sent to Nemotron; microphone segments remain separate. System audio is collected
+even when the session starts with the microphone and later switches to system audio,
+provided Nemotron was enabled at session start. Timed transcript segments use each
+track's VAD offsets mapped to capture time; segments without usable timestamps fall
+back to arrival order after timed segments. Live speaker identification is not yet
+implemented.
+
+The system track is held
 in memory for at most 35 minutes and released after processing. If the limit is
 exceeded, the component is unavailable, or processing fails, the transcript is
 preserved and a warning is shown. Speaker labels apply to whole VAD utterances;

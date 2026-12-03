@@ -104,6 +104,16 @@ pub struct SessionConfig {
     pub language: Option<String>,
     /// Client-defined channel tag echoed back in session events ("system" or "mic").
     pub source: Option<String>,
+    /// Trusted server-provided streaming diarization configuration.
+    pub diarization: Option<DiarizationConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DiarizationConfig {
+    pub model: String,
+    pub backend: String,
+    #[serde(default)]
+    pub lock_path: Option<String>,
 }
 
 impl Default for SessionConfig {
@@ -117,6 +127,7 @@ impl Default for SessionConfig {
             max_utterance_ms: 20_000,
             language: None,
             source: None,
+            diarization: None,
         }
     }
 }
@@ -147,6 +158,17 @@ impl Priority {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_session_decodes_explicit_streaming_diarization_configuration() {
+        let config: SessionConfig = serde_json::from_str(
+            r#"{"source":"system","diarization":{"model":"/models/nemotron.gguf","backend":"cpu","lock_path":"/models/nemotron.lock"}}"#,
+        ).unwrap();
+        let diarization = config.diarization.unwrap();
+        assert_eq!(diarization.model, "/models/nemotron.gguf");
+        assert_eq!(diarization.backend, "cpu");
+        assert_eq!(diarization.lock_path.as_deref(), Some("/models/nemotron.lock"));
+    }
 
     #[test]
     fn session_config_deserializes_source() {

@@ -10,6 +10,7 @@ pub struct SessionJobs {
     /// Engine job id -> cancel flag, for jobs not yet answered.
     jobs: HashMap<u64, Arc<AtomicBool>>,
     ending: bool,
+    diarization_pending: bool,
     /// Utterances submitted over the session's lifetime.
     submitted: u64,
     /// Jobs that came back `Failed` (or could not be submitted).
@@ -27,6 +28,7 @@ impl SessionJobs {
         Self {
             jobs: HashMap::new(),
             ending: false,
+            diarization_pending: false,
             submitted: 0,
             failed: 0,
         }
@@ -64,6 +66,9 @@ impl SessionJobs {
         self.ending
     }
 
+    pub fn start_diarization(&mut self) { self.diarization_pending = true; }
+    pub fn finish_diarization(&mut self) { self.diarization_pending = false; }
+
     pub fn pending(&self) -> u64 {
         self.jobs.len() as u64
     }
@@ -78,7 +83,7 @@ impl SessionJobs {
 
     /// True once the client ended the session and every job answered.
     pub fn should_end(&self) -> bool {
-        self.ending && self.jobs.is_empty()
+        self.ending && self.jobs.is_empty() && !self.diarization_pending
     }
 
     /// Flags every in-flight job as cancelled (session_cancel).
@@ -93,6 +98,16 @@ impl SessionJobs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diarization_must_complete_before_end() {
+        let mut jobs = SessionJobs::new();
+        jobs.start_diarization();
+        jobs.set_ending();
+        assert!(!jobs.should_end());
+        jobs.finish_diarization();
+        assert!(jobs.should_end());
+    }
 
     fn flag() -> Arc<AtomicBool> {
         Arc::new(AtomicBool::new(false))

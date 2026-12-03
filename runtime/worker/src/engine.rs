@@ -59,6 +59,9 @@ pub enum Response {
     },
     Failed { message: String },
     Cancelled,
+    SpeakerTurn { speaker: usize, start_ms: u64, end_ms: u64 },
+    DiarizationReady,
+    DiarizationDone { error: Option<String> },
 }
 
 #[derive(Debug, Clone)]
