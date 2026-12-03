@@ -2,6 +2,7 @@
 set -euo pipefail
 
 HELPER="${1:?usage: test-finder-decoder.sh /path/to/sr-media-decode}"
+HELPER="$(cd "$(dirname "$HELPER")" && pwd)/$(basename "$HELPER")"
 UI="$(cd "$(dirname "$0")/.." && pwd)"
 command -v ffmpeg >/dev/null || { echo 'Install FFmpeg locally to generate disposable format fixtures.' >&2; exit 2; }
 [[ -x "$HELPER" ]] || { echo "Finder decoder is not executable: $HELPER" >&2; exit 2; }
@@ -34,6 +35,12 @@ make_video mov mpeg4 aac
 make_video mkv mpeg4 aac
 make_video avi mpeg4 libmp3lame
 make_video webm libvpx libopus
+
+# The bundled CLI reads raw f32le from the helper for every input format.
+"$HELPER" -nostdin -v error -threads 1 -max_alloc 16777216 \
+  -i "$WORK/fixture.mkv" -map 0:a:0 -vn -sn -dn -ac 1 -ar 16000 \
+  -c:a pcm_f32le -f f32le "$WORK/decoded.f32le"
+[[ -s "$WORK/decoded.f32le" ]] || { echo 'Finder decoder produced no raw audio.' >&2; exit 1; }
 
 SPEECH_RUNTIME_FFMPEG_PATH="$HELPER" \
 SPEECH_RUNTIME_FIXTURE_DIRECTORY="$WORK" \

@@ -26,6 +26,7 @@ struct CLI {
             case "end": try await endStream(arguments)
             case "cancel": try await cancelStream(arguments)
             case "status": try await status()
+            case "diagnostics": print(try PerformanceCLI.run(arguments))
             case "dictionary": print(try await DictionaryCLI.run(arguments))
             case "help", "--help", "-h": usage()
             default:
@@ -55,6 +56,8 @@ struct CLI {
           stream <file.wav> --model <name> [--realtime N] [--language ru] [--config k=v]... [--json]
                                          feed a file as a live stream; prints finals with latencies
           status                         one-line machine-readable state for scripts
+          diagnostics <enable|disable|status|clear> [--directory path]
+                                         control performance metrics and show the latest snapshot
           dictionary [--file path]       inspect and edit the local shared spelling dictionary
           sessions                       active stream ids
           end <stream>                   flush trailing audio and wait for the final

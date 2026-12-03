@@ -37,7 +37,7 @@ CONFIGURE_ARGS=(
   --prefix="$INSTALL_PREFIX"
   --install-name-dir=@rpath
   --extra-cflags=-mmacosx-version-min=15.0
-  --extra-ldflags=-mmacosx-version-min=15.0
+  --extra-ldflags="-mmacosx-version-min=15.0 -Wl,-headerpad_max_install_names"
   --disable-gpl --disable-nonfree --disable-version3
   --disable-autodetect --disable-network --disable-doc --disable-debug
   --disable-everything --enable-small --enable-shared --disable-static
@@ -47,7 +47,7 @@ CONFIGURE_ARGS=(
   --enable-parser=aac,ac3,flac,mpegaudio,opus,vorbis
   --enable-demuxer=wav,aac,ac3,mp3,flac,ogg,opus,matroska,mov,avi,caf,aiff,asf,mpegps,mpegts,wv
   --enable-decoder=aac,ac3,eac3,alac,flac,mp2,mp3,opus,vorbis,wavpack,wmav1,wmav2,pcm_f32le,pcm_s16le,pcm_s24le,pcm_s32le,pcm_s16be,pcm_s24be,pcm_s32be,pcm_u8
-  --enable-protocol=file,pipe --enable-muxer=wav,f32le --enable-encoder=pcm_f32le
+  --enable-protocol=file,pipe --enable-muxer=wav,pcm_f32le --enable-encoder=pcm_f32le
 )
 (
   cd "$WORK/source"
@@ -71,8 +71,16 @@ done
 for binary in "$CONTENTS/MacOS/sr-media-decode" "$CONTENTS/Frameworks"/lib*.dylib; do
   [[ ! -L "$binary" ]] || continue
   while IFS= read -r dependency; do
-    [[ "$dependency" == "$WORK/install/lib/"* ]] || continue
-    install_name_tool -change "$dependency" "@rpath/$(basename "$dependency")" "$binary"
+    case "$dependency" in
+      @rpath/lib*.dylib) requested="${dependency#@rpath/}" ;;
+      "$INSTALL/lib/"*) requested="$(basename "$dependency")" ;;
+      *) continue ;;
+    esac
+    installed="$CONTENTS/Frameworks/$requested"
+    [[ -e "$installed" ]] || { echo "Missing bundled Finder decoder dependency: $dependency" >&2; exit 1; }
+    canonical="$(basename "$(realpath "$installed")")"
+    [[ "$dependency" == "@rpath/$canonical" ]] || \
+      install_name_tool -change "$dependency" "@rpath/$canonical" "$binary"
   done < <(otool -L "$binary" | awk 'NR > 1 { print $1 }')
 done
 
@@ -119,6 +127,8 @@ EOF
 HELPER="$CONTENTS/MacOS/sr-media-decode"
 "$HELPER" -version | grep -F "ffmpeg version ${VERSION}" >/dev/null \
   || { echo "Bundled Finder decoder does not report FFmpeg ${VERSION}." >&2; exit 1; }
+"$HELPER" -hide_banner -muxers | grep -Eq '^[[:space:]]*E[[:space:]]+f32le[[:space:]]' \
+  || { echo 'Bundled Finder decoder is missing the f32le muxer required by sr transcribe.' >&2; exit 1; }
 # `ffmpeg -L` prints "version 2.1 of the License" only for LGPL 2.1-or-later; GPL, LGPLv3 and nonfree builds name another version or text.
 "$HELPER" -L | grep -F 'version 2.1 of the License, or (at your option) any later version.' >/dev/null \
   || { echo 'Bundled Finder decoder is not under LGPL 2.1 or later.' >&2; exit 1; }
