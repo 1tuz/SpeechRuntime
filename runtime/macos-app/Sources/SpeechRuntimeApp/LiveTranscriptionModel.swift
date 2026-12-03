@@ -171,9 +171,8 @@ final class LiveTranscriptionModel: ObservableObject {
         }
         smartTurnEnabled = UserDefaults.standard.bool(forKey: "liveSmartTurnEnabled")
         nemotronEnabled = UserDefaults.standard.bool(forKey: "liveNemotronEnabled")
-        if let saved = UserDefaults.standard.string(forKey: "liveMicrophoneDeviceID") {
-            selectedMicrophoneDeviceID = saved
-        }
+        // Follow the current macOS input, including headsets connected later.
+        UserDefaults.standard.removeObject(forKey: "liveMicrophoneDeviceID")
         refreshMicrophoneDevices()
     }
 

@@ -123,9 +123,6 @@ private struct LiveTranscriptView: View {
                     .frame(width: 108, height: 22)
                     .disabled(model.isStarting || model.isStopping || model.sourceSwitchInFlight)
             }
-            if model.audioSource.usesMicrophone {
-                microphoneDeviceControls
-            }
             Divider()
             TranscriptTextView(text: model.text, correct: correctSelection, suggestRepairs: suggestRepairs)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
