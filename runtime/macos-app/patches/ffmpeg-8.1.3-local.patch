@@ -1,0 +1,58 @@
+--- a/configure
++++ b/configure
+@@ -6095,7 +6095,7 @@
+     darwin)
+         enabled ppc && add_asflags -force_cpusubtype_ALL
+         install_name_dir_default='$(SHLIBDIR)'
+-        SHFLAGS='-dynamiclib -Wl,-single_module -Wl,-install_name,$(INSTALL_NAME_DIR)/$(SLIBNAME_WITH_MAJOR),-current_version,$(LIBVERSION),-compatibility_version,$(LIBMAJOR)'
++        SHFLAGS='-dynamiclib -Wl,-install_name,$(INSTALL_NAME_DIR)/$(SLIBNAME_WITH_MAJOR),-current_version,$(LIBVERSION),-compatibility_version,$(LIBMAJOR)'
+         enabled x86_32 && append SHFLAGS -Wl,-read_only_relocs,suppress
+         strip="${strip} -x"
+         add_ldflags -Wl,-dynamic,-search_paths_first
+--- a/libavcodec/aac_ac3_parser.c
++++ b/libavcodec/aac_ac3_parser.c
+@@ -89,7 +89,7 @@
+     *poutbuf_size = buf_size;
+ 
+     if (got_frame) {
+-        int bit_rate;
++        int bit_rate = 0;
+ 
+         /* Due to backwards compatible HE-AAC the sample rate, channel count,
+            and total number of samples found in an AAC ADTS header are not
+--- a/libavformat/mov.c
++++ b/libavformat/mov.c
+@@ -1227,7 +1227,6 @@
+ {
+     int64_t end = av_sat_add64(avio_tell(pb), atom.size);
+     int version, flags;
+-    int ret;
+     AVStream *st;
+ 
+     if (c->fc->nb_streams < 1)
+@@ -1250,7 +1249,7 @@
+                 end - avio_tell(pb));
+         avio_seek(pb, end, SEEK_SET);
+     }
+-    return ret;
++    return 0;
+ }
+ 
+ static int mov_read_wfex(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+--- a/libavformat/rawdec.c
++++ b/libavformat/rawdec.c
+@@ -103,6 +103,7 @@
+     return 0;
+ }
+ 
++#if CONFIG_DATA_DEMUXER
+ static int raw_data_read_header(AVFormatContext *s)
+ {
+     AVStream *st = avformat_new_stream(s, NULL);
+@@ -113,6 +114,7 @@
+     st->start_time = 0;
+     return 0;
+ }
++#endif
+ 
+ /* Note: Do not forget to add new entries to the Makefile as well. */

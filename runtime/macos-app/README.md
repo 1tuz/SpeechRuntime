@@ -181,8 +181,9 @@ warning completion state.
 
 Audio is decoded with AVFoundation first (`AVAssetReader`, then `AVAudioFile`). Inputs that the
 native readers cannot open use the app's bundled FFmpeg 8.1.3 decoder. Its LGPL-only build has
-network, GPL, nonfree, FFplay, FFprobe, and unrelated codec support disabled. The exact source
-archive, SHA-256, LGPL text, and configure arguments are shipped under
+network, GPL, nonfree, FFplay, FFprobe, and unrelated codec support disabled. The pinned upstream
+source archive, its SHA-256, a small local patch, the build script, LGPL text, and configure
+arguments are shipped under
 `Contents/Resources/ThirdParty/FFmpeg/`. The decoder streams float PCM through bounded buffers;
 the shared `AudioNormalizer` performs resampling and mono conversion. ASR requests use batch
 priority and consecutive 30-second windows so they do not claim interactive priority.
@@ -375,8 +376,9 @@ No rerun of existing audio benchmarks is a prerequisite for this UI patch.
 - `scripts/test-finder-decoder.sh <path-to-sr-media-decode>` passed all 5 Finder decoder tests. Its 14 generated
   fixtures each passed both direct bundled-decoder decoding and the native-reader-then-fallback path. The
   cancellation test killed and reaped a child that ignored SIGTERM within 2.4 seconds.
-- `scripts/build-finder-decoder.sh` built FFmpeg 8.1.3 from the hash-pinned upstream archive as LGPL 2.1+
-  (GPL/nonfree/version 3 disabled). `vtool` confirmed the helper and every bundled library target arm64
+- On 2026-11-30, `scripts/build-finder-decoder.sh` built FFmpeg 8.1.3 from the hash-pinned upstream
+  archive as LGPL 2.1+ with GPL/nonfree/version 3 disabled, before the local patch was added.
+  `vtool` confirmed the helper and every bundled library target arm64
   macOS 15.0; the helper launched from a temporary `.app` with its bundled `@rpath` dylibs, and `otool -L`
   showed only bundled libraries and macOS system libraries. Execution was on macOS 27.2, not macOS 15.
 - `Info.plist`, the en/ru `ServicesMenu.strings`, and all three build/test shell scripts passed plist/shell syntax checks.
@@ -384,6 +386,14 @@ No rerun of existing audio benchmarks is a prerequisite for this UI patch.
   invocation, installation/relaunch, macOS TCC denial/regrant, notification prompt/delivery, external-volume
   output behavior, minimum macOS 15 behavior, actual ANE preparation, or long-duration memory measurement.
   The helper and Swift package builds do not establish those installed-app interactions.
+
+## Validation performed 2026-12-03
+
+- The local FFmpeg patch applied cleanly to the hash-verified 8.1.3 source archive.
+- Configured with the decoder's current options and compiled the changed `mov.o`, `rawdec.o`, and
+  `aac_ac3_parser.o`; all three compiled without warnings. The generated Darwin linker flags no longer
+  contain obsolete `-single_module`.
+- The complete patched FFmpeg decoder and DMG packaging were not rebuilt.
 
 Reproduce the decoder matrix after building the app helper with `scripts/build-finder-decoder.sh` (the build
 script expects an app-shaped destination with `Contents/MacOS` and `Contents/Resources`). The matrix script uses

@@ -79,11 +79,16 @@ installed only on an explicit user action; none is bundled with the application.
 
 ## Finder Services decoder
 
-The Finder Services decoder bundles unmodified FFmpeg 8.1.3 from the official
+The Finder Services decoder bundles FFmpeg 8.1.3 from the official
 `https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz` source archive (SHA-256
 `7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3`). It is
-built as an LGPL 2.1-or-later dynamically linked executable with GPL, nonfree,
+modified by `runtime/macos-app/patches/ffmpeg-8.1.3-local.patch` to fix an uninitialized MOV
+`chnl` return, compile the raw data-demuxer helper only when enabled, initialize a configuration-
+dependent parser value, and remove an obsolete Darwin linker option. It is built as an LGPL
+2.1-or-later dynamically linked executable with GPL, nonfree,
 version-3, network, FFplay, and FFprobe support disabled. It targets arm64 macOS 15.0,
-matching the app deployment floor. The exact source archive,
-LGPL text, and configure arguments ship under
-`Contents/Resources/ThirdParty/FFmpeg/`. See `scripts/build-finder-decoder.sh`.
+matching the app deployment floor. The exact upstream archive, patch, LGPL text, build script, and
+configure arguments ship under `Contents/Resources/ThirdParty/FFmpeg/` as corresponding source
+materials. To reproduce the bundled build, pass an app-shaped destination to the shipped build
+script; it uses the adjacent archive and patch without fetching different source. See
+`scripts/build-finder-decoder.sh`.

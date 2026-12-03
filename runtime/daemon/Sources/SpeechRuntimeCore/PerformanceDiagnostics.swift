@@ -74,7 +74,7 @@ public struct PerformanceStore: Sendable {
     public static let retentionDays = 7
     public static let rollingLimit = 100
     public let directory: URL
-    private let fm = FileManager.default
+    private var fm: FileManager { .default }
     private var controlURL: URL { directory.appendingPathComponent("control.json") }
     private var snapshotURL: URL { directory.appendingPathComponent("snapshot.json") }
     private var historyURL: URL { directory.appendingPathComponent("history.jsonl") }

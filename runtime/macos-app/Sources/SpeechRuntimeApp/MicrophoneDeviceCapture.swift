@@ -16,7 +16,7 @@ struct MicrophoneDeviceDescriptor: Identifiable, Hashable {
 enum MicrophoneDevices {
     static func available() -> (devices: [MicrophoneDeviceDescriptor], defaultID: String?) {
         let discovery = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.builtInMicrophone, .external],
+            deviceTypes: [.microphone, .external],
             mediaType: .audio,
             position: .unspecified
         )
@@ -46,7 +46,8 @@ enum MicrophoneDevices {
 /// main actor; every sample buffer is converted to non-interleaved Float32 with
 /// one `AVAudioConverter` per observed input format and forwarded on that queue,
 /// mirroring the engine tap's threading.
-final class MicrophoneDeviceCapture: NSObject {
+// AVCaptureSession and its converter state are confined to sessionQueue.
+final class MicrophoneDeviceCapture: NSObject, @unchecked Sendable {
     /// Reports the concrete input format before any sample is delivered, so the
     /// shared normalizer can be (re)built while nothing else holds it.
     private let attach: (AVAudioFormat) -> Void
@@ -170,7 +171,7 @@ extension MicrophoneDeviceCapture: AVCaptureAudioDataOutputSampleBufferDelegate 
         )
         guard status == noErr else { return }
         // The list points into `blockBuffer`; keep it alive for the conversion.
-        _ = withExtendedLifetime(blockBuffer) {
+        withExtendedLifetime(blockBuffer) {
             guard let converted = Self.convert(UnsafePointer(list), frames: frames,
                                                 source: sourceFormat, target: target, cache: &converters) else {
                 failure(LiveCaptureError.message(L("live.mic.device.format")))

@@ -742,10 +742,9 @@ final class LiveTranscriptionModel: ObservableObject {
                     forName: .AVAudioEngineConfigurationChange,
                     object: engine,
                     queue: .main
-                ) { [weak self, weak engine] _ in
-                    guard let engine else { return }
-                    Task { @MainActor [weak self, weak engine] in
-                        guard let self, let engine, self.engine === engine,
+                ) { [weak self, engineID = ObjectIdentifier(engine)] _ in
+                    Task { @MainActor [weak self, engineID] in
+                        guard let self, self.engine.map(ObjectIdentifier.init) == engineID,
                               self.audioSource.usesMicrophone, self.isRecording else { return }
                         // The default device can change while retaining the same format.
                         self.microphoneEngineNeedsRestart = true

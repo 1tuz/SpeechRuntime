@@ -159,24 +159,24 @@ final class MaintenanceDrainTests: XCTestCase {
         // then assert on the local. (An `XCTAssert(await ...)` does not compile.)
         var draining = false
         // Floor: 0 and negative values clamp to 1 s.
-        await gate.set(true, ttlSeconds: 0, now: now)
+        _ = await gate.set(true, ttlSeconds: 0, now: now)
         draining = await gate.isDraining(now: now)
         XCTAssertTrue(draining)
         draining = await gate.isDraining(now: now.advanced(by: .seconds(1)))
         XCTAssertFalse(draining)
-        await gate.set(true, ttlSeconds: -5, now: now)
+        _ = await gate.set(true, ttlSeconds: -5, now: now)
         draining = await gate.isDraining(now: now)
         XCTAssertTrue(draining)
         draining = await gate.isDraining(now: now.advanced(by: .seconds(1)))
         XCTAssertFalse(draining)
         // Ceiling: 99_999 clamps to 600 s.
-        await gate.set(true, ttlSeconds: 99_999, now: now)
+        _ = await gate.set(true, ttlSeconds: 99_999, now: now)
         draining = await gate.isDraining(now: now.advanced(by: .seconds(599)))
         XCTAssertTrue(draining)
         draining = await gate.isDraining(now: now.advanced(by: .seconds(600)))
         XCTAssertFalse(draining)
         // Absent ttl: the 120 s default.
-        await gate.set(true, ttlSeconds: nil, now: now)
+        _ = await gate.set(true, ttlSeconds: nil, now: now)
         draining = await gate.isDraining(now: now.advanced(by: .seconds(119)))
         XCTAssertTrue(draining)
         draining = await gate.isDraining(now: now.advanced(by: .seconds(120)))
@@ -185,10 +185,10 @@ final class MaintenanceDrainTests: XCTestCase {
         draining = await gate.isDraining(now: now)
         XCTAssertFalse(draining)
         // Clearing is immediate even with a long window armed.
-        await gate.set(true, ttlSeconds: 600, now: now)
+        _ = await gate.set(true, ttlSeconds: 600, now: now)
         draining = await gate.isDraining(now: now)
         XCTAssertTrue(draining)
-        await gate.set(false, ttlSeconds: nil, now: now)
+        _ = await gate.set(false, ttlSeconds: nil, now: now)
         draining = await gate.isDraining(now: now)
         XCTAssertFalse(draining)
     }

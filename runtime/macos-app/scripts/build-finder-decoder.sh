@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="${1:?usage: build-finder-decoder.sh /path/to/Speech Runtime.app}"
 VERSION=8.1.3
 SHA256=7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3
@@ -15,14 +16,23 @@ command -v xcrun >/dev/null || { echo 'Xcode command line tools are required to 
 command -v make >/dev/null || { echo 'make is required to build the Finder decoder.' >&2; exit 2; }
 [[ "$(uname -m)" == arm64 ]] || { echo 'The current app bundle targets Apple Silicon; build the Finder decoder on arm64.' >&2; exit 2; }
 
-ARCHIVE="$WORK/ffmpeg-${VERSION}.tar.xz"
-curl --fail --location --silent --show-error "$SOURCE_URL" -o "$ARCHIVE"
+ARCHIVE="$HERE/ffmpeg-${VERSION}.tar.xz"
+if [[ ! -f "$ARCHIVE" ]]; then
+  ARCHIVE="$WORK/ffmpeg-${VERSION}.tar.xz"
+  curl --fail --location --silent --show-error "$SOURCE_URL" -o "$ARCHIVE"
+fi
 ACTUAL="$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')"
 [[ "$ACTUAL" == "$SHA256" ]] || { echo "FFmpeg source SHA-256 mismatch: $ACTUAL" >&2; exit 1; }
 
 mkdir "$WORK/source" "$WORK/stage"
 mkdir -p "$CONTENTS/Frameworks" "$CONTENTS/Resources/ThirdParty/FFmpeg"
 tar -xf "$ARCHIVE" -C "$WORK/source" --strip-components=1
+PATCH_FILE="$HERE/ffmpeg-${VERSION}-local.patch"
+if [[ ! -f "$PATCH_FILE" ]]; then
+  PATCH_FILE="$HERE/../patches/ffmpeg-${VERSION}-local.patch"
+fi
+[[ -f "$PATCH_FILE" ]] || { echo "Missing local FFmpeg patch: $PATCH_FILE" >&2; exit 1; }
+patch --directory "$WORK/source" --strip=1 --forward --batch < "$PATCH_FILE"
 CONFIGURE_ARGS=(
   --prefix="$INSTALL_PREFIX"
   --install-name-dir=@rpath
@@ -79,14 +89,26 @@ if grep -E '^[[:space:]]+(/opt/|/usr/local/|/Users/|/tmp/)' "$WORK/dependencies.
   exit 1
 fi
 
-cp "$ARCHIVE" "$CONTENTS/Resources/ThirdParty/FFmpeg/ffmpeg-${VERSION}.tar.xz"
+PACKAGED_ARCHIVE="$CONTENTS/Resources/ThirdParty/FFmpeg/ffmpeg-${VERSION}.tar.xz"
+PACKAGED_ARCHIVE="$(cd "$(dirname "$PACKAGED_ARCHIVE")" && pwd)/$(basename "$PACKAGED_ARCHIVE")"
+if [[ "$(cd "$(dirname "$ARCHIVE")" && pwd)/$(basename "$ARCHIVE")" != "$PACKAGED_ARCHIVE" ]]; then
+  cp "$ARCHIVE" "$PACKAGED_ARCHIVE"
+fi
 cp "$WORK/source/COPYING.LGPLv2.1" "$CONTENTS/Resources/ThirdParty/FFmpeg/"
+cp "$PATCH_FILE" "$CONTENTS/Resources/ThirdParty/FFmpeg/ffmpeg-${VERSION}-local.patch"
+cp "$HERE/build-finder-decoder.sh" "$CONTENTS/Resources/ThirdParty/FFmpeg/"
 cat > "$CONTENTS/Resources/ThirdParty/FFmpeg/BUILD.txt" <<EOF
 FFmpeg ${VERSION}; upstream: ${SOURCE_URL}
 Source archive SHA-256: ${SHA256}
+The upstream source is modified by ffmpeg-${VERSION}-local.patch, also shipped here.
+The patch fixes an uninitialized return in MOV chnl handling, limits the data-demuxer
+helper to builds that include that demuxer, initializes a configuration-dependent parser
+value before use, and removes obsolete -single_module from macOS linker flags.
+Modification date: 2026-12-03.
 License: LGPL 2.1 or later (GPL and nonfree code disabled; version 3 disabled).
 Mach-O minimum OS: macOS 15.0 (arm64).
-The exact unmodified source archive is packaged beside this file.
+The original source archive, local patch, LGPL license text, and build script are
+packaged beside this file as the corresponding source materials and build instructions.
 
 Configure arguments:
 $(printf '  %q\n' "${CONFIGURE_ARGS[@]}")

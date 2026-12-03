@@ -253,7 +253,7 @@ jobs:
       # the release next to it by the same atomic `gh release create` below.
       - name: Download helper archive (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: sr-tinyasr-arm64
           path: dist
