@@ -117,6 +117,12 @@ private struct LiveTranscriptView: View {
                     .disabled(model.text.isEmpty)
                     .help(L(copied ? "live.copied" : "live.copy"))
                     .accessibilityLabel(L(copied ? "live.copied" : "live.copy"))
+                    .contextMenu {
+                        Button(L("live.copyRaw")) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(model.rawText, forType: .string)
+                        }.disabled(model.rawText.isEmpty)
+                    }
             }
             .overlay {
                 AudioSourceControl(selection: $model.audioSource)
@@ -285,8 +291,17 @@ private struct LiveTranscriptView: View {
         dialog.addButton(withTitle: L("cancel"))
         let field = NSTextField(string: selected)
         field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
-        dialog.accessoryView = field
+        let community = CommunityDictionaryService.shared
+        let share = NSButton(checkboxWithTitle: L("community.sharePair"), target: nil, action: nil)
+        share.state = .off
+        if community.sharing {
+            let stack = NSStackView(views: [field, share])
+            stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
+            field.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
+            dialog.accessoryView = stack
+        } else { dialog.accessoryView = field }
         guard dialog.runModal() == .alertFirstButtonReturn else { return }
+        let publishPair = community.sharing && share.state == .on
         do {
             let correction = try LiveTranscriptCorrection(text: snapshot, range: range, replacement: field.stringValue)
             correctionError = nil
@@ -295,6 +310,10 @@ private struct LiveTranscriptView: View {
                     try await correction.save()
                     if !model.applyCorrection(correction) {
                         correctionError = L("live.correction.changed")
+                    }
+                    if publishPair {
+                        do { try community.enqueue(source: correction.original, target: correction.replacement) }
+                        catch { correctionError = L("community.error.queue") }
                     }
                 } catch { correctionError = error.localizedDescription }
             }

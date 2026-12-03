@@ -162,12 +162,13 @@ impl Worker {
                     .iter()
                     .map(|(name, m)| {
                         let (done, failed, uptime) = m.counters();
-                        let (hi, _lo) = m.depth();
+                        let (hi, lo) = m.depth();
                         json!({
                             "model": name,
                             "loaded": m.is_loaded(),
                             "device": m.device(),
                             "queued_interactive": hi,
+                            "queued_batch": lo,
                             "inflight": m.inflight(),
                             "done": done,
                             "failed": failed,

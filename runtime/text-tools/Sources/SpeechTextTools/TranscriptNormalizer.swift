@@ -43,8 +43,13 @@ public struct NormalizationResult: Codable, Sendable {
 /// 2. the same words with different separators: spaces and hyphens are
 ///    interchangeable, so «демон-сет», «демон сет» and «демонсет» are one variant;
 /// 3. for a single word that already mixes Latin and Cyrillic letters only, the
-///    same with the Cyrillic letters transliterated, so «Aйдл» equals «Айдл».
-/// Steps 2 and 3 replace nothing when two entries claim the same form.
+///    same with the Cyrillic letters transliterated, so «Aйдл» equals «Айдл»;
+/// 4. the phrase with one conservative Russian case ending stripped from every
+///    Cyrillic word (plus a trailing soft sign dropped on both sides), so
+///    «хельмом» matches «хельм» and «кубом контролем» matches «куб контрол».
+///    One ending per word, Cyrillic words of at least four letters only, and at
+///    least three letters must remain. Steps 2-4 replace nothing when two
+///    entries claim the same form.
 public enum TranscriptNormalizer {
     private struct Token { let value: String; let start: Int; let end: Int }
     private struct Rule { let canonical: String; let entryID: String }
@@ -64,6 +69,7 @@ public enum TranscriptNormalizer {
         var fuzzy: [String: FuzzyTarget] = [:]
         var bySeparators: [String: [Rule]] = [:]
         var byScript: [String: [Rule]] = [:]
+        var byStem: [String: [Rule]] = [:]
 
         init(_ entries: [DictionaryEntry]) throws {
             for entry in entries {
@@ -77,6 +83,7 @@ public enum TranscriptNormalizer {
                     if entry.suggestSimilar && !key.contains(" ") { fuzzy[key] = FuzzyTarget(canonical: entry.canonical, entryID: entry.id) }
                     bySeparators[TranscriptNormalizer.relaxedKey(source), default: []].append(rule)
                     byScript[TranscriptNormalizer.scriptKey(source), default: []].append(rule)
+                    byStem[TranscriptNormalizer.stemKey(source), default: []].append(rule)
                 }
             }
         }
@@ -91,6 +98,12 @@ public enum TranscriptNormalizer {
                 return TranscriptNormalizer.unambiguous(byScript[TranscriptNormalizer.scriptKey(phrase)])
             }
             return nil
+        }
+
+        /// Last-resort lookup for Russian case forms. Runs only when the exact,
+        /// separator and transliteration lookups all missed.
+        func stemRule(for phrase: String) -> Rule? {
+            TranscriptNormalizer.unambiguous(byStem[TranscriptNormalizer.stemKey(phrase)])
         }
     }
 
@@ -127,6 +140,52 @@ public enum TranscriptNormalizer {
             else { result.append(scalar) }
         }
         return String(result)
+    }
+
+    /// Russian case endings, longest first. Only one is ever stripped, only
+    /// whole endings match, and a short stem is never produced: the constraints
+    /// below keep function words («нет», «как», «или») and two-letter stems out.
+    private static let caseEndings = [
+        "ами", "ями", "ого", "его", "ому", "ему", "ыми", "ими",
+        "ья", "ье", "ью", "ой", "ей", "ом", "ем", "ам", "ям", "ах", "ях",
+        "ую", "ые", "ие", "ый", "ий", "ая", "яя", "ое", "ее", "ых", "их",
+        "а", "я", "ы", "и", "у", "ю", "е", "о", "ь",
+    ]
+
+    private static func isCyrillicWord(_ word: String) -> Bool {
+        !word.isEmpty && word.unicodeScalars.allSatisfy { scalar in
+            (0x0410...0x044F).contains(scalar.value) || (0x0450...0x045F).contains(scalar.value)
+                || (0x0400...0x040F).contains(scalar.value) || (0x0460...0x052F).contains(scalar.value)
+        }
+    }
+
+    /// One conservative ending strip per Cyrillic word. Words shorter than four
+    /// letters, mixed-script words and anything leaving fewer than three letters
+    /// stay untouched, so ordinary short Russian words are never reshaped. A
+    /// trailing soft sign is dropped afterwards on both sides, so oblique forms
+    /// of soft-sign nouns stem to the same key as their base form
+    /// («модели» -> «модель» -> «модел», «модель» -> «модел»).
+    private static func stemmedWord(_ word: String) -> String {
+        let folded = word.replacingOccurrences(of: "ё", with: "е")
+        guard isCyrillicWord(folded), folded.count >= 4 else { return folded }
+        var stem = folded
+        for ending in caseEndings where stem.hasSuffix(ending) && stem.count - ending.count >= 3 {
+            stem = String(stem.dropLast(ending.count))
+            break
+        }
+        if stem.count >= 4, stem.hasSuffix("ь") { stem = String(stem.dropLast(1)) }
+        return stem
+    }
+
+    /// `relaxedKey` semantics (case, ё/е, spaces and hyphens ignored) plus the
+    /// ending strip above per word. Both dictionary terms and candidate phrases
+    /// go through the same function, so a match always compares like with like;
+    /// a Cyrillic key never equals a Latin one because nothing transliterates.
+    static func stemKey(_ value: String) -> String {
+        DictionaryDocument.key(value)
+            .split(whereSeparator: { $0.isWhitespace || $0 == "-" })
+            .map { stemmedWord(String($0)) }
+            .joined()
     }
 
     private static func mixesScripts(_ value: String) -> Bool {
@@ -184,7 +243,11 @@ public enum TranscriptNormalizer {
                         if between.isEmpty || between.contains(where: { !$0.isWhitespace || $0.isNewline }) { break }
                     }
                     let phrase = ns.substring(with: NSRange(location: allTokens[i].start, length: allTokens[j].end - allTokens[i].start))
+                    // The stem lookup participates like the other tiers, so the
+                    // longest phrase still wins; it only fills the gaps where
+                    // exact, separator and transliteration keys all missed.
                     if let rule = ruleIndex.rule(for: phrase, singleToken: j == i) { best = (j, rule, phrase) }
+                    else if let rule = ruleIndex.stemRule(for: phrase) { best = (j, rule, phrase) }
                 }
                 if let (j, rule, phrase) = best {
                     let start = allTokens[i].start, end = allTokens[j].end

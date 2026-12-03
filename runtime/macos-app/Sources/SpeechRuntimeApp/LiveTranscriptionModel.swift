@@ -20,6 +20,8 @@ enum AudioSource: String, CaseIterable, Identifiable {
 @MainActor
 final class LiveTranscriptionModel: ObservableObject {
     @Published private(set) var text = ""
+    /// Original recognizer output is independent of corrections and labels.
+    var rawText: String { segments.map(\.rawText).joined(separator: "\n") }
     /// Finals in spoken order; `text` is their rendered join. Late ASR answers
     /// slot in by capture time instead of the order responses arrived.
     @Published private(set) var segments: [TranscriptSegment] = []
@@ -368,6 +370,13 @@ final class LiveTranscriptionModel: ObservableObject {
                         }
                         guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
                         self.speechTracks.insert(track)
+                        // Measure suspicious short turns without dropping genuine English.
+                        let diagnostic = TranscriptFormattingSegment(rawText: raw, source: track.sourceTag,
+                            streamID: id, speechStartMs: data["speech_start_ms"] as? UInt64,
+                            lastVoiceMs: data["last_voice_ms"] as? UInt64)
+                        if TranscriptPresentation.isShortLatinTurn(diagnostic) {
+                            captureLog.info("Short Latin ASR final track=\(track.rawValue, privacy: .public); retained verbatim")
+                        }
                         // Publish the recognized text before optional remote formatting.
                         let segmentID = self.segmentCounter
                         self.append(raw, rawText: raw, from: track, streamID: id,
@@ -894,6 +903,16 @@ final class LiveTranscriptionModel: ObservableObject {
 
     private func renderedSegment(at index: Int) -> String {
         let segment = segments[index]
+        func metadata(_ value: TranscriptSegment) -> TranscriptFormattingSegment {
+            .init(rawText: value.rawText, source: value.track.sourceTag,
+                  streamID: value.streamID, speechStartMs: value.speechStartMs,
+                  lastVoiceMs: value.lastVoiceMs, endReason: value.endReason, speakerID: value.speakerID)
+        }
+        let previous = index > 0 ? metadata(segments[index - 1]) : nil
+        let separator = index > 0 ? separatorBetween(index - 1, index) : ""
+        guard TranscriptPresentation.needsLabel(previous: previous, current: metadata(segment), separator: separator) else {
+            return segment.text
+        }
         if segment.track == .system, let speakerID = segment.speakerID,
            speakerID.hasPrefix("remote:") {
             let number = String(speakerID.dropFirst("remote:".count))

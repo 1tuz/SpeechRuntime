@@ -46,6 +46,20 @@ final class AppModel: ObservableObject {
     }
     @Published private(set) var prewarming = false
     // Update state: availability banner, install progress, in-flight check.
+    var updateAvailability: UpdateAvailability {
+        UpdateAvailability.evaluate(busy: busy || updating, running: running,
+                                    snapshot: snapshot, prewarming: prewarming)
+    }
+    var canInstallUpdate: Bool { updateAvailability == .ready }
+    var updateBlockReason: String? {
+        switch updateAvailability {
+        case .ready: return nil
+        case .busy: return L("update.block.busy")
+        case .activeSession: return L("update.error.activeSession")
+        case .modelResident: return L("update.block.model")
+        case .unknownHealth: return L("update.block.unknownHealth")
+        }
+    }
     @Published private(set) var updateAvailableVersion: String?
     @Published private(set) var updateMessage: String?
     @Published private(set) var updating = false
@@ -90,6 +104,7 @@ final class AppModel: ObservableObject {
         refreshLogin()
         beginMonitoring()
         autoUpdateCheck()
+        CommunityDictionaryService.shared.start()
         Task {
             await refresh()
             if desiredEnabled && !running { enable() }
@@ -133,21 +148,25 @@ final class AppModel: ObservableObject {
 
     /// Installs the pending update: download + verify + replace, then relaunch.
     func installUpdate() {
-        guard !updating, let tag = updateAvailableVersion else { return }
+        guard canInstallUpdate, let tag = updateAvailableVersion else {
+            updateMessage = updateBlockReason
+            return
+        }
         updating = true
         updateProgress = nil
         updateMessage = nil
         updateTask = Task { [weak self] in
             do {
+                guard let self else { return }
+                try await self.checkUpdatePreflight(allowResident: false)
                 let release = try await UpdateChecker.latestRelease()
                 guard release.tag_name == tag else { throw AppFailure(L("update.error.network")) }
                 try await UpdateChecker.install(from: release, progress: { [weak self] progress in
                     Task { @MainActor in self?.updateProgress = progress }
                 }, beforeReplace: { [weak self] in
                     guard let self else { throw CancellationError() }
-                    try await self.stopOwnedServiceForUpdate()
+                    try await self.stopOwnedServiceForUpdate(allowResident: false)
                 })
-                guard let self else { return }
                 self.updating = false
                 self.updateAvailableVersion = nil
                 self.updateProgress = nil
@@ -164,22 +183,111 @@ final class AppModel: ObservableObject {
     }
     private var updateTask: Task<Void, Never>?
 
-    private func stopOwnedServiceForUpdate() async throws {
-        guard !busy else { throw AppFailure(L("update.error.activeSession")) }
-        busy = true
-        defer { busy = false }
-        guard let pid = await agent.processID() else { return }
+    private func checkUpdatePreflight(allowResident: Bool) async throws {
+        guard !busy else { throw AppFailure(L("update.block.busy")) }
+        guard let pid = await agent.processID() else {
+            // The LaunchAgent is not ours; a responder on the endpoint belongs to
+            // someone else and must never be replaced around (same rule as enable()).
+            if (try? await api.health()) != nil { throw AppFailure(L("error.port")) }
+            return
+        }
         let status = try await api.health()
         guard status.memory?.pid == pid else { throw AppFailure(L("error.port")) }
-        guard status.streams == 0, !status.processing else {
-            throw AppFailure(L("update.error.activeSession"))
+        try validateUpdateHealth(status, allowResident: allowResident)
+    }
+
+    private func validateUpdateHealth(_ status: RuntimeSnapshot, allowResident: Bool) throws {
+        switch UpdateAvailability.evaluate(busy: false, running: true, snapshot: status, prewarming: prewarming) {
+        case .ready: return
+        case .modelResident where allowResident: return
+        case .modelResident: throw AppFailure(L("update.block.model"))
+        case .unknownHealth: throw AppFailure(L("update.block.unknownHealth"))
+        case .activeSession, .busy: throw AppFailure(L("update.error.activeSession"))
         }
-        let identity = sr_sample_process(pid).started
+    }
+
+    /// Explicit stop action for an idle but resident model. Never silently
+    /// stop a recording or queued work; refresh health instead of trusting UI state.
+    func stopModelForUpdate() {
+        guard updateAvailability == .modelResident, !updating else { return }
+        updateTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.stopOwnedServiceForUpdate(allowResident: true)
+                self.desiredEnabled = false
+                self.updateMessage = nil
+            } catch { self.updateMessage = error.localizedDescription }
+            await self.refresh()
+        }
+    }
+
+    private func stopOwnedServiceForUpdate(allowResident: Bool) async throws {
+        guard !busy else { throw AppFailure(L("update.block.busy")) }
+        busy = true
+        defer { busy = false }
+        guard let pid = await agent.processID() else {
+            // Same ownership rule as the preflight: a listener without our
+            // LaunchAgent is a foreign daemon — refuse instead of a silent no-op.
+            if (try? await api.health()) != nil { throw AppFailure(L("error.port")) }
+            return
+        }
+        let status = try await api.health()
+        guard status.memory?.pid == pid else { throw AppFailure(L("error.port")) }
+        try validateUpdateHealth(status, allowResident: allowResident)
+        // Cancel future warm-ups before stopping. Wait for daemon, ASR worker
+        // and any owned TTS sidecar, rather than only the LaunchAgent PID.
         prewarmTask?.cancel(); prewarmTask = nil; prewarming = false
+        // The state check and the stop are not atomic, so the daemon's drain
+        // endpoint is the barrier against new external work: after the daemon
+        // confirms draining, session/batch/model-load routes answer 503, and
+        // the only work that can remain at `bootout` is what a health sample
+        // here proves absent. An unreachable daemon has already done half the
+        // work, so that case proceeds to the stop without a drain.
+        if let finalStatus = try? await api.health() {
+            guard finalStatus.memory?.pid == pid else { throw AppFailure(L("error.port")) }
+            try validateUpdateHealth(finalStatus, allowResident: allowResident)
+            let owned = Set([finalStatus.memory?.pid, finalStatus.worker?.pid, finalStatus.tts?.pid].compactMap { $0 })
+                .filter { $0 > 0 && $0 != ProcessInfo.processInfo.processIdentifier }
+                .compactMap { pid -> (pid: Int32, start: UInt64)? in
+                    let sample = sr_sample_process(pid)
+                    guard sample.available else { return nil }
+                    return (pid, UInt64(sample.started))
+                }
+            do {
+                try await api.setDrain(true, ttlSeconds: 120)
+                let armed = try await api.healthStatus()
+                // The flag took on the same daemon; from here no external
+                // client can open a session, submit a batch or load a model.
+                guard armed.draining, armed.snapshot.memory?.pid == pid else {
+                    throw AppFailure(L("error.response"))
+                }
+                // Draining blocks new admissions; work that slipped in just
+                // before must still be gone before the service is stopped.
+                try validateUpdateHealth(armed.snapshot, allowResident: allowResident)
+                try await agent.stop()
+                try await waitOwnedProcessesExit(owned)
+            } catch {
+                // Best-effort clear so a refused daemon returns to normal; the
+                // TTL bounds the flag if this clear fails or the app quits.
+                try? await api.setDrain(false)
+                throw error
+            }
+            return
+        }
+        let owned: [(pid: Int32, start: UInt64)] = []
         try await agent.stop()
+        try await waitOwnedProcessesExit(owned)
+    }
+
+    /// Resolves once every sampled process exited or was replaced by a new
+    /// incarnation (different start time); 50 x 100 ms matches `disable()`.
+    private func waitOwnedProcessesExit(_ owned: [(pid: Int32, start: UInt64)]) async throws {
         for _ in 0..<50 {
-            let sample = sr_sample_process(pid)
-            if !sample.available || sample.started != identity {
+            let exited = owned.allSatisfy {
+                let sample = sr_sample_process($0.pid)
+                return !sample.available || UInt64(sample.started) != $0.start
+            }
+            if exited {
                 running = false; snapshot = nil; phase = .off
                 return
             }
@@ -300,7 +408,7 @@ final class AppModel: ObservableObject {
     }
 
     func togglePower() {
-        if busy { return }
+        if busy || updating { return }
         if running {
             if sessions > 0 || snapshot?.processing == true {
                 let alert = NSAlert()
@@ -448,7 +556,7 @@ final class AppModel: ObservableObject {
     // The local API may still select a default for future sessions. The UI
     // deliberately refuses configuration changes while the service is running.
     var canChangeASRConfiguration: Bool {
-        !running && !busy && !prewarming && phase != .starting && phase != .stopping
+        !running && !busy && !updating && !prewarming && phase != .starting && phase != .stopping
     }
 
     func selectASRModel(_ choice: ASRModelChoice) {
@@ -522,7 +630,7 @@ final class AppModel: ObservableObject {
     }
 
     func enable() {
-        guard !busy else { return }
+        guard !busy, !updating else { return }
         busy = true; failure = nil; desiredEnabled = true
         operation = Task { [self] in
             do {
@@ -643,7 +751,7 @@ final class AppModel: ObservableObject {
     /// Skipped when the model is already loaded, already loading, or a request
     /// is being served — prewarming never competes with real work.
     private func startPrewarm() {
-        guard prewarmTask == nil, let id = selectedASRModelID else { return }
+        guard !updating, !busy, prewarmTask == nil, let id = selectedASRModelID else { return }
         let entry = snapshot?.worker?.models?.first { $0.model == id }
         guard WarmModelPolicy.needsPrewarm(loaded: entry?.loaded ?? false,
                                            loading: entry?.loading ?? false,

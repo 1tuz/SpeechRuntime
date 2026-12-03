@@ -1,0 +1,45 @@
+name: Publish reviewed dictionary
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+  issue_comment:
+    types: [created]
+permissions:
+  contents: write
+  issues: write
+concurrency:
+  group: dictionary-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    # Ignore ordinary comment events and PR comments. The scheduled job always
+    # rescans all reviewed issues in case a pending concurrency run was replaced.
+    if: github.event_name != 'issue_comment' || (!github.event.issue.pull_request && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) && startsWith(github.event.comment.body, 'approve-dictionary '))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APPROVER_LOGINS: ${{ vars.DICTIONARY_APPROVER_LOGINS || github.repository_owner }}
+      # READY_FILE stays unset: the `runner` context is not available in
+      # workflow-level env, and publish.py's default path is shared by both
+      # steps of this job.
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+      - name: Validate publisher
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Publish reviewed submissions
+        run: |
+          python3 scripts/publish.py publish
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json dictionary/ processed.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Publish reviewed dictionary snapshot'
+            git push origin HEAD:main
+          fi
+      - name: Acknowledge published issues
+        run: python3 scripts/publish.py close

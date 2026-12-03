@@ -144,8 +144,7 @@ public enum TranscriptFormatter {
             return start - voiceEnd
         }()
         let sourceChanged = previous.source != current.source
-        let speakerChanged = previous.speakerID != nil && current.speakerID != nil
-            && previous.speakerID != current.speakerID
+        let speakerChanged = previous.speakerID != current.speakerID
         let pauseBreak = pause.map { $0 >= paragraphPauseMs } ?? false
         guard (sourceChanged || speakerChanged || pauseBreak),
               originalSeparator.allSatisfy(\.isWhitespace) else {

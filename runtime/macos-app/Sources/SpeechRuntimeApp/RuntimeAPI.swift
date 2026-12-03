@@ -80,6 +80,23 @@ actor RuntimeAPI {
     func health() async throws -> RuntimeSnapshot {
         try JSONDecoder().decode(RuntimeSnapshot.self, from: await send("/health"))
     }
+    /// Arms or clears the maintenance drain. While the daemon is draining,
+    /// session/batch/model-load routes answer 503 with `Retry-After`, so no
+    /// external client can start new work between a health validation and the
+    /// service stop performed before an update replaces the app bundle.
+    /// `ttl_seconds` (contract: 1...600) bounds the flag if the clear is lost.
+    func setDrain(_ draining: Bool, ttlSeconds: Int = 120) async throws {
+        _ = try await send("/v1/maintenance/drain", body: ["draining": draining, "ttl_seconds": ttlSeconds])
+    }
+    /// `/health` plus the top-level drain flag from the same contract. The flag
+    /// is parsed here so `RuntimeSnapshot` stays free of maintenance state;
+    /// a daemon without the field reports `draining == false`.
+    func healthStatus() async throws -> (snapshot: RuntimeSnapshot, draining: Bool) {
+        let data = try await send("/health")
+        let snapshot = try JSONDecoder().decode(RuntimeSnapshot.self, from: data)
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return (snapshot, (object?["draining"] as? Bool) ?? false)
+    }
     func selectModel(_ model: String) async throws {
         _ = try await send("/v1/models/select", body: ["model": model], timeout: 180)
     }

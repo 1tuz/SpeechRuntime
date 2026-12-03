@@ -52,6 +52,7 @@ struct SetupWizardView: View {
                 case .capabilities: capabilitiesStep
                 case .speechModels: speechModelsStep
                 case .optionalModels: optionalModelsStep
+                case .communityDictionary: communityDictionaryStep
                 case .ready: readyStep
                 }
             }
@@ -307,6 +308,16 @@ struct SetupWizardView: View {
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
     }
 
+    private var communityDictionaryStep: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(L("community.title")).font(.system(size: 20, weight: .semibold))
+                CommunityDictionaryView()
+            }
+        }
+        .onDisappear { CommunityDictionaryService.shared.cancelConnection() }
+    }
+
     private var readyStep: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(L("wizard.ready.title")).font(.system(size: 20, weight: .semibold))
@@ -320,14 +331,27 @@ struct SetupWizardView: View {
             Button(L("wizard.back")) { state.back() }
                 .disabled(state.isFirst)
             Spacer()
-            // Esc cancels the wizard: same action as the Skip button (cancelAction).
-            Button(L("wizard.skip")) { finish(turnOn: false) }
+            // Skipping this optional step must not exit the entire wizard.
+            if state.step == .communityDictionary {
+                Button(L("community.skip")) {
+                    CommunityDictionaryService.shared.cancelConnection()
+                    state.next()
+                }
                 .keyboardShortcut(.cancelAction)
+            } else {
+                Button(L("wizard.skip")) { finish(turnOn: false) }
+                    .keyboardShortcut(.cancelAction)
+            }
             if state.isLast {
                 Button(L("wizard.turnOnNow")) { finish(turnOn: true) }
                     .buttonStyle(.borderedProminent)
             } else {
-                Button(L("wizard.next")) { state.next() }
+                Button(L("wizard.next")) {
+                    if state.step == .communityDictionary {
+                        CommunityDictionaryService.shared.cancelConnection()
+                    }
+                    state.next()
+                }
                     .buttonStyle(.borderedProminent)
             }
         }
@@ -390,6 +414,11 @@ final class SetupWizardController: NSObject, NSWindowDelegate {
     private func complete(turnOn: Bool) {
         let handler = finish
         finish = nil
+        // The step's .onDisappear covers in-wizard navigation, but closing the
+        // window itself tears the hierarchy down without a guaranteed disappear
+        // event; cancel any pending device-flow poll here so no GitHub polling
+        // task outlives the wizard. The cancel is idempotent.
+        CommunityDictionaryService.shared.cancelConnection()
         window?.orderOut(nil)
         window = nil
         handler?(turnOn)

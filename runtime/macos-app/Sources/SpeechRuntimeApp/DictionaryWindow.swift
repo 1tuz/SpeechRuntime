@@ -96,6 +96,7 @@ private struct DictionaryWindowView: View {
     @ObservedObject var model: DictionaryWindowModel
     @State private var confirmation: DictionaryConfirmation?
     @State private var languageVersion = 0
+    @State private var showCommunity = false
     @AppStorage("dictionarySidebarWidth") private var sidebarWidth = 230.0
     @State private var sidebarDragOrigin: Double?
 
@@ -155,6 +156,13 @@ private struct DictionaryWindowView: View {
                 Text(L("dictionary.subtitle")).font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
+            Button { showCommunity.toggle() } label: {
+                Label(L("community.title"), systemImage: "person.2")
+            }
+            .popover(isPresented: $showCommunity, arrowEdge: .bottom) {
+                ScrollView { CommunityDictionaryView().padding(16) }
+                    .frame(width: 380, height: 410)
+            }
             if model.isBusy { ProgressView().controlSize(.small).accessibilityLabel(L("dictionary.loading")) }
         }
         .padding(.horizontal, 20).padding(.vertical, 16)

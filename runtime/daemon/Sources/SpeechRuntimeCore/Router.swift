@@ -13,6 +13,8 @@ public struct Router: Sendable {
     public let tts: TtsHost
     public let voices: VoiceStore
     public let diarization = DiarizationHost()
+    /// Maintenance drain window; see `DrainGate`.
+    let drain = DrainGate()
     public let startedAt = Date()
     public let log: @Sendable (String) -> Void
     private let sessions = SessionTable()
@@ -202,6 +204,7 @@ public struct Router: Sendable {
             case ("POST", "/v1/text/postprocess"): return try await textPostProcess(request)
             case ("POST", "/v1/text/normalize"): return await normalizeText(request)
             case ("POST", "/v1/text/format"): return await formatText(request)
+            case ("POST", "/v1/maintenance/drain"): return try await setDrain(request)
             default: return .error("no route for \(request.method) \(request.path)", status: 404)
             }
         } catch let error as ResourceLimitError {
@@ -275,6 +278,7 @@ public struct Router: Sendable {
         let loopback = serverConfig.bindIsLoopback
         return .json([
             "ok": true,
+            "draining": await drain.isDraining(),
             "version": "0.1.0",
             "server": [
                 "bind_address": serverConfig.bindAddress,
@@ -433,6 +437,7 @@ public struct Router: Sendable {
     }
 
     private func selectModel(_ request: HTTPRequest) async throws -> HTTPResponse {
+        try await refuseWhileDraining()
         let body = try Self.body(request)
         guard let model = body["model"] as? String, model != "runtime-default",
               let entry = config().models[model] else {
@@ -446,6 +451,7 @@ public struct Router: Sendable {
     }
 
     private func load(_ request: HTTPRequest) async throws -> HTTPResponse {
+        try await refuseWhileDraining()
         let body = try Self.body(request)
         guard let model = body["model"] as? String else {
             throw RuntimeError.message("field \"model\" is required")
@@ -483,6 +489,7 @@ public struct Router: Sendable {
     // MARK: - One-shot
 
     private func transcribe(_ request: HTTPRequest) async throws -> HTTPResponse {
+        try await refuseWhileDraining()
         let form = try transcriptionForm(request)
         let openAIResponseFormat = form.isMultipart ? (form.fields["response_format"] ?? "json") : nil
         if let openAIResponseFormat, openAIResponseFormat != "json" {
@@ -608,6 +615,7 @@ public struct Router: Sendable {
     /// Smart Turn over the client's audio tail. The runtime owns the asset path:
     /// a client cannot point the worker at an arbitrary file.
     private func turn(_ request: HTTPRequest) async throws -> HTTPResponse {
+        try await refuseWhileDraining()
         let model = request.query["model"] ?? "smart-turn"
         guard model == "smart-turn" else {
             throw RuntimeError.message("unknown turn model \(model); use smart-turn")
@@ -700,6 +708,7 @@ public struct Router: Sendable {
     }
 
     private func diarize(_ request: HTTPRequest) async throws -> HTTPResponse {
+        try await refuseWhileDraining()
         guard request.body.count <= Self.diarizationBodyBytes else {
             throw RuntimeError.message(
                 "diarization request body is \(request.body.count) bytes; the limit is \(Self.diarizationBodyBytes)")
@@ -805,6 +814,7 @@ public struct Router: Sendable {
     }
 
     private func ttsLoad(_ request: HTTPRequest) async throws -> HTTPResponse {
+        try await refuseWhileDraining()
         let (model, entry) = try ttsEntry(try Self.body(request))
         let variant = (try? Self.body(request))?["variant"] as? String
         let result = try await tts.load(model: model, entry: entry, variant: variant)
@@ -845,6 +855,7 @@ public struct Router: Sendable {
     }
 
     private func ttsSynthesize(_ request: HTTPRequest) async throws -> HTTPResponse {
+        try await refuseWhileDraining()
         let body = try Self.body(request)
         let (model, entry) = try ttsEntry(body)
         guard let text = body["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -900,9 +911,46 @@ public struct Router: Sendable {
         return .json(["requestId": requestId, "cancelled": count > 0, "pending": count])
     }
 
+    // MARK: - Maintenance drain
+
+    /// Arms or clears the maintenance drain window (`POST /v1/maintenance/drain`).
+    /// Body: `{"draining": <bool>, "ttl_seconds": <int>}`; the TTL is clamped to
+    /// 1...600 s (default 120) so an app bug cannot arm a window that never ends.
+    /// While the window is active only work-creating routes answer 503; health,
+    /// model listing and stateless text routes stay available.
+    private func setDrain(_ request: HTTPRequest) async throws -> HTTPResponse {
+        let body = try Self.body(request)
+        guard let draining = try optionalBoolean(body["draining"], name: "draining") else {
+            throw RuntimeError.message("field \"draining\" is required")
+        }
+        var ttl: Double?
+        if let raw = body["ttl_seconds"] {
+            guard let number = raw as? NSNumber,
+                  CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  number.doubleValue.isFinite else {
+                throw RuntimeError.message("field \"ttl_seconds\" must be an integer")
+            }
+            ttl = number.doubleValue
+        }
+        let effective = await drain.set(draining, ttlSeconds: ttl)
+        log("drain set=\(draining) ttl_s=\(ttl.map { "\($0)" } ?? "default") effective=\(effective)")
+        return .json(["ok": true, "draining": effective])
+    }
+
+    /// The drain check on every work-creating request: one actor hop for the
+    /// deadline read, nothing held across it. The rejection is the standard
+    /// retryable 503 envelope with the drain `Retry-After` hint.
+    private func refuseWhileDraining() async throws {
+        guard await drain.isDraining() else { return }
+        throw ResourceLimitError(
+            "runtime is draining for maintenance; retry when the drain window closes",
+            status: 503, retryAfter: DrainGate.retryAfter)
+    }
+
     // MARK: - Streaming
 
     private func openStream(_ request: HTTPRequest) async throws -> HTTPResponse {
+        try await refuseWhileDraining()
         let body = try Self.body(request)
         guard let requested = body["model"] as? String else {
             throw RuntimeError.message("field \"model\" is required")
@@ -1073,6 +1121,46 @@ public struct Router: Sendable {
             throw RuntimeError.message("request body must be a JSON object")
         }
         return object
+    }
+}
+
+/// Maintenance drain window backed by one absolute deadline. While a window is
+/// armed and unexpired, routes that create new work answer 503 and everything
+/// else stays available. The deadline clears itself on expiry, so a stale flag
+/// can never block work forever. Pure bookkeeping, so it is unit-tested directly.
+actor DrainGate {
+    /// Applied when a drain is armed without an explicit `ttl_seconds`.
+    static let defaultTTLSeconds = 120
+    /// Every requested window is clamped into this range, seconds.
+    static let ttlRange = 1...600
+    /// `Retry-After` header value sent with drain rejections, seconds.
+    static let retryAfter = "30"
+
+    private var deadline: ContinuousClock.Instant?
+
+    /// True only while `now` is before the armed deadline. Expiry clears the
+    /// window as a side effect, like `SessionTable.sweep` reaping entries.
+    func isDraining(now: ContinuousClock.Instant = .now) -> Bool {
+        guard let armed = deadline else { return false }
+        guard now < armed else {
+            deadline = nil
+            return false
+        }
+        return true
+    }
+
+    /// Arms (or clears) the window and returns the effective draining state.
+    /// The deadline is recomputed from `now`, so arming a live window extends
+    /// it rather than accumulating; `ttl_seconds` is clamped into `ttlRange`.
+    func set(_ draining: Bool, ttlSeconds: Double?, now: ContinuousClock.Instant = .now) -> Bool {
+        guard draining else {
+            deadline = nil
+            return false
+        }
+        let requested = ttlSeconds ?? Double(Self.defaultTTLSeconds)
+        let clamped = min(max(requested, Double(Self.ttlRange.lowerBound)), Double(Self.ttlRange.upperBound))
+        deadline = now.advanced(by: .seconds(Int(clamped)))
+        return true
     }
 }
 

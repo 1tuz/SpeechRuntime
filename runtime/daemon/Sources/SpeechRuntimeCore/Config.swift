@@ -108,6 +108,7 @@ public struct RuntimeConfig: Sendable {
         "POST /v1/tts/models/unload", "GET /v1/tts/voices", "POST /v1/tts/voices",
         "DELETE /v1/tts/voices", "POST /v1/tts/synthesize", "POST /v1/tts/cancel",
         "POST /v1/text/postprocess", "POST /v1/text/normalize", "POST /v1/text/format",
+        "POST /v1/maintenance/drain",
     ]
 
     public static func isCanonicalRoute(method: String, path: String) -> Bool {

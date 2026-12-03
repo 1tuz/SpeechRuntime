@@ -31,6 +31,11 @@ cp "$UIBIN/SpeechRuntimeApp" "$APP/Contents/MacOS/"
 cp "$COREBIN/speech-runtime" "$COREBIN/sr" "$APP/Contents/MacOS/"
 cp "$ROOT/runtime/worker/target/release/sr-worker" "$ROOT/runtime/worker/target/release/examples/sr-model-prepare" "$ROOT/runtime/worker/target/release/examples/sr-model-inspect" "$APP/Contents/MacOS/"
 cp "$UI/Resources/Info.plist" "$APP/Contents/Info.plist"
+# This is a public GitHub App Client ID, never a secret. Unconfigured builds
+# continue to run locally and can download a published dictionary without auth.
+if [[ -n "${COMMUNITY_GITHUB_CLIENT_ID:-}" ]]; then
+  /usr/libexec/PlistBuddy -c "Add :CommunityGitHubClientID string $COMMUNITY_GITHUB_CLIENT_ID" "$APP/Contents/Info.plist"
+fi
 RESOURCE="$UIBIN/SpeechRuntimeMenu_SpeechRuntimeApp.bundle"
 [[ -d "$RESOURCE" ]] || { echo "Missing SwiftPM resource bundle: $RESOURCE" >&2; exit 1; }
 ditto "$RESOURCE" "$APP/Contents/Resources/SpeechRuntimeMenu_SpeechRuntimeApp.bundle"

@@ -262,9 +262,17 @@ struct RuntimePanel: View {
                     Spacer(minLength: 8)
                     Button(L("update.install"), action: model.installUpdate)
                         .controlSize(.small)
-                        .disabled(model.busy || model.updating)
+                        .disabled(!model.canInstallUpdate)
                 }
-                if let message = model.updateMessage, message != L("update.latest") {
+                if let reason = model.updateBlockReason {
+                    Text(reason).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if model.updateAvailability == .modelResident {
+                        Button(L("update.stopModel"), action: model.stopModelForUpdate)
+                            .controlSize(.small)
+                    }
+                }
+                if let message = model.updateMessage, message != L("update.latest"), message != model.updateBlockReason {
                     Label(message, systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)

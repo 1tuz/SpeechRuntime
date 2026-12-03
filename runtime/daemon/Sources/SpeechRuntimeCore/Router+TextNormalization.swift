@@ -29,8 +29,9 @@ extension Router {
         }
         do {
             let snapshot = try await dictionaryStore.load()
+            let effective = effectiveDictionary(snapshot)
             let result = try TranscriptNormalizer.normalize(
-                input.text, document: snapshot.document,
+                input.text, document: effective.document,
                 cleanup: input.cleanup ?? true,
                 suggestSimilar: input.suggestSimilar ?? false,
                 suggestRepairs: input.suggestRepairs ?? false
@@ -40,13 +41,16 @@ extension Router {
             var payload = try JSONSerialization.jsonObject(with: encoder.encode(result)) as? [String: Any] ?? [:]
             var warnings = result.warnings
             if let warning = snapshot.warning { warnings.append(warning) }
-            if snapshot.sourceData == nil {
+            if let warning = effective.warning { warnings.append(warning) }
+            if snapshot.sourceData == nil && effective.document.entries.isEmpty {
                 warnings.append("No saved dictionary. Open the Dictionary window to create one.")
             }
             payload["warnings"] = warnings
-            // Manual edits need not update revision. This content digest identifies the actual
-            // last-good bytes used by this request, without exposing the dictionary contents.
-            payload["dictionary_etag"] = snapshot.sourceData.map {
+            // Preserve the local-only ETag contract; include the actual effective
+            // document when a community snapshot contributes rules.
+            let effectiveEncoder = JSONEncoder(); effectiveEncoder.outputFormatting = [.sortedKeys]
+            let effectiveData = effective.document == snapshot.document ? snapshot.sourceData : try effectiveEncoder.encode(effective.document)
+            payload["dictionary_etag"] = effectiveData.map {
                 SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined()
             } ?? "missing"
             log("text normalize chars_in=\(input.text.count) chars_out=\(result.text.count) edits=\(result.edits.count)")
@@ -95,21 +99,28 @@ extension Router {
         var succeeded = false
         defer { profiler?.finish(ticket, stage: .textFormat, succeeded: succeeded) }
         var document: DictionaryDocument?
-        var snapshot: DictionarySnapshot?
+        var warnings: [String] = []
         if options.applyDictionary {
             let loaded = try await dictionaryStore.load()
-            snapshot = loaded
-            document = loaded.document
+            let effective = effectiveDictionary(loaded)
+            document = effective.document
+            warnings = [loaded.warning, effective.warning].compactMap { $0 }
         }
         var result = try TranscriptFormatter.format(rawText: rawText, segments: segments,
                                                     document: document, options: options)
-        if let warning = snapshot?.warning {
+        if !warnings.isEmpty {
             result = TranscriptFormattingResult(rawText: result.rawText, formattedText: result.formattedText,
                                                 segments: result.segments, dictionaryRevision: result.dictionaryRevision,
-                                                edits: result.edits, warnings: result.warnings + [warning])
+                                                edits: result.edits, warnings: result.warnings + warnings)
         }
         succeeded = true
         return result
+    }
+
+    private func effectiveDictionary(_ local: DictionarySnapshot) -> (document: DictionaryDocument, warning: String?) {
+        let cacheURL = dictionaryStore.url.deletingLastPathComponent().appendingPathComponent("community-dictionary-cache.json")
+        do { return (try CommunityDictionaryCache.effective(local: local.document, at: cacheURL), nil) }
+        catch { return (local.document, "Community dictionary unavailable; personal dictionary retained.") }
     }
 
     func formattingOptions(query: [String: String], fields: [String: String]) throws -> TranscriptFormattingOptions {

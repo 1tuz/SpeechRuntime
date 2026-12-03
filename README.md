@@ -18,6 +18,9 @@ loading, worker supervision, and separate streaming sessions.
   plus the `sr` command-line client.
 - Performs inference locally. Internet access is used by the installer and when
   downloading model files; model downloads are not part of audio requests.
+- Normalizes transcripts through a shared personal dictionary and can merge
+  reviewed community corrections from a separate public dictionary repository;
+  a GitHub account is only needed to contribute corrections, not to use them.
 
 ## Current support
 

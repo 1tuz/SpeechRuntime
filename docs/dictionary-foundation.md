@@ -268,6 +268,40 @@ start, the previous source stays and the error is shown.
 Not verified in development: live system audio capture and dictation quality of the
 mixed signal. Routing and mixing are covered by unit tests only.
 
+## Stem tier for case forms and the community dictionary (v3.0)
+
+Matching gained a fourth, last-resort step (`TranscriptNormalizer.stemKey`): the
+candidate phrase with one conservative Russian case ending stripped from every
+purely Cyrillic word of four letters or more, leaving at least three letters, and
+a trailing soft sign dropped afterwards («хельмом» matches «хельм», «кубернетисе»
+matches «кубернетис», «кубом контролем» matches «куб контрол»). Latin words are
+never transliterated into this tier, so a Cyrillic inflection can never match a
+Latin canonical, and a stem that two enabled entries claim still replaces
+nothing. Prefixal forms («подкубернетисом») stay out on purpose; they belong in
+aliases. Covered by `TranscriptStemMatchingTests`; the effect on WER of real
+speech is not measured yet.
+
+The community dictionary is a separate read-only layer on top of the personal
+file. The app syncs a public snapshot hourly (and on demand) from a dedicated
+repository — template in `community-dictionary-template/`, published only by its
+GitHub Actions after an explicit maintainer approval comment bound to the
+SHA-256 of the issue body. The client downloads `manifest.json`, then the
+immutable `dictionary/<sha256>.json`, and validates size, schema, revision and
+digest before activation; an older revision is refused. Sharing corrections is
+opt-in per pair: the correction dialog offers publishing when a GitHub account
+is connected (Device Flow, token in the Keychain, public Client ID injected by
+the build — never a secret). The daemon never touches the network for this
+feature: at request time it reads the same cache file the app wrote, so both
+sides normalize identically, and on any cache error the personal dictionary
+applies unchanged with a warning.
+
+`CommunityDictionaryCache.merged(local:community:)` keeps the personal document
+authoritative: personal rules (including disabled ones, which reserve their
+terms) always win, community aliases never enable fuzzy suggestions, the
+1000-term ceiling and deterministic IDs hold, and a community entry may only add
+aliases to an existing personal canonical or arrive as a whole new entry. Unit
+tests: `CommunityDictionaryTests`.
+
 ## Client integration boundary
 
 Live dictation clients remain outside this repository and have not been changed.

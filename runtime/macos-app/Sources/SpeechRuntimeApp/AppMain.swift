@@ -93,6 +93,7 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
             paragraphPauseMs: UInt64(max(0, UserDefaults.standard.object(forKey: "transcriptParagraphPauseThresholdMs") as? Int ?? 2_000)),
             ensureRuntimeReady: { [weak model] in
                 guard let model else { throw AppFailure(L("finder.error.serviceOff")) }
+                guard !model.updating, !model.busy else { throw AppFailure(L("update.block.busy")) }
                 // Readiness probe only: an implicit Finder request must never
                 // start the daemon, so an off service is reported, not started.
                 // Each attempt is bounded well below the API client's 8 s request
@@ -217,6 +218,9 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         popover.performClose(nil)
         let start = { [weak self] in
             guard let self else { return }
+            guard !self.model.updating, !self.model.busy else {
+                self.liveModel.reportStartFailure(L("update.block.busy")); return
+            }
             guard self.model.running else {
                 self.liveModel.reportStartFailure(L("finder.error.serviceOff")); return
             }

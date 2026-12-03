@@ -3,8 +3,10 @@ import Foundation
 import RuntimeUIModel
 /// In-app updater. Checks GitHub releases for a tag newer than the running
 /// bundle's version, downloads the DMG, verifies SHA-256, mounts it and
-/// replaces the installed `.app` in place. The running UI quits at the last
-/// step (the service LaunchAgent keeps running; the new app reconnects).
+/// replaces the installed `.app` in place. `beforeReplace` drains and stops
+/// the owned runtime service (daemon, ASR worker, TTS sidecar) before the
+/// swap, so no session survives the bundle replacement; the UI quits last and
+/// the relaunch helper opens the updated app, which starts the new daemon.
 enum UpdateChecker {
     static let repository = "1tuz/Speech-Runtime"
     /// Opt-in setting: silently check at launch, only notify when a newer
