@@ -449,13 +449,16 @@ final class LiveTranscriptionModel: ObservableObject {
                                 self.signalDiagnosticsStartedAt = ProcessInfo.processInfo.systemUptime
                                 self.signalWarningShown = false
                             }
+                            let singleStream = self.streamIDs.count == 1
                             for track in AudioTrack.allCases where self.streamIDs[track] != nil {
-                                let ended = try await drain(track, 0)
+                                let ended = try await drain(track, singleStream ? 0.15 : 0)
                                 if ended, self.isRecording, !self.isStopping {
                                     throw LiveCaptureError.message(L("live.error.endedEarly"))
                                 }
                             }
-                            try await Task.sleep(nanoseconds: 150_000_000)
+                            if !singleStream {
+                                try await Task.sleep(nanoseconds: 150_000_000)
+                            }
                         }
                     } catch {
                         if !Task.isCancelled, self.generation == currentGeneration { capture.fail(error) }
