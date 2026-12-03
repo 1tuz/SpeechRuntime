@@ -254,14 +254,22 @@ struct RuntimePanel: View {
             .frame(height: 18)
             .transition(.opacity)
         case .available:
-            HStack(spacing: 8) {
-                Label(String(format: L("update.available"), model.updateAvailableVersion ?? ""), systemImage: "arrow.down.circle")
-                    .font(.caption).foregroundStyle(.blue)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                Button(L("update.install"), action: model.installUpdate)
-                    .controlSize(.small)
-                    .disabled(model.busy || model.updating)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Label(String(format: L("update.available"), model.updateAvailableVersion ?? ""), systemImage: "arrow.down.circle")
+                        .font(.caption).foregroundStyle(.blue)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button(L("update.install"), action: model.installUpdate)
+                        .controlSize(.small)
+                        .disabled(model.busy || model.updating)
+                }
+                if let message = model.updateMessage, message != L("update.latest") {
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
             }
         case .error:
             HStack(alignment: .top, spacing: 6) {
