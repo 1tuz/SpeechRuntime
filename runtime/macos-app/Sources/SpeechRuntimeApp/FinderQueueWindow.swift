@@ -125,8 +125,9 @@ final class FinderQueueWindowController: NSObject {
             // from the capsule's tap gesture.
             panel.isMovableByWindowBackground = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            panel.isOpaque = true
-            panel.backgroundColor = .windowBackgroundColor
+            panel.titlebarAppearsTransparent = true
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
             panel.hasShadow = true
             panel.isReleasedWhenClosed = false
             panel.delegate = self
@@ -177,7 +178,7 @@ final class FinderQueueWindowController: NSObject {
     func restoreAfterPanel() {
         guard hiddenForPanel, let panel, !panel.isVisible else { return }
         hiddenForPanel = false
-        guard let queue = observedQueue, queue.jobs.contains(where: { FinderHUDMetrics.activeStates.contains($0.state) }) else { return }
+        guard let queue = observedQueue, queue.canRetryReadinessFailure || queue.jobs.contains(where: { FinderHUDMetrics.activeStates.contains($0.state) }) else { return }
         present()
     }
 
@@ -331,6 +332,7 @@ private struct FinderPillView: View {
     var body: some View {
         ScrollView { expandedContent }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .runtimeWindowBackground()
         .runtimeMotionScope()
     }
 
@@ -428,8 +430,12 @@ private struct FinderPillView: View {
             progressBar
             if let readiness = queue.readinessError {
                 errorBlock(message: readiness, systemImage: "power") {
-                    Button(L("finder.hud.openMenu"), action: openPanel)
-                        .buttonStyle(.link)
+                    HStack {
+                        Button(L("finder.hud.openMenu"), action: openPanel)
+                        if queue.canRetryReadinessFailure {
+                            Button(L("finder.hud.retry"), action: queue.retryReadinessFailures)
+                        }
+                    }
                 }
             }
             if let submission = queue.submissionError {
@@ -504,6 +510,14 @@ private struct FinderPillView: View {
                     Text(String(format: "%.0f%%", job.progress * 100))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
+                    if FinderHUDMetrics.activeStates.contains(job.state) {
+                        Button(action: { queue.cancel(job.id) }) {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .buttonStyle(.borderless)
+                        .help(L("finder.hud.cancelJob"))
+                        .accessibilityLabel(L("finder.hud.cancelJob"))
+                    }
                 }
                 Text(stateText(job.state))
                     .font(.caption)

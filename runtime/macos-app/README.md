@@ -180,7 +180,8 @@ local API once (each attempt bounded to 1.5 s, at most two attempts, well below 
 timeout of the API client). When the service is off or unreachable, every file is reported as
 failed with the message *The Speech Runtime service is off*, a macOS notification carries the
 same text, and the window offers **Open Speech Runtime**, which opens the menu panel to
-turn the service on. Connection failures that happen later in a queue are reported with the same
+turn the service on. After closing that menu, **Try Again** retries the affected files without
+reselecting them. The current file's progress row includes a cancel button. Connection failures that happen later in a queue are reported with the same
 message instead of the system text "Could not connect to the server".
 
 Normalization with the shared dictionary is a setting of the menu panel (Settings → *Normalize

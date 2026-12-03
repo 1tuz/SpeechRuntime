@@ -404,9 +404,10 @@
 "finder.hud.done" = "Done";
 "finder.hud.doneWithProblems" = "Finished with problems";
 "finder.hud.openMenu" = "Open Speech Runtime";
+"finder.hud.retry" = "Try Again";
 "finder.window.title" = "File Transcription";
 "finder.state.checkingService" = "Checking the service";
-"finder.error.serviceOff" = "The Speech Runtime service is off. Open the Speech Runtime menu, turn it on, then run transcription again.";
+"finder.error.serviceOff" = "The Speech Runtime service is off. Open Speech Runtime, turn it on, then try again.";
 "finder.notification.summaryDone" = "Transcription complete · processed: %d";
 "finder.notification.summaryFailed" = "Transcription finished with problems · failed: %d, complete: %d";
 "finder.normalize.note" = "For dictation and file transcription: replaces terms using the shared dictionary.";

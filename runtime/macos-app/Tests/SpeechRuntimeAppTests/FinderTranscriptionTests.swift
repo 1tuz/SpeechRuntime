@@ -199,8 +199,9 @@ final class FinderTranscriptionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let source = directory.appendingPathComponent("clip.wav")
         try Data([0, 1, 2, 3]).write(to: source)
+        var attempts = 0
         let queue = FinderTranscriptionQueue(
-            ensureRuntimeReady: { throw AppFailure("service is off") },
+            ensureRuntimeReady: { attempts += 1; throw AppFailure("service is off") },
             validateModel: { _ in })
         try queue.enqueue([source], model: "test-model")
         queue.start()
@@ -211,6 +212,16 @@ final class FinderTranscriptionTests: XCTestCase {
         XCTAssertEqual(queue.jobs.map(\.state), [.failed])
         XCTAssertEqual(queue.jobs.first?.detail, "service is off")
         XCTAssertEqual(queue.readinessError, "service is off")
+        XCTAssertTrue(queue.canRetryReadinessFailure)
+        queue.retryReadinessFailures()
+        for _ in 0..<40 {
+            if attempts == 2 && queue.jobs.allSatisfy({ $0.state == .failed }) { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(queue.jobs.map(\.state), [.failed])
+        queue.clearFinished()
+        XCTAssertFalse(queue.canRetryReadinessFailure)
     }
 }
 

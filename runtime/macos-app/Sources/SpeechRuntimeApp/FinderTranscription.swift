@@ -19,6 +19,7 @@ struct FinderJob: Identifiable {
     var detail: String = ""
     var needsAccessHelp = false
     var scopeActive = false
+    var readinessFailure = false
 
     @discardableResult
     mutating func snapshotNormalizationOptions(_ options: FinderNormalizationOptions) -> Bool {
@@ -222,6 +223,7 @@ final class FinderTranscriptionQueue: ObservableObject {
         }
         if activeID == nil && !runtimeCheckInFlight &&
             jobs.allSatisfy({ FinderHUDMetrics.finishedStates.contains($0.state) }) {
+            for job in jobs where job.scopeActive { job.source.stopAccessingSecurityScopedResource() }
             jobs.removeAll()
         }
         for (url, scoped) in scopedURLs {
@@ -263,7 +265,28 @@ final class FinderTranscriptionQueue: ObservableObject {
         }
     }
 
-    func clearFinished() { jobs.removeAll { FinderHUDMetrics.finishedStates.contains($0.state) } }
+    func clearFinished() {
+        for job in jobs where FinderHUDMetrics.finishedStates.contains(job.state) && job.scopeActive {
+            job.source.stopAccessingSecurityScopedResource()
+        }
+        jobs.removeAll { FinderHUDMetrics.finishedStates.contains($0.state) }
+        if !jobs.contains(where: { $0.readinessFailure }) { readinessError = nil }
+    }
+
+    var canRetryReadinessFailure: Bool {
+        !runtimeCheckInFlight && jobs.contains { $0.state == .failed && $0.readinessFailure }
+    }
+
+    func retryReadinessFailures() {
+        guard canRetryReadinessFailure else { return }
+        for index in jobs.indices where jobs[index].state == .failed && jobs[index].readinessFailure {
+            jobs[index].state = .queued
+            jobs[index].readinessFailure = false
+            jobs[index].detail = ""
+            jobs[index].progress = 0
+        }
+        start()
+    }
 
     /// "Cancel everything" from the HUD header: the in-flight job, the
     /// readiness probe candidates and every still-queued file.
@@ -283,6 +306,7 @@ final class FinderTranscriptionQueue: ObservableObject {
         let removeCount = max(0, jobs.count + count - Self.maximumHistory)
         guard removeCount > 0 else { return }
         let ids = Set(finished.prefix(removeCount).map(\.id))
+        for job in jobs where ids.contains(job.id) && job.scopeActive { job.source.stopAccessingSecurityScopedResource() }
         jobs.removeAll { ids.contains($0.id) }
     }
 
@@ -304,21 +328,18 @@ final class FinderTranscriptionQueue: ObservableObject {
     }
 
     private func completeRuntimeCheck() async {
-        runtimeCheckInFlight = false
-        // Jobs enqueued while the probe was in flight were never moved to
-        // .checkingService; they wait in .queued and are covered by this answer too.
-        let waiting = jobs.contains(where: { $0.state == .checkingService || $0.state == .queued })
-        // Everything waiting may have been cancelled while the probe was in flight;
-        // a late answer must then neither fail nor start anything.
-        guard waiting else { return }
         do {
             try await ensureRuntimeReady()
+            runtimeCheckInFlight = false
+            guard jobs.contains(where: { $0.state == .checkingService || $0.state == .queued }) else { return }
             readinessError = nil
             for index in jobs.indices where jobs[index].state == .checkingService {
                 jobs[index].state = .queued
             }
             startNextJob()
         } catch {
+            runtimeCheckInFlight = false
+            guard jobs.contains(where: { $0.state == .checkingService || $0.state == .queued }) else { return }
             failQueuedForReadiness(error)
         }
     }
@@ -329,6 +350,7 @@ final class FinderTranscriptionQueue: ObservableObject {
         for index in jobs.indices where jobs[index].state == .queued || jobs[index].state == .checkingService {
             jobs[index].state = .failed
             jobs[index].detail = detail
+            jobs[index].readinessFailure = true
         }
         notify(title: L("finder.notification.failed"), body: detail)
     }
