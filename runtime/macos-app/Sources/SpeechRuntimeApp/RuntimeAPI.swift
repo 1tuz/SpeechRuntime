@@ -145,6 +145,36 @@ actor RuntimeAPI {
         }
         throw AppFailure(L("error.response"))
     }
+    func diarizationTurns(wav: Data, durationMs: Int) async throws -> [(speaker: Int, startMs: Int, endMs: Int)] {
+        let statusData = try await send("/v1/diarization", timeout: 30)
+        let status = try JSONSerialization.jsonObject(with: statusData) as? [String: Any]
+        let modes = status?["modes"] as? [String: Any]
+        let nemotron = modes?["nemotron"] as? [String: Any]
+        guard nemotron?["available"] as? Bool == true,
+              nemotron?["model_available"] as? Bool == true else {
+            throw AppFailure(L("finder.diarization.unavailable"))
+        }
+        let reply = try await send("/v1/audio/diarization", body: [
+            "mode": "nemotron",
+            "segments": [["source": "system", "start_ms": 0, "end_ms": durationMs, "text": ""]],
+            "system_audio_base64": wav.base64EncodedString(),
+        ], timeout: 600)
+        let object = try JSONSerialization.jsonObject(with: reply) as? [String: Any]
+        guard let rows = object?["turns"] as? [[String: Any]], !rows.isEmpty else {
+            throw AppFailure(L("finder.diarization.empty"))
+        }
+        return try rows.map { row in
+            guard let speakerID = row["speaker_id"] as? String,
+                  speakerID.hasPrefix("remote:"),
+                  let start = row["start_ms"] as? Int,
+                  let end = row["end_ms"] as? Int,
+                  let speaker = Int(speakerID.dropFirst("remote:".count)),
+                  speaker > 0, start >= 0, end > start, end <= durationMs else {
+                throw AppFailure(L("finder.diarization.invalid"))
+            }
+            return (speaker, start, end)
+        }.sorted { $0.startMs < $1.startMs }
+    }
     func normalizeText(_ rawText: String, cleanup: Bool = true) async throws -> FinderNormalizationResponse {
         let data = try await send("/v1/text/normalize", body: [
             "text": rawText,

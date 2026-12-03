@@ -15,7 +15,7 @@ final class FinderNormalizationTests: XCTestCase {
         XCTAssertEqual(job.normalizationOptions, selected)
     }
 
-    func testRawOutputSurvivesNormalizationFailureAndNormalizedOutputCollision() async throws {
+    func testOnlyProcessedOutputIsSavedAndFailuresAreNotReportedAsSuccess() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FinderNormalizationTests-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -24,37 +24,36 @@ final class FinderNormalizationTests: XCTestCase {
         let failedSource = directory.appendingPathComponent("failed.wav")
         try Data([1]).write(to: failedSource)
         let rawText = "raw Kubernetes transcript\n"
-        var apiFailure: FinderRawPreservedFailure?
+        var normalizationFailed = false
         do {
             _ = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: failedSource, options: options) { _ in
                 throw AppFailure("offline")
             }
-        } catch let failure as FinderRawPreservedFailure {
-            apiFailure = failure
         } catch {
-            XCTFail("Expected a raw-preserved normalization failure, got \(error)")
+            normalizationFailed = true
         }
-        let savedRaw = try XCTUnwrap(apiFailure?.rawURL)
-        XCTAssertEqual(try String(contentsOf: savedRaw, encoding: .utf8), rawText)
-        XCTAssertTrue(apiFailure?.localizedDescription.contains(savedRaw.lastPathComponent) == true)
+        XCTAssertTrue(normalizationFailed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("failed Raw.txt").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("failed Transcribed.txt").path))
+        let failedJob = FinderJob(id: UUID(), source: failedSource, model: "test", state: .failed)
+        let failureSummary = FinderHUDMetrics.completionNotification(jobs: [failedJob])
+        XCTAssertEqual(failureSummary.titleKey, "finder.notification.failed")
+        XCTAssertEqual(failureSummary.completed, 0)
 
         let collisionSource = directory.appendingPathComponent("collision.wav")
         try Data([2]).write(to: collisionSource)
         let existingOutput = directory.appendingPathComponent("collision Transcribed.txt")
         try Data("keep".utf8).write(to: existingOutput)
-        var collisionFailure: FinderRawPreservedFailure?
+        var collisionFailed = false
         do {
             _ = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: collisionSource, options: options) { _ in
                 FinderNormalizationResponse(text: "normalized", warnings: [])
             }
-        } catch let failure as FinderRawPreservedFailure {
-            collisionFailure = failure
         } catch {
-            XCTFail("Expected collision to retain the raw transcript, got \(error)")
+            collisionFailed = true
         }
-        let collisionRaw = try XCTUnwrap(collisionFailure?.rawURL)
-        XCTAssertEqual(try String(contentsOf: collisionRaw, encoding: .utf8), rawText)
+        XCTAssertTrue(collisionFailed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("collision Raw.txt").path))
         XCTAssertEqual(try String(contentsOf: existingOutput, encoding: .utf8), "keep")
 
         let successSource = directory.appendingPathComponent("success.wav")
@@ -62,10 +61,9 @@ final class FinderNormalizationTests: XCTestCase {
         let successful = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: successSource, options: options) { _ in
             return FinderNormalizationResponse(text: "normalized text\n", warnings: ["Dictionary warning."])
         }
-        XCTAssertEqual(successful.rawURL?.lastPathComponent, "success Raw.txt")
         XCTAssertEqual(successful.outputURL.lastPathComponent, "success Transcribed.txt")
-        XCTAssertEqual(try String(contentsOf: try XCTUnwrap(successful.rawURL), encoding: .utf8), rawText)
         XCTAssertEqual(try String(contentsOf: successful.outputURL, encoding: .utf8), "normalized text\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("success Raw.txt").path))
         XCTAssertEqual(successful.warnings, ["Dictionary warning."])
 
         let plainSource = directory.appendingPathComponent("plain.wav")
@@ -73,7 +71,6 @@ final class FinderNormalizationTests: XCTestCase {
         let unprocessed = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: plainSource, options: .disabled) { _ in
             throw AppFailure("normalizer must not run when opted out")
         }
-        XCTAssertNil(unprocessed.rawURL)
         XCTAssertEqual(try String(contentsOf: unprocessed.outputURL, encoding: .utf8), rawText)
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("plain Raw.txt").path))
 

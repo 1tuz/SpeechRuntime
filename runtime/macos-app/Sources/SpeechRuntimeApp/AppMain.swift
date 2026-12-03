@@ -88,7 +88,7 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         finderQueue = FinderTranscriptionQueue(
-            normalizeWithDictionary: UserDefaults.standard.bool(forKey: "finderNormalizeWithDictionary"),
+            normalizeWithDictionary: UserDefaults.standard.object(forKey: "finderNormalizeWithDictionary") as? Bool ?? true,
             cleanupWhitespace: UserDefaults.standard.object(forKey: "transcriptCleanupEnabled") as? Bool ?? true,
             paragraphPauseMs: UInt64(max(0, UserDefaults.standard.object(forKey: "transcriptParagraphPauseThresholdMs") as? Int ?? 2_000)),
             ensureRuntimeReady: { [weak model] in
@@ -228,7 +228,7 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
                 self.liveModel.reportStartFailure(L("asr.error.selectFirst")); return
             }
             self.liveModel.start(model: selected,
-                                 normalize: UserDefaults.standard.bool(forKey: "finderNormalizeWithDictionary"),
+                                 normalize: UserDefaults.standard.object(forKey: "finderNormalizeWithDictionary") as? Bool ?? true,
                                  cleanup: UserDefaults.standard.object(forKey: "transcriptCleanupEnabled") as? Bool ?? true,
                                  paragraphPauseMs: UInt64(max(0, UserDefaults.standard.object(forKey: "transcriptParagraphPauseThresholdMs") as? Int ?? 2_000)))
         }

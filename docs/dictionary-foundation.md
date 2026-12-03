@@ -313,19 +313,19 @@ proposal offsets refer to the original input.
 
 The macOS app's Finder transcription queue is the first in-repository opt-in path.
 It can send each completed per-file batch transcript to `POST /v1/text/normalize`
-using the one shared dictionary. The normalization toggle is off by default. When
-enabled, Finder uses cleanup and does not request similar-spelling or speech-repair
-proposals. There is no profile selector.
+using the one shared dictionary. The normalization toggle is on by default for a
+new installation. A previously saved user choice, including turning it off, is
+preserved. When enabled, Finder uses cleanup and does not request similar-spelling
+or speech-repair proposals. There is no profile selector.
 
-When Finder normalization is enabled, it first atomically saves the unmodified ASR
-result beside the source as `<stem> Raw.txt`. It then verifies that the response's
-`raw_text` exactly matches that result and saves response `text` as
-`<stem> Transcribed.txt`. Both files are no-overwrite outputs; the media source is
-unchanged. If normalization fails or the normalized output already exists, the raw
-file remains and the job reports failure with its filename and reason. Non-empty
-API warnings are shown with a warning completion state rather than hidden behind a
+When Finder normalization is enabled, it verifies that the response's `raw_text`
+exactly matches the ASR result, then saves only response `text` beside the source
+as `<stem> Transcribed.txt`. This is a no-overwrite output; the media source is
+unchanged. If normalization fails, the output already exists, or writing fails,
+the job reports failure and does not save a raw-text fallback. Non-empty API
+warnings are shown with a warning completion state rather than hidden behind a
 plain success label. With normalization disabled, Finder keeps its existing single
-`<stem> Transcribed.txt` output and does not create a duplicate raw file.
+`<stem> Transcribed.txt` output containing the ASR result.
 
 These are Finder's current implementation rules in the draft PR. They do not imply
 that the PR has been merged, that the latest revision has passed CI, or that Finder's

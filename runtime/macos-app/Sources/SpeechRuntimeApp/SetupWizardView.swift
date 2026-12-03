@@ -312,6 +312,9 @@ struct SetupWizardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text(L("community.title")).font(.system(size: 20, weight: .semibold))
+                Label(L("community.wizard.comingSoon"), systemImage: "clock")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.secondary)
                 CommunityDictionaryView()
             }
         }

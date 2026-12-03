@@ -140,6 +140,19 @@ transport smoke with two half-second silent streams, not a transcription benchma
 
 ## Finder Services transcription
 
+When Nemotron diarization is enabled in the live transcription settings, Finder uses the
+installed diarization component to label speaker turns. This mode supports files up to
+30 minutes; unassigned intervals are transcribed as an unknown speaker. The result is
+an estimate, and turn boundaries may affect recognition. If the component is unavailable,
+the request fails explicitly. Finder batch transcription does not supply word timestamps,
+so paragraph breaks based on word or utterance pauses are not guaranteed.
+
+In Settings → Advanced, Model Comparison runs selected installed models sequentially on
+the same file. It reports end-to-end processing time, real-time factor, speed and the
+normalized transcript. An optional reference enables WER, ignoring case and punctuation.
+Times include decoding, queueing, possible model loading and normalization; they do not
+measure first-word latency. No comparison transcript files are saved.
+
 The installed app declares **Transcribe with Speech Runtime** («Распознать в Speech Runtime» in Russian) as an
 `NSService`. macOS registers it when the app is first launched from its installed location, and LaunchServices with
 the Services daemon (`pbs`) pick it up again after every update that relaunches the app. The service is matched by
@@ -207,14 +220,15 @@ variant, profile, or malformed file in those containers. DRM, files with no audi
 unsupported audio codecs fail explicitly. The service transcribes only the first audio track in
 each file; it does not mix or separately process additional tracks.
 
-With normalization disabled, the ASR transcript is saved beside its source as UTF-8
-`<source stem> Transcribed.txt`. With normalization enabled, the unmodified ASR transcript is
-first saved as `<source stem> Raw.txt`; only after the endpoint returns the matching `raw_text`
-does the app save normalized `text` as `<source stem> Transcribed.txt`. Both outputs use
-owner-only permissions and atomic no-overwrite creation. The media source is never changed. If
-normalization fails or the normalized output path already exists, the raw transcript remains and
-the job reports the failure and raw filename. An existing output, including a symlink at that
-path, is never replaced. File access scopes are released when a queued job ends or is cancelled.
+Dictionary normalization is enabled by default on a new installation; a previously saved
+choice to turn it off is preserved, and the settings toggle remains available. With
+normalization disabled, the ASR transcript is saved beside its source as UTF-8
+`<source stem> Transcribed.txt`. With normalization enabled, the app verifies that the endpoint
+returns the matching `raw_text`, then saves only normalized `text` to that same output name. The
+output uses owner-only permissions and atomic no-overwrite creation. The media source is never
+changed. If normalization fails or the output path already exists, the job reports failure and
+saves no transcript. An existing output, including a symlink at that path, is never replaced.
+File access scopes are released when a queued job ends or is cancelled.
 If macOS denies access, the pill shows an **Open Files & Folders Settings** action; grant
 access, return to Finder, and invoke the service again. The app also reports completion or failure
 through macOS notifications when notification permission is available.
@@ -277,7 +291,7 @@ marker (1.91 seconds in the debug test build).
 
 The installed **0.4.17, build 22** app was then checked through the real Finder context menu
 on the same 108.595-second recording. With GigaAM v3 selected and resident on the Neural Engine,
-the service produced both `Raw.txt` and `Transcribed.txt` beside the source. Both contained the
+the then-current service produced both `Raw.txt` and `Transcribed.txt` beside the source. Both contained the
 final spoken marker and all twelve occurrences of the repeated phrase «скорость обработки звука»;
 both had mode `0600`, and the source file's SHA-256 stayed unchanged. The panel showed GigaAM v3
 as the default, with no row trash button or v4 upgrade promotional text. Bundle signature verification
@@ -334,7 +348,7 @@ Validation on the installed app (2026-12-01, macOS 27.2, Apple Silicon):
   and an MP4 were transcribed and `<stem> Transcribed.txt` appeared beside each source with
   owner-only permissions; the daemon log shows one model load (28 s) followed by two instant
   transcriptions, so the first run took about 31 s and a second run with the model in memory
-  3 s. With the dictionary setting on, `<stem> Raw.txt` was written beside the normalized file.
+  3 s. In that earlier build, the dictionary setting also wrote `<stem> Raw.txt` beside the normalized file.
   The dictionary replaced nothing on this synthetic speech: the model produced spellings that are
   not among the configured aliases, and replacement matches whole aliases only.
 

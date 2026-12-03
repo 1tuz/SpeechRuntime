@@ -111,15 +111,6 @@ struct FinderOutputFailure: LocalizedError {
     static func isPermissionDenied(_ code: Int32) -> Bool { code == EACCES || code == EPERM }
 }
 
-struct FinderRawPreservedFailure: LocalizedError {
-    let rawURL: URL
-    let underlying: Error
-    var errorDescription: String? {
-        String(format: L("finder.error.normalizationRawSaved"), rawURL.lastPathComponent, underlying.localizedDescription)
-    }
-    var needsAccessHelp: Bool { (underlying as? FinderOutputFailure)?.needsAccessHelp ?? false }
-}
-
 struct FinderFileAccessFailure: LocalizedError {
     let filename: String
     var errorDescription: String? { String(format: L("finder.error.access"), filename) }
@@ -159,6 +150,7 @@ struct FinderWindowBuffer {
 
 @MainActor
 final class FinderTranscriptionQueue: ObservableObject {
+    private static let diarizationMaximumFrames = 30 * 60 * Int(AudioNormalizer.outputSampleRate)
     static let maximumQueuedFiles = 16
     static let maximumHistory = 100
     static let windowFrames = 30 * 16_000
@@ -356,7 +348,8 @@ final class FinderTranscriptionQueue: ObservableObject {
         }
         runningTask = Task.detached(priority: .utility) { [self] in
             do {
-                let rawText = try await Self.process(job: job, api: api, modelResident: modelResident) { amount, phase in
+                let rawText = try await Self.process(job: job, api: api, modelResident: modelResident,
+                    useDiarization: UserDefaults.standard.bool(forKey: "liveNemotronEnabled")) { amount, phase in
                     await self.update(id: job.id, progress: amount, phase: phase)
                 }
                 try Task.checkCancellation()
@@ -374,15 +367,6 @@ final class FinderTranscriptionQueue: ObservableObject {
                 let warningDetail = files.warnings.isEmpty ? "" : files.warnings.joined(separator: "\n") + "\n"
                 let state: FinderJob.State = files.warnings.isEmpty ? .complete : .completeWithWarning
                 await self.finish(id: job.id, state: state, detail: warningDetail + files.outputURL.lastPathComponent)
-            } catch let failure as FinderRawPreservedFailure {
-                if failure.underlying is CancellationError {
-                    let detail = String(format: L("finder.raw.saved"), failure.rawURL.lastPathComponent)
-                    await self.finish(id: job.id, state: .cancelled, detail: detail)
-                } else {
-                    await self.finish(id: job.id, state: .failed, detail: failure.localizedDescription,
-                                      needsAccessHelp: failure.needsAccessHelp)
-                    await self.notify(title: L("finder.notification.failed"), body: job.source.lastPathComponent)
-                }
             } catch is CancellationError {
                 await self.finish(id: job.id, state: .cancelled, detail: L("finder.state.cancelled"))
             } catch {
@@ -427,18 +411,13 @@ final class FinderTranscriptionQueue: ObservableObject {
         normalize: @escaping @Sendable (String) async throws -> FinderNormalizationResponse
     ) async throws -> FinderTranscriptFiles {
         guard options.enabled else {
-            return FinderTranscriptFiles(rawURL: nil, outputURL: try writeTranscript(rawText, for: source), warnings: [])
+            return FinderTranscriptFiles(outputURL: try writeTranscript(rawText, for: source), warnings: [])
         }
-        let rawURL = try writeTranscript(rawText, for: source, suffix: "Raw")
-        do {
-            try Task.checkCancellation()
-            let response = try await normalize(rawText)
-            try Task.checkCancellation()
-            let outputURL = try writeTranscript(response.text, for: source)
-            return FinderTranscriptFiles(rawURL: rawURL, outputURL: outputURL, warnings: response.warnings)
-        } catch {
-            throw FinderRawPreservedFailure(rawURL: rawURL, underlying: error)
-        }
+        try Task.checkCancellation()
+        let response = try await normalize(rawText)
+        try Task.checkCancellation()
+        let outputURL = try writeTranscript(response.text, for: source)
+        return FinderTranscriptFiles(outputURL: outputURL, warnings: response.warnings)
     }
 
     private func requestNotificationPermission() async {
@@ -484,9 +463,12 @@ final class FinderTranscriptionQueue: ObservableObject {
 
     static func process(job: FinderJob, api: RuntimeAPI,
                         modelResident: (@Sendable () async -> Bool?)? = nil,
+                        useDiarization: Bool = false,
                         progress: @escaping @Sendable (Double, FinderJob.State) async -> Void) async throws -> String {
         var windows = FinderWindowBuffer(windowFrames: windowFrames, overlapFrames: overlapFrames)
+        var canonicalSamples: [Float] = []
         var transcript = FinderTranscriptAccumulator()
+        let diarizationEnabled = useDiarization
         var normalizer: AudioNormalizer?
         var inputFrames = 0.0
         var firstWindow = true
@@ -502,16 +484,19 @@ final class FinderTranscriptionQueue: ObservableObject {
         try await FinderMediaDecoder.decode(job.source) { input in
             try Task.checkCancellation()
             if normalizer == nil { normalizer = try AudioNormalizer(inputFormat: input.format) }
+            let estimatedTotal = Int(ceil(inputFrames + Double(input.frameLength) * AudioNormalizer.outputSampleRate / input.format.sampleRate))
+            if diarizationEnabled, estimatedTotal > diarizationMaximumFrames { throw AppFailure(L("finder.diarization.limit")) }
             inputFrames += Double(input.frameLength) * AudioNormalizer.outputSampleRate / input.format.sampleRate
-            windows.append(try normalizer!.append(input))
-            while let samples = windows.takeReady() {
-                try Task.checkCancellation()
-                let recognized: String
-                do { recognized = try await api.transcribeBatch(samples: samples, model: job.model) }
-                catch { throw Self.mapTransportError(error) }
-                transcript.append(recognized)
-                // The first reply means the model is in memory: report real progress from here on.
-                if firstWindow { firstWindow = false; await progress(0, .transcribing) }
+            let converted = try normalizer!.append(input)
+            if diarizationEnabled {
+                canonicalSamples.append(contentsOf: converted)
+            } else {
+                windows.append(converted)
+                while let samples = windows.takeReady() {
+                    try Task.checkCancellation()
+                    transcript.append(try await api.transcribeBatch(samples: samples, model: job.model))
+                    if firstWindow { firstWindow = false; await progress(0, .transcribing) }
+                }
             }
             let fraction = estimatedFrames > 0 ? min(0.9, inputFrames / estimatedFrames * 0.9) : min(0.9, inputFrames / (10 * 60 * AudioNormalizer.outputSampleRate) * 0.9)
             await progress(fraction, .transcribing)
@@ -519,18 +504,75 @@ final class FinderTranscriptionQueue: ObservableObject {
         try Task.checkCancellation()
         guard let normalizer else { throw AppFailure(L("finder.error.empty")) }
         try Task.checkCancellation()
-        windows.append(try normalizer.finish())
-        if let samples = windows.finish() {
-            try Task.checkCancellation()
-            let recognized: String
-            do { recognized = try await api.transcribeBatch(samples: samples, model: job.model) }
-            catch { throw Self.mapTransportError(error) }
-            transcript.append(recognized)
+        let finalSamples = try normalizer.finish()
+        canonicalSamples.append(contentsOf: finalSamples)
+        if !diarizationEnabled {
+            windows.append(finalSamples)
+            if let samples = windows.finish() {
+                transcript.append(try await api.transcribeBatch(samples: samples, model: job.model))
+            }
+            let ordinary = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !ordinary.isEmpty else { throw AppFailure(L("finder.error.emptyResult")) }
+            return ordinary + "\n"
         }
         await progress(0.99, .transcribing)
-        let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { throw AppFailure(L("finder.error.emptyResult")) }
-        return text + "\n"
+        guard !canonicalSamples.isEmpty, canonicalSamples.count <= diarizationMaximumFrames else {
+            throw AppFailure(L("finder.diarization.limit"))
+        }
+        var text = ""
+        let durationMs = Int(Double(canonicalSamples.count) / AudioNormalizer.outputSampleRate * 1_000)
+        let turns = try await api.diarizationTurns(wav: Self.diarizationWAV(canonicalSamples), durationMs: durationMs)
+        var cursor = 0
+        for turn in turns {
+            try Task.checkCancellation()
+            let start = max(cursor, min(canonicalSamples.count, turn.startMs * 16))
+            let end = min(canonicalSamples.count, turn.endMs * 16)
+            guard end > start else { continue }
+            if start > cursor {
+                let gapText = try await transcribeRange(canonicalSamples, cursor..<start, job: job, api: api)
+                if !gapText.isEmpty { text += String(format: L("finder.diarization.unknownSpeaker"), gapText) + "\n" }
+            }
+            let recognized = try await transcribeRange(canonicalSamples, start..<end, job: job, api: api)
+            if !recognized.isEmpty {
+                text += String(format: L("finder.diarization.speaker"), turn.speaker, recognized) + "\n"
+            }
+            cursor = max(cursor, end)
+        }
+        if cursor < canonicalSamples.count {
+            let tail = try await transcribeRange(canonicalSamples, cursor..<canonicalSamples.count, job: job, api: api)
+            if !tail.isEmpty { text += String(format: L("finder.diarization.unknownSpeaker"), tail) + "\n" }
+        }
+        let formatted = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !formatted.isEmpty else { throw AppFailure(L("finder.error.emptyResult")) }
+        return formatted + "\n"
+    }
+
+    private static func transcribeRange(_ audio: [Float], _ range: Range<Int>, job: FinderJob, api: RuntimeAPI) async throws -> String {
+        let maximum = 30 * Int(AudioNormalizer.outputSampleRate)
+        var text = ""
+        var start = range.lowerBound
+        while start < range.upperBound {
+            try Task.checkCancellation()
+            let end = min(range.upperBound, start + maximum)
+            let part = try await api.transcribeBatch(samples: Array(audio[start..<end]), model: job.model)
+            text += part + " "
+            start = end
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func diarizationWAV(_ samples: [Float]) -> Data {
+        var data = Data(capacity: 44 + samples.count * 2)
+        data.append(contentsOf: "RIFF".utf8); data.appendLE(UInt32(samples.count * 2 + 36))
+        data.append(contentsOf: "WAVEfmt ".utf8); data.appendLE(UInt32(16))
+        data.appendLE(UInt16(1)); data.appendLE(UInt16(1)); data.appendLE(UInt32(16_000))
+        data.appendLE(UInt32(32_000)); data.appendLE(UInt16(2)); data.appendLE(UInt16(16))
+        data.append(contentsOf: "data".utf8); data.appendLE(UInt32(samples.count * 2))
+        for sample in samples {
+            let clipped = max(-1, min(1, sample.isFinite ? sample : 0))
+            data.appendLE(Int16((clipped * (clipped < 0 ? 32768 : 32767)).rounded()))
+        }
+        return data
     }
 
     nonisolated static func writeTranscript(_ text: String, for source: URL, suffix: String = "Transcribed") throws -> URL {
@@ -570,8 +612,14 @@ final class FinderTranscriptionQueue: ObservableObject {
     }
 }
 
+private extension Data {
+    mutating func appendLE<T: FixedWidthInteger>(_ value: T) {
+        var littleEndian = value.littleEndian
+        Swift.withUnsafeBytes(of: &littleEndian) { append(contentsOf: $0) }
+    }
+}
+
 struct FinderTranscriptFiles: Sendable {
-    let rawURL: URL?
     let outputURL: URL
     let warnings: [String]
 }

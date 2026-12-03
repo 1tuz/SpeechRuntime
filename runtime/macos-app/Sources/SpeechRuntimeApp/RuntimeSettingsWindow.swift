@@ -85,7 +85,7 @@ private struct RuntimeSettingsView: View {
     @AppStorage(RuntimeSettingsTab.preferenceKey) private var selectedTab = RuntimeSettingsTab.general.rawValue
     @AppStorage("animationsEnabled") private var animationsEnabled = false
     @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
-    @AppStorage("finderNormalizeWithDictionary") private var finderNormalize = false
+    @AppStorage("finderNormalizeWithDictionary") private var finderNormalize = true
     @AppStorage("transcriptCleanupEnabled") private var transcriptCleanupEnabled = true
     @AppStorage("transcriptParagraphPauseThresholdMs") private var transcriptParagraphPauseThresholdMs = 2_000
     @State private var languageSelection: AppLanguage = .storedValue()
@@ -159,6 +159,7 @@ private struct RuntimeSettingsView: View {
     private var advanced: some View {
         Form {
             PerformanceSettingsSection(model: model.performance)
+            ModelComparisonView(model: model)
         }.formStyle(.grouped)
     }
 

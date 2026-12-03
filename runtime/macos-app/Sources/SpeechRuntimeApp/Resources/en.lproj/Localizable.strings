@@ -1,4 +1,5 @@
 "community.title" = "Community dictionary";
+"community.wizard.comingSoon" = "GitHub integration: coming soon";
 "community.explanation" = "Use reviewed corrections from the community. Connect GitHub only if you want to share your own corrections.";
 "community.use" = "Use community dictionary";
 "community.share" = "Allow sharing my corrections";
@@ -395,8 +396,6 @@
 "finder.state.normalizing" = "Applying dictionary normalization";
 "finder.state.warning" = "Completed with warning";
 "finder.notification.warning" = "Transcript saved with a warning";
-"finder.raw.saved" = "Cancelled after saving the raw transcript: %@.";
-"finder.error.normalizationRawSaved" = "Normalization failed; raw transcript saved as %@. %@";
 "finder.hud.title" = "Finder transcription";
 "finder.hud.summary" = "%d of %d · %.0f%%";
 "finder.hud.cancelAll" = "Cancel all jobs";
@@ -557,3 +556,16 @@
 "live.systemAudio.denied" = "System audio is unavailable. Allow Speech Runtime to record the screen and system audio in System Settings → Privacy & Security.";
 "live.systemAudio.noDisplay" = "System audio is unavailable: no display was found for capture.";
 "live.audio.overflow" = "Transcription could not keep up with the audio.";
+"comparison.title" = "Compare models";
+"comparison.choose" = "Choose audio file…";
+"comparison.reference" = "Reference transcript for quality scoring (optional)";
+"comparison.note" = "Each model processes the same file. Time includes file reading, decoding, queueing, possible model loading and dictionary normalization. WER compares the processed text with the reference. RTF below 1 means faster than real time. Use consistent conditions; first-word latency is not measured.";
+"comparison.run" = "Compare models";
+"comparison.metrics" = "Time: %.2f s · RTF: %.2f · Speed: %.2f×";
+"comparison.wer" = "Word error rate (WER): %.1f%%";
+"finder.diarization.unavailable" = "Speaker diarization is enabled, but its model or runtime is unavailable. Install Nemotron diarization in Settings and try again.";
+"finder.diarization.empty" = "No speaker turns were detected in this recording.";
+"finder.diarization.invalid" = "The diarization service returned invalid speaker timings.";
+"finder.diarization.limit" = "Speaker diarization supports recordings up to 30 minutes. Split this file into shorter parts.";
+"finder.diarization.speaker" = "Speaker %1$d: %2$@";
+"finder.diarization.unknownSpeaker" = "Speaker unknown: %@";

@@ -1,65 +1,66 @@
+<div align="center">
+
 # Speech Runtime
 
-[Русская версия](README.ru.md)
+**One local speech service. One model installation. Every app can use it.**
 
-Speech Runtime is a local speech inference service for macOS. It lets independent
-applications use the same speech runtime and installed model through a private
-loopback API. Clients choose the model and operation; the runtime handles model
-loading, worker supervision, and separate streaming sessions.
+[Русская версия](README.ru.md) · [Install](#install) · [Runtime API](runtime/README.md) · [macOS guide](runtime/macos-app/README.md)
 
-## What it does
+</div>
 
-- Runs a Swift daemon and a supervised Rust inference worker.
-- Provides batch transcription and independent audio streaming sessions over a
-  bearer-token-protected API bound to `127.0.0.1:8477`.
-- Reuses loaded ASR models across requests and clients. An idle model is unloaded
-  after the configured idle period.
-- Includes a native macOS menu app for service control, model setup, and status,
-  plus the `sr` command-line client.
-- Performs inference locally. Internet access is used by the installer and when
-  downloading model files; model downloads are not part of audio requests.
-- Normalizes transcripts through a shared personal dictionary and can merge
-  reviewed community corrections from a separate public dictionary repository;
-  a GitHub account is only needed to contribute corrections, not to use them.
+Speech Runtime runs speech models locally on macOS and makes them available to independent apps through a private API. Choose the model and operation in the client; the runtime manages model loading and isolated streaming sessions.
 
-## Current support
+<p align="center">
+  <img src="Attach/menu-status.png" alt="Speech Runtime menu app showing service status, selected model, compute backend, and memory use" width="320">
+  &nbsp;&nbsp;
+  <img src="Attach/model-settings.png" alt="Speech Runtime settings showing installed recognition models and model retention" width="560">
+</p>
 
-The app's primary model is GigaAM v4 E2E RNN-T Q8 (`gigaam-v4-rnnt`).
-NVIDIA Parakeet Ultra Q8_0 is also available.
-Downloads are pinned by revision, size and SHA-256. The daemon can also be
-configured with additional models supported by its worker. Model support depends
-on the model artifact and selected compute backend.
+<p align="center"><sub>Control the local service from the menu bar and manage installed models in Settings.</sub></p>
 
-Streaming sessions accept audio incrementally and return finalized utterances.
-Interim hypotheses are not currently available. Some models return token start
-times; these are not guaranteed word boundaries. GigaAM-v4 RNN-T does not expose
-word timestamps through this runtime.
+## What you can do
 
-Optional TTS and Nemotron diarization integrations require separately installed
-components and configuration. Smart Turn end-of-turn detection is available as
-an explicit `POST /v1/audio/turn` operation. WeSpeaker and LS-EEND inference are
-not implemented. Microphone voice processing uses the optional native macOS
-facility. Existing LocalVQE assets are not removed automatically.
+- Share one locally loaded speech model across independent client applications.
+- Transcribe audio in batches or send audio incrementally to independent streaming sessions.
+- Use the native macOS app or the bundled `sr` command-line client.
+- Keep audio processing on the Mac. The installer and model manager use the network to download app and model files; audio requests are handled locally.
+- Normalize transcripts with a personal dictionary.
+
+Clients choose the model and operation explicitly. Unknown model names return an error instead of silently switching models. The runtime does not capture audio, choose a model based on speech content, or manage an application's transcript workflow.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="Attach/setup-permissions.png" alt="Setup wizard explaining separate microphone and system-audio permissions" width="100%"><br><sub>Setup explains microphone and system-audio permissions separately.</sub></td>
+    <td align="center" width="50%"><img src="Attach/live-dictation.png" alt="Live dictation window with audio-source controls and recording status" width="100%"><br><sub>Live dictation controls and recording status.</sub></td>
+  </tr>
+</table>
+
+The screenshots show real application interfaces. Available models and some labels may change between releases.
+
+## Models and limits
+
+The app's primary model is GigaAM v4 E2E RNN-T Q8 (`gigaam-v4-rnnt`); NVIDIA Parakeet Ultra Q8_0 is also available. Downloads are pinned by revision, size, and SHA-256. The daemon can also be configured with additional models supported by its worker, depending on the model files and compute backend.
+
+Streaming sessions return finalized utterances; interim hypotheses are not currently available. Some models provide token timestamps, which are not guaranteed to be word boundaries. GigaAM-v4 RNN-T does not expose word timestamps through this runtime.
+
+Optional TTS and Nemotron diarization integrations need separately installed components and configuration. Smart Turn end-of-turn detection is available as an explicit `POST /v1/audio/turn` operation. WeSpeaker and LS-EEND inference are not implemented. Microphone voice processing uses an optional native macOS facility. Existing LocalVQE assets are not removed automatically.
 
 ## Install
 
-Requirements: an Apple Silicon Mac running macOS 15 or later. The installer
-downloads the latest release DMG, verifies its SHA-256 checksum, and
-copies the app to `~/Applications` without administrator access.
+Requires an Apple Silicon Mac running macOS 15 or later. The installer downloads the latest release DMG, verifies its SHA-256 checksum, and copies the app to `~/Applications` without administrator access.
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/1tuz/Speech-Runtime/main/install.sh)
 open "$HOME/Applications/Speech Runtime.app"
 ```
 
-On first setup, turn on the service to install and prepare the default GigaAM
-model. Model preparation and the first Neural Engine compilation can take time.
-The app reports progress and errors. See the [macOS app guide](runtime/macos-app/README.md)
-for updates, optional models, and build requirements.
+On first setup, turn on the service to install and prepare the default GigaAM model. Model preparation and the first Neural Engine compilation can take time; the app reports progress and errors.
 
 ## Use
 
-The `sr` client is inside the app bundle. Add it to `PATH` if desired:
+The `sr` client is inside the app bundle. Add it to `PATH` if you want to use it from a terminal:
 
 ```bash
 export PATH="$HOME/Applications/Speech Runtime.app/Contents/MacOS:$PATH"
@@ -67,25 +68,20 @@ sr health
 sr models
 sr transcribe recording.wav --model gigaam --priority batch
 sr features
-sr enhance recording.wav --out recording.enhanced.wav
 ```
 
-Other applications can use the local HTTP API at `http://127.0.0.1:8477`.
-`GET /health` is unauthenticated; other routes require the bearer token stored at
-`~/Library/Application Support/SpeechRuntime/token`. The API supports model
-listing and loading, batch transcription, and stream creation, audio submission,
-event polling, ending, and cancellation. See the [runtime guide](runtime/README.md)
-for request details and examples.
+Other applications can use the local API at `http://127.0.0.1:8477`. `GET /health` is unauthenticated; other routes require the bearer token stored at `~/Library/Application Support/SpeechRuntime/token`. The API supports model listing and loading, batch transcription, and stream creation, audio submission, event polling, ending, and cancellation.
 
-Clients own their session IDs and audio capture. The runtime does not capture a
-microphone, select a model based on audio content, or manage an application's
-transcript workflow. Unknown model names return an error; the runtime does not
-silently switch models.
+```bash
+curl http://127.0.0.1:8477/health
+```
 
-## Documentation
+See the [runtime guide](runtime/README.md) for authenticated request examples and configuration.
+
+## More
 
 - [Runtime API, configuration, and implemented integrations](runtime/README.md)
 - [macOS app installation, operation, and packaging](runtime/macos-app/README.md)
 - [Diarization API](runtime/docs/diarization-api.md)
-- [Product requirements and roadmap](docs/vision.md) (planning context)
-- [Model evaluation notes](experiments/pilot/README.md) (experimental results and limitations)
+- [Product requirements and roadmap](docs/vision.md) — planning context
+- [Model evaluation notes](experiments/pilot/README.md) — experimental results and limitations
