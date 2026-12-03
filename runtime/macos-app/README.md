@@ -432,6 +432,11 @@ timings. Real meeting accuracy and long-recording resource use remain unmeasured
 
 The transcription window offers optional native macOS Voice Processing for the
 microphone. Previously downloaded LocalVQE files are left untouched.
+Voice Processing may expose a multichannel input: live capture selects channel 0
+before resampling, while ordinary microphone and system-audio inputs retain the
+normal downmix. On the tested Mac, automatic downmix of the nine-channel Voice
+Processing input produced silence; channel 0 preserved speech. The processing
+engine requests minimum system-audio ducking, which does not guarantee no ducking.
 
 ### Automatic end of dictation
 

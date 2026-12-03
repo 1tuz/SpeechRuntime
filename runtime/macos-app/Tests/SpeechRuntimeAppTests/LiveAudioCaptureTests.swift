@@ -5,6 +5,24 @@ import XCTest
 @testable import SpeechRuntimeApp
 
 final class LiveAudioCaptureTests: XCTestCase {
+    func testVoiceProcessingUsesFirstChannelWithoutChangingDefaultDownmix() async throws {
+        let stereo = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: false))
+        let input = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: stereo, frameCapacity: 480))
+        input.frameLength = 480
+        for i in 0..<480 {
+            input.floatChannelData![0][i] = 0.5
+            input.floatChannelData![1][i] = -0.5
+        }
+        let capture = LiveAudioCapture(mode: .microphone)
+        try capture.attachMicrophone(format: stereo, voiceProcessing: true)
+        capture.append(input)
+        capture.finish()
+        var peak: Float = 0
+        for await packet in capture.samples {
+            peak = max(peak, packet.samples.map { abs($0) }.max() ?? 0)
+        }
+        XCTAssertGreaterThan(peak, 0.3)
+    }
     private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
 
     func testDiagnosticsSeparateTracksAndResetOnModeChange() throws {

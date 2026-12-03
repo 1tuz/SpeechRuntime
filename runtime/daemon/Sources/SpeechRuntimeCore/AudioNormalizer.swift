@@ -36,7 +36,7 @@ public final class AudioNormalizer {
     private let converter: AVAudioConverter?
     private var ended = false
 
-    public init(inputFormat: AVAudioFormat, outputSampleRate: Double = outputSampleRate) throws {
+    public init(inputFormat: AVAudioFormat, outputSampleRate: Double = outputSampleRate, inputChannel: Int? = nil) throws {
         guard inputFormat.sampleRate.isFinite, inputFormat.sampleRate >= 1_000, inputFormat.sampleRate <= 384_000,
               inputFormat.channelCount > 0, inputFormat.channelCount <= 32,
               outputSampleRate.isFinite, outputSampleRate >= 1_000, outputSampleRate <= 384_000 else {
@@ -50,6 +50,9 @@ public final class AudioNormalizer {
         ) else {
             throw RuntimeError.message("could not create canonical audio format")
         }
+        if let inputChannel, inputChannel < 0 || inputChannel >= Int(inputFormat.channelCount) {
+            throw RuntimeError.message("invalid input channel")
+        }
 
         self.inputFormat = inputFormat
         self.outputFormat = outputFormat
@@ -57,7 +60,12 @@ public final class AudioNormalizer {
             converter = nil
         } else if let created = AVAudioConverter(from: inputFormat, to: outputFormat) {
             converter = created
-            created.downmix = true
+            if let inputChannel {
+                created.downmix = false
+                created.channelMap = [NSNumber(value: inputChannel)]
+            } else {
+                created.downmix = true
+            }
         } else {
             throw RuntimeError.message("unsupported audio format: \(inputFormat)")
         }

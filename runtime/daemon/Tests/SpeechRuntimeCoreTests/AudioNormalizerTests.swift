@@ -3,6 +3,13 @@ import XCTest
 @testable import SpeechRuntimeCore
 
 final class AudioNormalizerTests: XCTestCase {
+    func testExplicitChannelZeroPreservesVoiceInsteadOfDownmix() throws {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: false))
+        let input = try stereoBuffer(format: format, left: [Float](repeating: 0.5, count: 480), right: [Float](repeating: -0.5, count: 480))
+        let normalizer = try AudioNormalizer(inputFormat: format, inputChannel: 0)
+        let output = try normalizer.append(input) + normalizer.finish()
+        XCTAssertGreaterThan(output.map { abs($0) }.max() ?? 0, 0.3)
+    }
     func testPreflightBoundsCanonicalDurationAndDecodedFloatExpansion() throws {
         XCTAssertEqual(try AudioNormalizer.preflight(frameCount: 9_600_000, sampleRate: 16_000, channels: 1), 9_600_000)
         XCTAssertThrowsError(try AudioNormalizer.preflight(frameCount: 9_600_001, sampleRate: 16_000, channels: 1)) { error in

@@ -2,8 +2,11 @@
 import AVFoundation
 import Combine
 import Foundation
+import os
 import SpeechRuntimeCore
 import SpeechTextTools
+
+private let captureLog = Logger(subsystem: "com.speechruntime.app", category: "capture")
 
 /// Where the dictation audio comes from.
 enum AudioSource: String, CaseIterable, Identifiable {
@@ -288,6 +291,7 @@ final class LiveTranscriptionModel: ObservableObject {
                 // Microphone permission is asked only when the selected source uses it;
                 // macOS asks for system audio permission when that capture starts.
                 if audioSource.usesMicrophone {
+                    captureLog.info("Requesting microphone permission")
                     guard await AVCaptureDevice.requestAccess(for: .audio) else {
                         throw LiveCaptureError.message(L("live.microphone.denied"))
                     }
@@ -299,7 +303,9 @@ final class LiveTranscriptionModel: ObservableObject {
                 let formattingAPI = RuntimeAPI(endpoint: api.baseURL)
                 client = api
                 self.streamAPI = opener
+                captureLog.info("Opening recognition stream")
                 try await self.ensureStreams(for: self.audioSource)
+                captureLog.info("Recognition stream opened; starting audio inputs")
                 try Task.checkCancellation()
                 let capture = LiveAudioCapture(mode: audioSource)
                 self.capture = capture
@@ -328,6 +334,9 @@ final class LiveTranscriptionModel: ObservableObject {
                             throw LiveCaptureError.message(data["message"] as? String ?? L("live.error.events"))
                         }
                         if name == "speech_start" { self.speechTracks.insert(track) }
+                        if name == "speech_start" || name == "final" {
+                            captureLog.info("Recognition event track=\(track.rawValue, privacy: .public) type=\(name, privacy: .public)")
+                        }
                         guard name == "final" else { continue }
                         guard let raw = data["text"] as? String else {
                             throw LiveCaptureError.message(L("live.error.events"))
@@ -435,6 +444,9 @@ final class LiveTranscriptionModel: ObservableObject {
                             throw LiveCaptureError.message(L("live.error.events"))
                         }
                         self.sentSamples[packet.track] = total
+                        if total == packet.samples.count || total / 16000 != (total - packet.samples.count) / 16000 {
+                            captureLog.info("API audio track=\(packet.track.rawValue, privacy: .public) samples=\(total, privacy: .public)")
+                        }
                         if packet.track == .system, self.nemotronSessionEnabled {
                             self.appendSystemRecording(packet.samples)
                         }
@@ -541,6 +553,7 @@ final class LiveTranscriptionModel: ObservableObject {
                 // Starting was cancelled by the user.
             } catch {
                 if !Task.isCancelled && self.generation == currentGeneration {
+                    captureLog.error("Capture failed: \(error.localizedDescription, privacy: .private)")
                     self.errorMessage = error.localizedDescription
                 }
             }
@@ -659,10 +672,12 @@ final class LiveTranscriptionModel: ObservableObject {
                 var voiceProcessingEnabled = false
                 if micProcessing == .appleVoice {
                     do {
+                        _ = engine.mainMixerNode
                         // Voice processing must be enabled before the tap and before
                         // the working format is read: enabling it switches the input
                         // node to the voice-processing format.
                         try input.setVoiceProcessingEnabled(true)
+                        input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
                         voiceProcessingEnabled = true
                     } catch {
                         // Explicit notice; capture continues with the raw signal.
@@ -670,10 +685,11 @@ final class LiveTranscriptionModel: ObservableObject {
                     }
                 }
                 let format = input.outputFormat(forBus: 0)
+                captureLog.info("Microphone input rate=\(format.sampleRate, privacy: .public) channels=\(format.channelCount, privacy: .public) voiceProcessing=\(voiceProcessingEnabled, privacy: .public)")
                 guard format.sampleRate > 0, format.channelCount > 0 else {
                     throw LiveCaptureError.message(L("live.microphone.missing"))
                 }
-                try capture.attachMicrophone(format: format)
+                try capture.attachMicrophone(format: format, voiceProcessing: voiceProcessingEnabled)
                 input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, when in
                     if !buffer.format.isEqual(format) {
                         capture.resetMicrophoneConverter(format: buffer.format)
@@ -683,6 +699,7 @@ final class LiveTranscriptionModel: ObservableObject {
                         : nil
                     capture.append(buffer, captureTime: captureTime)
                 }
+                engine.prepare()
                 do { try engine.start() } catch { input.removeTap(onBus: 0); throw error }
                 self.engine = engine
                 self.activeMicProcessing = voiceProcessingEnabled ? .appleVoice : .none
@@ -1026,11 +1043,13 @@ final class LiveAudioCapture: @unchecked Sendable {
     let samples: AsyncStream<LiveAudioPacket>
     private let continuation: AsyncStream<LiveAudioPacket>.Continuation
     private var normalizer: AudioNormalizer?
+    private var microphoneVoiceProcessing = false
     private let lock = NSLock()
     private var storedFailure: Error?
     private var mode: AudioSource
     private var voicePacketSequence = 0
     private var packetCount = 0
+    private var microphoneInputBuffers = 0
     private var lastLevel: Float = 0
     private var maximumLevel: Float = 0
     private var trackStats: [AudioTrack: (packets: Int, level: Float, peak: Float)] = [:]
@@ -1060,13 +1079,14 @@ final class LiveAudioCapture: @unchecked Sendable {
     }
 
     /// Creates or rebuilds the microphone converter when the input format changes.
-    func attachMicrophone(format: AVAudioFormat) throws {
+    func attachMicrophone(format: AVAudioFormat, voiceProcessing: Bool = false) throws {
         lock.lock(); defer { lock.unlock() }
         if let normalizer {
-            if normalizer.inputFormat.isEqual(format) { return }
+            if normalizer.inputFormat.isEqual(format), microphoneVoiceProcessing == voiceProcessing { return }
             microphoneTimelineValid = false
         }
-        normalizer = try AudioNormalizer(inputFormat: format)
+        normalizer = try AudioNormalizer(inputFormat: format, inputChannel: voiceProcessing ? 0 : nil)
+        microphoneVoiceProcessing = voiceProcessing
         microphoneTimelineStart = nil
         microphoneInputEndTime = nil
         microphoneHasSeenInput = false
@@ -1081,7 +1101,7 @@ final class LiveAudioCapture: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         if normalizer?.inputFormat.isEqual(format) == true { return }
         let rebuilt: AudioNormalizer
-        do { rebuilt = try AudioNormalizer(inputFormat: format) }
+        do { rebuilt = try AudioNormalizer(inputFormat: format, inputChannel: microphoneVoiceProcessing ? 0 : nil) }
         catch { storedFailure = error; continuation.finish(); return }
         normalizer = rebuilt
         microphoneTimelineStart = nil
@@ -1104,6 +1124,13 @@ final class LiveAudioCapture: @unchecked Sendable {
     func append(_ buffer: AVAudioPCMBuffer, captureTime: TimeInterval? = nil) {
         lock.lock(); defer { lock.unlock() }
         guard storedFailure == nil, let normalizer else { return }
+        microphoneInputBuffers += 1
+        if microphoneInputBuffers == 1 || microphoneInputBuffers % 64 == 0 {
+            let peak = buffer.floatChannelData.map { channel in
+                (0..<Int(buffer.frameLength)).reduce(Float.zero) { max($0, abs(channel[0][$1])) }
+            } ?? 0
+            captureLog.info("Microphone tap buffers=\(self.microphoneInputBuffers, privacy: .public) frames=\(buffer.frameLength, privacy: .public) rate=\(buffer.format.sampleRate, privacy: .public) peak=\(peak, privacy: .public)")
+        }
         do {
             let packetStartOffset = microphoneOutputSampleCount
             let microphone = try normalizer.append(buffer)
@@ -1113,6 +1140,9 @@ final class LiveAudioCapture: @unchecked Sendable {
                 sampleRate: buffer.format.sampleRate,
                 outputSampleOffset: packetStartOffset)
             microphoneOutputSampleCount += microphone.count
+            if microphoneInputBuffers == 1 || microphoneInputBuffers % 64 == 0 {
+                captureLog.info("Normalizer output samples=\(self.microphoneOutputSampleCount, privacy: .public)")
+            }
             guard !microphone.isEmpty else { return }
             let voiceSequence = recordMicrophoneVoice(microphone)
             switch mode {
