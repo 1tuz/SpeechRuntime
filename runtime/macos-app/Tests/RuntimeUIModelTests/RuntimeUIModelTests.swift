@@ -107,13 +107,13 @@ final class RuntimeUIModelTests: XCTestCase {
 }
 
 final class SetupWizardTests: XCTestCase {
-    func testStepOrderWalksAllSevenSteps() {
+    func testStepOrderWalksAllEightSteps() {
         var state = SetupWizardState()
         XCTAssertEqual(state.step, .welcome)
         XCTAssertEqual(state.stepNumber, 1)
-        XCTAssertEqual(state.totalSteps, 7)
+        XCTAssertEqual(state.totalSteps, 8)
         XCTAssertTrue(state.isFirst)
-        for expected in [SetupWizardState.Step.permissions, .login, .idle, .capabilities, .optionalModels, .ready] {
+        for expected in [SetupWizardState.Step.permissions, .login, .idle, .capabilities, .speechModels, .optionalModels, .ready] {
             state.next()
             XCTAssertEqual(state.step, expected)
         }
@@ -125,6 +125,8 @@ final class SetupWizardTests: XCTestCase {
         var state = SetupWizardState(step: .ready)
         state.back()
         XCTAssertEqual(state.step, .optionalModels)
+        state.back()
+        XCTAssertEqual(state.step, .speechModels)
         state.back()
         XCTAssertEqual(state.step, .capabilities)
         state.back()  // idle

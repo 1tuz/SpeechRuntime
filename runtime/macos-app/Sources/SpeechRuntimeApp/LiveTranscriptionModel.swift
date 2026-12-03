@@ -127,6 +127,8 @@ final class LiveTranscriptionModel: ObservableObject {
     @Published private(set) var isStarting = false
 
     private var engine: AVAudioEngine?
+    private var microphoneEngineObserver: NSObjectProtocol?
+    private var microphoneEngineNeedsRestart = false
     /// The processing mode the running engine input was built with; a change
     /// requires the node rebuild handled in `startAudioSources`.
     private var activeMicProcessing: MicrophoneProcessingMode = .none
@@ -303,6 +305,7 @@ final class LiveTranscriptionModel: ObservableObject {
                 self.capture = capture
                 try await self.startAudioSources(capture)
                 try Task.checkCancellation()
+                self.resetSignalDiagnostics()
                 self.isStarting = false
                 self.isRecording = true
                 @MainActor func drain(_ track: AudioTrack, _ wait: Double, end: TimeInterval?) async throws -> Bool {
@@ -378,10 +381,13 @@ final class LiveTranscriptionModel: ObservableObject {
                         while !Task.isCancelled, self.generation == currentGeneration {
                             let elapsed = ProcessInfo.processInfo.systemUptime - self.signalDiagnosticsStartedAt
                             let stats = capture.signalSnapshot()
+                            let missingTrack = Self.tracks(for: self.audioSource).first {
+                                capture.signalSnapshot(for: $0).packets == 0
+                            }
                             self.audioLevel = stats.level
                             self.capturedAudio = stats.packets > 0
-                            if elapsed >= 4, !self.signalWarningShown, stats.packets == 0 {
-                                self.captureWarning = L("live.error.noAudio")
+                            if elapsed >= 4, !self.signalWarningShown, let missingTrack {
+                                self.captureWarning = L(missingTrack == .microphone ? "live.error.noMicrophoneAudio" : "live.error.noSystemAudio")
                                 self.warningMessage = self.captureWarning
                                 self.signalWarningShown = true
                             } else if elapsed >= 8, !self.signalWarningShown, stats.peak < 0.0001,
@@ -391,7 +397,7 @@ final class LiveTranscriptionModel: ObservableObject {
                                 self.captureWarning = self.silentAudioMessage()
                                 self.warningMessage = self.captureWarning
                                 self.signalWarningShown = true
-                            } else if stats.packets > 0, stats.peak >= 0.0001,
+                            } else if self.captureWarning != nil, missingTrack == nil, stats.packets > 0, stats.peak >= 0.0001,
                                       self.warningMessage == self.captureWarning {
                                 self.warningMessage = nil
                                 self.captureWarning = nil
@@ -621,8 +627,10 @@ final class LiveTranscriptionModel: ObservableObject {
                 current.stop(); deviceCapture = nil
             } else if wantedDeviceID != nil, let current = deviceCapture, current.deviceID != wantedDeviceID {
                 current.stop(); deviceCapture = nil
-            } else if wantedDeviceID == nil, engine != nil, activeMicProcessing != micProcessing {
-                // Voice processing is fixed when the input node is created.
+            } else if wantedDeviceID == nil, engine != nil,
+                      activeMicProcessing != micProcessing || microphoneEngineNeedsRestart {
+                // Voice processing and the tap format are fixed when the input
+                // node is created. Rebuild after a mode change or route change.
                 stopMicrophone()
             }
         }
@@ -648,12 +656,14 @@ final class LiveTranscriptionModel: ObservableObject {
             } else {
                 let engine = AVAudioEngine()
                 let input = engine.inputNode
+                var voiceProcessingEnabled = false
                 if micProcessing == .appleVoice {
                     do {
                         // Voice processing must be enabled before the tap and before
                         // the working format is read: enabling it switches the input
                         // node to the voice-processing format.
                         try input.setVoiceProcessingEnabled(true)
+                        voiceProcessingEnabled = true
                     } catch {
                         // Explicit notice; capture continues with the raw signal.
                         warningMessage = L("live.mic-processing.apple-unavailable")
@@ -665,6 +675,9 @@ final class LiveTranscriptionModel: ObservableObject {
                 }
                 try capture.attachMicrophone(format: format)
                 input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, when in
+                    if !buffer.format.isEqual(format) {
+                        capture.resetMicrophoneConverter(format: buffer.format)
+                    }
                     let captureTime = when.isHostTimeValid
                         ? AVAudioTime.seconds(forHostTime: when.hostTime)
                         : nil
@@ -672,7 +685,24 @@ final class LiveTranscriptionModel: ObservableObject {
                 }
                 do { try engine.start() } catch { input.removeTap(onBus: 0); throw error }
                 self.engine = engine
-                self.activeMicProcessing = micProcessing
+                self.activeMicProcessing = voiceProcessingEnabled ? .appleVoice : .none
+                self.microphoneEngineNeedsRestart = false
+                self.microphoneEngineObserver = NotificationCenter.default.addObserver(
+                    forName: .AVAudioEngineConfigurationChange,
+                    object: engine,
+                    queue: .main
+                ) { [weak self, weak engine] _ in
+                    guard let engine else { return }
+                    Task { @MainActor [weak self, weak engine] in
+                        guard let self, let engine, self.engine === engine,
+                              self.audioSource.usesMicrophone, self.isRecording else { return }
+                        // The default device can change while retaining the same format.
+                        self.microphoneEngineNeedsRestart = true
+                        if !self.sourceSwitchInFlight {
+                            self.beginSourceSwitch()
+                        }
+                    }
+                }
             }
         }
         if audioSource.usesSystem, systemCapture == nil {
@@ -690,9 +720,15 @@ final class LiveTranscriptionModel: ObservableObject {
     }
 
     private func stopMicrophone() {
+        if let microphoneEngineObserver {
+            NotificationCenter.default.removeObserver(microphoneEngineObserver)
+            self.microphoneEngineObserver = nil
+        }
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
+        microphoneEngineNeedsRestart = false
+        activeMicProcessing = .none
         deviceCapture?.stop()
         deviceCapture = nil
     }
@@ -727,6 +763,10 @@ final class LiveTranscriptionModel: ObservableObject {
                     self.sourceSwitchInFlight = false
                     self.sourceSwitchTarget = nil
                     self.sourceSwitchTask = nil
+                    if self.microphoneEngineNeedsRestart, self.isRecording,
+                       self.audioSource.usesMicrophone {
+                        self.beginSourceSwitch()
+                    }
                 }
             }
             guard self.generation == switchGeneration, self.isRecording else { return }
@@ -993,6 +1033,12 @@ final class LiveAudioCapture: @unchecked Sendable {
     private var packetCount = 0
     private var lastLevel: Float = 0
     private var maximumLevel: Float = 0
+    private var trackStats: [AudioTrack: (packets: Int, level: Float, peak: Float)] = [:]
+
+    func signalSnapshot(for track: AudioTrack) -> (packets: Int, level: Float, peak: Float) {
+        lock.lock(); defer { lock.unlock() }
+        return trackStats[track] ?? (0, 0, 0)
+    }
 
     func signalSnapshot() -> (packets: Int, level: Float, peak: Float) {
         lock.lock(); defer { lock.unlock() }
@@ -1013,21 +1059,18 @@ final class LiveAudioCapture: @unchecked Sendable {
         continuation = saved
     }
 
-    /// Creates the microphone converter once per session; the format must not change after.
+    /// Creates or rebuilds the microphone converter when the input format changes.
     func attachMicrophone(format: AVAudioFormat) throws {
         lock.lock(); defer { lock.unlock() }
         if let normalizer {
-            guard normalizer.inputFormat.isEqual(format) else {
-                throw LiveCaptureError.message("Microphone audio format changed during capture")
-            }
-            return
+            if normalizer.inputFormat.isEqual(format) { return }
+            microphoneTimelineValid = false
         }
         normalizer = try AudioNormalizer(inputFormat: format)
         microphoneTimelineStart = nil
-        microphoneOutputSampleCount = 0
         microphoneInputEndTime = nil
         microphoneHasSeenInput = false
-        microphoneTimelineValid = true
+        microphoneTimelineValid = microphoneOutputSampleCount == 0
     }
 
     /// Rebuilds the microphone converter after an in-session device switch
@@ -1036,15 +1079,25 @@ final class LiveAudioCapture: @unchecked Sendable {
     /// emitted, so segment ordering degrades to arrival — never to a failure.
     func resetMicrophoneConverter(format: AVAudioFormat) {
         lock.lock(); defer { lock.unlock() }
-        guard let rebuilt = try? AudioNormalizer(inputFormat: format) else { return }
+        if normalizer?.inputFormat.isEqual(format) == true { return }
+        let rebuilt: AudioNormalizer
+        do { rebuilt = try AudioNormalizer(inputFormat: format) }
+        catch { storedFailure = error; continuation.finish(); return }
         normalizer = rebuilt
         microphoneTimelineStart = nil
         microphoneInputEndTime = nil
         microphoneHasSeenInput = false
+        microphoneTimelineValid = microphoneOutputSampleCount == 0
     }
 
     func setMode(_ value: AudioSource) {
         lock.lock(); defer { lock.unlock() }
+        if mode != value {
+            trackStats.removeAll()
+            packetCount = 0
+            lastLevel = 0
+            maximumLevel = 0
+        }
         mode = value
     }
 
@@ -1144,6 +1197,8 @@ final class LiveAudioCapture: @unchecked Sendable {
         packetCount += 1
         lastLevel = data.reduce(Float.zero) { max($0, $1.isFinite ? abs($1) : 0) }
         maximumLevel = max(maximumLevel, lastLevel)
+        let previous = trackStats[track] ?? (packets: 0, level: Float.zero, peak: Float.zero)
+        trackStats[track] = (previous.packets + 1, lastLevel, max(previous.peak, lastLevel))
         let packet = LiveAudioPacket(track: track, samples: data, captureTime: captureTime,
                                      voiceSequence: voiceSequence ?? voicePacketSequence)
         if case .dropped = continuation.yield(packet) {

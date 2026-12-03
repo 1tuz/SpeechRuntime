@@ -71,20 +71,52 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     // MARK: - SCStreamOutput
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .audio, sampleBuffer.isValid,
-              let formatDescription = CMSampleBufferGetFormatDescription(sampleBuffer) else { return }
+        guard type == .audio else { return }
+        guard sampleBuffer.isValid,
+              let formatDescription = CMSampleBufferGetFormatDescription(sampleBuffer) else {
+            failure(LiveCaptureError.message("System audio sample has no valid format description"))
+            return
+        }
         let format = AVAudioFormat(cmAudioFormatDescription: formatDescription)
-        var bufferList = AudioBufferList()
+        guard format.sampleRate.isFinite, format.sampleRate > 0,
+              format.channelCount > 0 else {
+            failure(LiveCaptureError.message("System audio sample has an invalid audio format"))
+            return
+        }
+        let frameCount = CMSampleBufferGetNumSamples(sampleBuffer)
+        guard frameCount > 0, frameCount <= Int(AVAudioFrameCount.max) else { return }
+
+        let channels = Int(format.channelCount)
+        let listByteCount: Int
+        do {
+            listByteCount = try Self.audioBufferListByteCount(channelCount: channels)
+        } catch {
+            failure(error)
+            return
+        }
+        let rawList = UnsafeMutableRawPointer.allocate(
+            byteCount: listByteCount,
+            alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { rawList.deallocate() }
+        let bufferList = rawList.assumingMemoryBound(to: AudioBufferList.self)
+        bufferList.pointee.mNumberBuffers = UInt32(channels)
         var blockBuffer: CMBlockBuffer?
         let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
-            sampleBuffer, bufferListSizeNeededOut: nil, bufferListOut: &bufferList,
-            bufferListSize: MemoryLayout<AudioBufferList>.size, blockBufferAllocator: kCFAllocatorDefault,
+            sampleBuffer, bufferListSizeNeededOut: nil, bufferListOut: bufferList,
+            bufferListSize: listByteCount, blockBufferAllocator: kCFAllocatorDefault,
             blockBufferMemoryAllocator: kCFAllocatorDefault, flags: 0, blockBufferOut: &blockBuffer
         )
-        guard status == noErr, blockBuffer != nil,
-              let pcm = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: &bufferList, deallocator: nil) else { return }
-        pcm.frameLength = AVAudioFrameCount(CMSampleBufferGetNumSamples(sampleBuffer))
+        guard status == noErr else {
+            failure(LiveCaptureError.message("Could not read system audio buffers (status \(status))"))
+            return
+        }
+        guard blockBuffer != nil else {
+            failure(LiveCaptureError.message("System audio buffer storage is unavailable"))
+            return
+        }
+        defer { withExtendedLifetime(blockBuffer) {} }
         do {
+            let pcm = try Self.pcmBuffer(from: bufferList, format: format, frameCount: frameCount)
             let inputTime = hostCaptureTime(for: sampleBuffer, stream: stream)
             let outputSampleOffset = outputSampleCount
             let samples = try normalizer(for: format).append(pcm)
@@ -98,6 +130,33 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
                 handler(samples, captureTime)
             }
         } catch { failure(error) }
+    }
+
+    static func audioBufferListByteCount(channelCount: Int) throws -> Int {
+        guard channelCount > 0,
+              channelCount <= 32 else {
+            throw LiveCaptureError.message("System audio format has an invalid channel count")
+        }
+        let extraBufferCount = channelCount - 1
+        let (extraBytes, overflow) = MemoryLayout<AudioBuffer>.size.multipliedReportingOverflow(by: extraBufferCount)
+        let (byteCount, additionOverflow) = MemoryLayout<AudioBufferList>.size.addingReportingOverflow(extraBytes)
+        guard !overflow, !additionOverflow else {
+            throw LiveCaptureError.message("System audio buffer list is too large")
+        }
+        return byteCount
+    }
+
+    static func pcmBuffer(
+        from bufferList: UnsafeMutablePointer<AudioBufferList>,
+        format: AVAudioFormat,
+        frameCount: Int
+    ) throws -> AVAudioPCMBuffer {
+        guard frameCount > 0, frameCount <= Int(AVAudioFrameCount.max),
+              let pcm = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: bufferList, deallocator: nil) else {
+            throw LiveCaptureError.message("Could not create a PCM buffer for system audio")
+        }
+        pcm.frameLength = AVAudioFrameCount(frameCount)
+        return pcm
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) { failure(error) }

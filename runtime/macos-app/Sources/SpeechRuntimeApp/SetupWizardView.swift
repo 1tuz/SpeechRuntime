@@ -50,6 +50,7 @@ struct SetupWizardView: View {
                 case .login: loginStep
                 case .idle: idleStep
                 case .capabilities: capabilitiesStep
+                case .speechModels: speechModelsStep
                 case .optionalModels: optionalModelsStep
                 case .ready: readyStep
                 }
@@ -248,6 +249,25 @@ struct SetupWizardView: View {
             capabilityRow(L("capability.interim"), RuntimeCapabilities.interim)
             capabilityAvailabilityRow(L("capability.timestamps"), L("capability.value.modelDependent"))
             capabilityRow(L("capability.diarization"), RuntimeCapabilities.diarization)
+        }
+    }
+
+    private var speechModelsStep: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(L("wizard.models.title")).font(.system(size: 20, weight: .semibold))
+                Text(L("wizard.models.body"))
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                ASRModelsSection(model: model)
+                if model.phase == .downloading {
+                    ProgressView(value: model.downloadProgress)
+                }
+                if let failure = model.failure {
+                    Text(failure).foregroundStyle(.red).font(.caption)
+                        .textSelection(.enabled)
+                }
+            }
         }
     }
 

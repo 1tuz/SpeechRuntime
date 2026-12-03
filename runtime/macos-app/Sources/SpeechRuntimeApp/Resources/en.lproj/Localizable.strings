@@ -1,6 +1,8 @@
 "settings.tab.advanced" = "Advanced";
 "live.signal" = "Microphone or system input level";
 "live.error.noAudio" = "No audio packets received. Check the selected input and microphone permission.";
+"live.error.noMicrophoneAudio" = "No microphone audio received. Check the system input and microphone permission.";
+"live.error.noSystemAudio" = "No system audio received. Check system audio capture permission and playback.";
 "live.error.silentAudio" = "The input is silent. Check the input device, mute switch and voice processing.";
 "live.error.noSpeech" = "Audio arrived, but voice activity was not detected.";
 "live.error.noFinal" = "Speech was detected, but the recognizer returned no text.";
@@ -262,7 +264,7 @@
 "capability.value.false" = "not supported";
 "capability.value.modelDependent" = "model-dependent";
 "wizard.ready.title" = "Setup complete";
-"wizard.ready.body" = "You are ready to turn on Speech Runtime. The service downloads the model on first use.";
+"wizard.ready.body" = "You are ready to turn on Speech Runtime. You can download and manage models in settings.";
 "menu.openPanel" = "Open panel";
 "update.check" = "Check for Updates...";
 "update.section" = "Check for Updates";
@@ -284,6 +286,8 @@
 "permissions.login.note" = "macOS shows its own approval sheet; manage it in System Settings.";
 "permissions.openSettings" = "Open System Settings...";
 "wizard.optional.title" = "Optional speech models";
+"wizard.models.title" = "Speech recognition models";
+"wizard.models.body" = "Download a model now and select it for speech recognition. You can manage models later in settings.";
 "wizard.optional.body" = "Set up additional features now or later. They are not required for dictation.";
 "optional.section.title" = "Additional model files";
 "optional.section.description" = "Download the weights you need. Remove an installed component with X; none is required for dictation.";

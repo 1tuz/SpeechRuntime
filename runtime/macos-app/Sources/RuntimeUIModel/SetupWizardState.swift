@@ -9,8 +9,9 @@ public struct SetupWizardState: Sendable, Equatable {
         case login = 2
         case idle = 3
         case capabilities = 4
-        case optionalModels = 5
-        case ready = 6
+        case speechModels = 5
+        case optionalModels = 6
+        case ready = 7
     }
 
     public private(set) var step: Step = .welcome

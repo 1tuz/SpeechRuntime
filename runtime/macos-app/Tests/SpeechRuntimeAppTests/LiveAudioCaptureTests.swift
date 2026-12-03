@@ -7,6 +7,33 @@ import XCTest
 final class LiveAudioCaptureTests: XCTestCase {
     private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
 
+    func testDiagnosticsSeparateTracksAndResetOnModeChange() throws {
+        let capture = LiveAudioCapture(mode: .microphoneAndSystem)
+        try capture.attachMicrophone(format: format)
+        capture.appendSystem([0.7])
+        XCTAssertEqual(capture.signalSnapshot(for: .microphone).packets, 0)
+        XCTAssertEqual(capture.signalSnapshot(for: .system).packets, 1)
+        capture.append(buffer([0.2]))
+        XCTAssertEqual(capture.signalSnapshot(for: .microphone).peak, 0.2, accuracy: 0.0001)
+        capture.setMode(.microphone)
+        XCTAssertEqual(capture.signalSnapshot(for: .microphone).packets, 0)
+        XCTAssertEqual(capture.signalSnapshot(for: .system).packets, 0)
+        capture.finish()
+    }
+
+    func testMicrophoneFormatCanChangeDuringSession() throws {
+        let capture = LiveAudioCapture(mode: .microphone)
+        try capture.attachMicrophone(format: format)
+        capture.append(buffer([0.3, 0.4]))
+        let changed = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!
+        try capture.attachMicrophone(format: changed)
+        let next = AVAudioPCMBuffer(pcmFormat: changed, frameCapacity: 480)!
+        next.frameLength = 480
+        capture.append(next)
+        XCTAssertNil(capture.failure)
+        capture.finish()
+    }
+
     func testSignalSnapshotDistinguishesMissingSilentAndVoicedAudio() throws {
         let capture = LiveAudioCapture(mode: .microphone)
         XCTAssertEqual(capture.signalSnapshot().packets, 0)
@@ -100,6 +127,49 @@ final class LiveAudioCaptureTests: XCTestCase {
         XCTAssertTrue(AudioSource.microphoneAndSystem.usesSystem)
         XCTAssertFalse(AudioSource.system.usesMicrophone)
         XCTAssertTrue(AudioSource.system.usesSystem)
+    }
+
+    func testSystemAudioBufferListCapacityIncludesEveryChannel() throws {
+        let oneChannel = try SystemAudioCapture.audioBufferListByteCount(channelCount: 1)
+        let sixChannels = try SystemAudioCapture.audioBufferListByteCount(channelCount: 6)
+        XCTAssertEqual(
+            sixChannels,
+            oneChannel + MemoryLayout<AudioBuffer>.size * 5
+        )
+        XCTAssertThrowsError(try SystemAudioCapture.audioBufferListByteCount(channelCount: 0))
+    }
+
+    func testSystemAudioPCMBufferPreservesAllChannels() throws {
+        let channelCount: AVAudioChannelCount = 2
+        let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: 48_000,
+            channels: channelCount,
+            interleaved: false
+        )!
+        let frames = 32
+        let source = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames))!
+        source.frameLength = AVAudioFrameCount(frames)
+        let channels = source.floatChannelData!
+        for channel in 0..<Int(channelCount) {
+            for frame in 0..<frames {
+                channels[channel][frame] = Float(channel + 1)
+            }
+        }
+
+        let result = try SystemAudioCapture.pcmBuffer(
+            from: source.mutableAudioBufferList,
+            format: format,
+            frameCount: frames
+        )
+
+        XCTAssertEqual(result.format.channelCount, channelCount)
+        XCTAssertEqual(result.frameLength, AVAudioFrameCount(frames))
+        for channel in 0..<Int(channelCount) {
+            for frame in 0..<frames {
+                XCTAssertEqual(result.floatChannelData![channel][frame], Float(channel + 1))
+            }
+        }
     }
 }
 #endif
