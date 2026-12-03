@@ -190,77 +190,101 @@ struct CLI {
         var audioMs = 0
         var asrMs = 0
         let chunkFrames = 30 * Int(AudioNormalizer.outputSampleRate)
-        func send(_ samples: [Float]) async throws {
+        struct ChunkResult: Sendable {
+            let audioMs: Int
+            let asrMs: Int
+            let text: String
+        }
+        let language = option("--language", in: arguments)
+        let windowMs = option("--window-ms", in: arguments).flatMap(Int.init)
+        let priority = option("--priority", in: arguments) ?? "batch"
+        var pipeline = FileTranscriptionPipeline<ChunkResult> { samples in
             let result = try await runtime.transcribe(
                 wav: Audio.wav16(samples: samples, sampleRate: Int(AudioNormalizer.outputSampleRate)),
                 model: model,
-                language: option("--language", in: arguments),
-                windowMs: option("--window-ms", in: arguments).flatMap(Int.init),
-                priority: option("--priority", in: arguments) ?? "batch"
+                language: language,
+                windowMs: windowMs,
+                priority: priority
             )
-            audioMs += result["audio_ms"] as? Int ?? 0
-            asrMs += result["asr_ms"] as? Int ?? 0
-            if let text = result["text"] as? String, !text.isEmpty { transcript.append(text) }
+            return ChunkResult(audioMs: result["audio_ms"] as? Int ?? 0,
+                               asrMs: result["asr_ms"] as? Int ?? 0,
+                               text: result["text"] as? String ?? "")
+        }
+        func record(_ result: ChunkResult?) {
+            guard let result else { return }
+            audioMs += result.audioMs
+            asrMs += result.asrMs
+            if !result.text.isEmpty { transcript.append(result.text) }
         }
         func append(_ samples: [Float]) async throws {
+            try Task.checkCancellation()
             decodedFrames += samples.count
             pending.append(contentsOf: samples)
             while pending.count >= chunkFrames {
-                try await send(Array(pending.prefix(chunkFrames)))
+                record(try await pipeline.submit(Array(pending.prefix(chunkFrames))))
                 pending.removeFirst(chunkFrames)
             }
         }
-        let helper = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("sr-media-decode")
-        if let helper, FileManager.default.isExecutableFile(atPath: helper.path) {
-            let process = Process()
-            let output = Pipe()
-            process.executableURL = helper
-            process.arguments = ["-nostdin", "-v", "error", "-threads", "1", "-max_alloc", "16777216", "-i", path,
-                                 "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"]
-            process.standardOutput = output
-            process.standardError = FileHandle.nullDevice
-            process.standardInput = FileHandle.nullDevice
-            try process.run()
-            do {
-                var remainder = Data()
-                while let data = try output.fileHandleForReading.read(upToCount: 65_536), !data.isEmpty {
-                    remainder.append(data)
-                    let aligned = remainder.count - remainder.count % 4
-                    let samples: [Float] = remainder.withUnsafeBytes { bytes in
-                        stride(from: 0, to: aligned, by: 4).map {
-                            Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: $0, as: UInt32.self)))
-                        }
-                    }
-                    remainder.removeFirst(aligned)
-                    try await append(samples)
-                }
-                process.waitUntilExit()
-                guard process.terminationStatus == 0, remainder.isEmpty else {
-                    throw RuntimeError.message("could not decode the audio track; the file may be damaged or its codec unsupported")
-                }
-            } catch {
-                try? output.fileHandleForReading.close()
-                if process.isRunning { process.terminate() }
-                process.waitUntilExit()
-                throw error
-            }
-        } else {
-            // Standalone development builds do not bundle the optional helper.
-            let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
-            guard file.length > 0 else { throw RuntimeError.message("audio file is empty") }
-            let normalizer = try AudioNormalizer(inputFormat: file.processingFormat)
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16_384) else {
-                throw RuntimeError.message("could not allocate audio buffer")
-            }
-            while file.framePosition < file.length {
-                try file.read(into: buffer)
-                guard buffer.frameLength > 0 else { break }
-                try await append(normalizer.append(buffer))
-            }
-            try await append(normalizer.finish())
+        func finishPending() async throws {
+            guard decodedFrames > 0 else { throw RuntimeError.message("audio file is empty") }
+            if !pending.isEmpty { record(try await pipeline.submit(pending)) }
+            record(try await pipeline.finish())
         }
-        guard decodedFrames > 0 else { throw RuntimeError.message("audio file is empty") }
-        if !pending.isEmpty { try await send(pending) }
+        let helper = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("sr-media-decode")
+        do {
+            if let helper, FileManager.default.isExecutableFile(atPath: helper.path) {
+                let process = Process()
+                let output = Pipe()
+                process.executableURL = helper
+                process.arguments = ["-nostdin", "-v", "error", "-threads", "1", "-max_alloc", "16777216", "-i", path,
+                                     "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"]
+                process.standardOutput = output
+                process.standardError = FileHandle.nullDevice
+                process.standardInput = FileHandle.nullDevice
+                try process.run()
+                do {
+                    var remainder = Data()
+                    while let data = try output.fileHandleForReading.read(upToCount: 65_536), !data.isEmpty {
+                        remainder.append(data)
+                        let aligned = remainder.count - remainder.count % 4
+                        let samples: [Float] = remainder.withUnsafeBytes { bytes in
+                            stride(from: 0, to: aligned, by: 4).map {
+                                Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: $0, as: UInt32.self)))
+                            }
+                        }
+                        remainder.removeFirst(aligned)
+                        try await append(samples)
+                    }
+                    process.waitUntilExit()
+                    guard process.terminationStatus == 0, remainder.isEmpty else {
+                        throw RuntimeError.message("could not decode the audio track; the file may be damaged or its codec unsupported")
+                    }
+                } catch {
+                    try? output.fileHandleForReading.close()
+                    if process.isRunning { process.terminate() }
+                    process.waitUntilExit()
+                    throw error
+                }
+            } else {
+                // Standalone development builds do not bundle the optional helper.
+                let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+                guard file.length > 0 else { throw RuntimeError.message("audio file is empty") }
+                let normalizer = try AudioNormalizer(inputFormat: file.processingFormat)
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16_384) else {
+                    throw RuntimeError.message("could not allocate audio buffer")
+                }
+                while file.framePosition < file.length {
+                    try file.read(into: buffer)
+                    guard buffer.frameLength > 0 else { break }
+                    try await append(normalizer.append(buffer))
+                }
+                try await append(normalizer.finish())
+            }
+            try await finishPending()
+        } catch {
+            await pipeline.cancel()
+            throw error
+        }
         let wall = Int(Date().timeIntervalSince(started) * 1000)
         print("audio \(audioMs) ms, asr \(asrMs) ms, wall \(wall) ms, rtf \(String(format: "%.3f", Double(asrMs) / Double(max(audioMs, 1))))")
         print(transcript.joined(separator: " "))
