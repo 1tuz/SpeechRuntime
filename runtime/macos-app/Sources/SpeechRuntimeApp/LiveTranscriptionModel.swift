@@ -128,6 +128,7 @@ final class LiveTranscriptionModel: ObservableObject {
     @Published private(set) var isRecording = false
     @Published private(set) var isStopping = false
     @Published private(set) var isStarting = false
+    @Published private(set) var startupStatusKey = "live.starting"
 
     private var engine: AVAudioEngine?
     private var microphoneEngineObserver: NSObjectProtocol?
@@ -283,6 +284,7 @@ final class LiveTranscriptionModel: ObservableObject {
         generation += 1
         let currentGeneration = generation
         awaitingPermission = audioSource.usesMicrophone
+        startupStatusKey = awaitingPermission ? "live.starting.permission" : "live.starting.model"
         task = Task { [weak self] in
             guard let self else { return }
             var client: RuntimeClient?
@@ -298,6 +300,7 @@ final class LiveTranscriptionModel: ObservableObject {
                 }
                 try Task.checkCancellation()
                 self.awaitingPermission = false
+                self.startupStatusKey = "live.starting.model"
                 let opener = try RuntimeClient.local(requestTimeout: 120, resourceTimeout: 120)
                 let api = try RuntimeClient.local(requestTimeout: 30, resourceTimeout: 45)
                 let formattingAPI = RuntimeAPI(endpoint: api.baseURL)
@@ -305,6 +308,7 @@ final class LiveTranscriptionModel: ObservableObject {
                 self.streamAPI = opener
                 captureLog.info("Opening recognition stream")
                 try await self.ensureStreams(for: self.audioSource)
+                self.startupStatusKey = "live.starting.audio"
                 captureLog.info("Recognition stream opened; starting audio inputs")
                 try Task.checkCancellation()
                 let capture = LiveAudioCapture(mode: audioSource)

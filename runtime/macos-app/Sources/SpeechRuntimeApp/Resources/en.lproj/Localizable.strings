@@ -301,8 +301,8 @@
 "live.mic-processing.apple" = "macOS Voice Processing";
 "live.mic-processing.note" = "One mode at a time. macOS Voice Processing adds echo cancellation. Changes apply to the next recording.";
 "live.mic-processing.apple-unavailable" = "macOS Voice Processing is unavailable; using the raw microphone signal.";
-"live.smart-turn.toggle" = "Smart Turn";
-"live.smart-turn.help" = "End dictation when Smart Turn confirms a turn after an energy-detected pause. Energy detection and quality are unverified. Microphone only.";
+"live.smart-turn.toggle" = "Auto-stop";
+"live.smart-turn.help" = "Automatically stop dictation when a phrase ends. Microphone only; pause detection can make mistakes.";
 "live.smart-turn.unavailable" = "Smart Turn is unavailable; dictation continues.";
 "live.repair.apply" = "Apply";
 "live.repair.none" = "No supported repair suggestions for this selection.";
@@ -477,6 +477,9 @@
 "live.correction.save" = "Save";
 "live.correction.changed" = "The rule was saved, but the selected text changed. Please correct it again.";
 "live.starting" = "Starting…";
+"live.starting.permission" = "Waiting for microphone permission…";
+"live.starting.model" = "Preparing recognition model…";
+"live.starting.audio" = "Starting audio capture…";
 "live.start" = "Start";
 "live.open" = "Open dictation window";
 "live.stop" = "Stop";

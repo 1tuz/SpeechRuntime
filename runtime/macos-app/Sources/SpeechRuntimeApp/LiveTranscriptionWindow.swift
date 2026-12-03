@@ -166,7 +166,7 @@ private struct LiveTranscriptView: View {
             HStack {
                 Circle().fill(model.isRecording ? Color.red : Color.secondary).frame(width: 7, height: 7)
                     .accessibilityHidden(true)
-                Text(L(model.isStopping ? "live.stopping" : model.isStarting ? "live.starting" : model.isRecording ? "live.recording" : "live.ready"))
+                Text(L(model.isStopping ? "live.stopping" : model.isStarting ? model.startupStatusKey : model.isRecording ? "live.recording" : "live.ready"))
                     .font(.caption).foregroundStyle(.secondary)
                 if model.isRecording {
                     ProgressView(value: Double(min(1, max(0, model.audioLevel * 4))))
