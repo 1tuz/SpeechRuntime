@@ -1,0 +1,40 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index c138ff1..395098f 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -39 +39 @@ mod kernels;
+-mod model;
++pub mod model;
+diff --git a/src/model.rs b/src/model.rs
+index 2b9e8d1..98b7498 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -19,0 +20,2 @@ use crate::kernels::{Linear, Packed, Quant, QuantF, Weight, exp, gemm, ln, sigmo
++#[cfg(feature = "std")]
++static CAPTURED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+@@ -765,0 +768,25 @@ impl Layer {
++        #[cfg(feature = "std")]
++        if std::env::var_os("TINY_CAPTURE").is_some() && !CAPTURED.swap(true, core::sync::atomic::Ordering::SeqCst) {
++            use std::io::Write;
++            fn dump(name: &str, data: &[f32]) {
++                let mut f = std::fs::File::create(format!("/tmp/tiny-ref-{name}.f32")).unwrap();
++                for v in data { f.write_all(&v.to_le_bytes()).unwrap(); }
++            }
++            dump("input", x); dump("attention", &w);
++            let x0 = x.clone();
++            let mut timings = Vec::new();
++            for i in 0..55 {
++                let mut trial = x0.clone();
++                let now = std::time::Instant::now();
++                self.ff1.add_to(&mut trial, t);
++                if i == 0 { dump("ff1", &trial); }
++                self.nonlin.add_to(&mut trial, t, &w, tk, None);
++                if i == 0 { dump("nonlin", &trial); }
++                self.sa1.add_to(&mut trial, t, &w, tk, None);
++                let elapsed = now.elapsed().as_secs_f64()*1000.0;
++                if i == 0 { dump("output", &trial); }
++                if i >= 5 { timings.push(elapsed); }
++            }
++            timings.sort_by(|a,b| a.total_cmp(b));
++            eprintln!("CAPTURE t={t} tk={tk} dim={} heads={} x={} w={} median_ms={:.6} p95_ms={:.6}", x.len()/t, self.attn.heads, x.len(), w.len(), timings[25], timings[47]);
++        }
