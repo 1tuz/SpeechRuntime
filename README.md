@@ -48,6 +48,8 @@ Screenshots show earlier application versions; available models and labels may d
 
 The app's primary model is GigaAM v4 E2E RNN-T Q8 (`gigaam-v4-rnnt`); NVIDIA Parakeet Ultra Q8_0 and tinyasr EN/RU/UK INT4 are also available. Downloads are pinned by revision, size, and SHA-256. The daemon can also be configured with additional models supported by its worker, depending on the model files and compute backend.
 
+For tinyasr, automatic language detection is limited to Russian and English; explicit requests for other languages are rejected. The model weights still contain Ukrainian, but it is excluded from decoding. Existing tinyasr installations update their helper from the matching app release without downloading the model again.
+
 Streaming sessions return finalized utterances; interim hypotheses are not currently available. Some models provide token timestamps, which are not guaranteed to be word boundaries. GigaAM-v4 RNN-T does not expose word timestamps through this runtime.
 
 Optional TTS and Nemotron diarization integrations need separately installed components and configuration. Smart Turn end-of-turn detection is available as an explicit `POST /v1/audio/turn` operation. WeSpeaker and LS-EEND inference are not implemented. Microphone voice processing uses an optional native macOS facility. Existing LocalVQE assets are not removed automatically.

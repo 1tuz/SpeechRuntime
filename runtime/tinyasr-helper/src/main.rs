@@ -44,7 +44,7 @@ fn load(asr: &Path, vad: &Path) -> Result<Models, String> {
 }
 
 fn transcript(models: &Models, pcm: &[f32], language: &str) -> (String, Vec<Word>) {
-    let allowed: Vec<&str> = if language.is_empty() { vec!["ru", "en", "uk"] } else { vec![language] };
+    let allowed: Vec<&str> = if language.is_empty() { vec!["ru", "en"] } else { vec![language] };
     let words: Vec<Word> = Transcription::new(models, pcm, &allowed, DEFAULT_BEAM).flatten().collect();
     let mut text = String::new();
     for word in &words {
@@ -55,7 +55,7 @@ fn transcript(models: &Models, pcm: &[f32], language: &str) -> (String, Vec<Word
 }
 
 fn serve(models: &Models, input: &mut impl Read, output: &mut impl Write) -> io::Result<()> {
-    reply(output, 0, "tinyasr-ready-v1", &[])?;
+    reply(output, 0, "tinyasr-ready-ru-en-v2", &[])?;
     loop {
         let mut count = [0_u8; 4];
         // Clean EOF means the parent unloaded the model or exited.
@@ -69,7 +69,7 @@ fn serve(models: &Models, input: &mut impl Read, output: &mut impl Write) -> io:
         let mut language = vec![0; n[0] as usize];
         input.read_exact(&mut language)?;
         let language = std::str::from_utf8(&language).map_err(io::Error::other)?;
-        if !matches!(language, "" | "en" | "ru" | "uk") {
+        if !matches!(language, "" | "en" | "ru") {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported language"));
         }
         let mut pcm = Vec::with_capacity(count);

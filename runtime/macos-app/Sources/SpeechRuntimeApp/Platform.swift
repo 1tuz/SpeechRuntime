@@ -169,7 +169,7 @@ enum AppPaths {
                                                     idleSeconds: idleSeconds)
         var entries = object["models"] as? [String: Any] ?? [:]
         entries[TinyASRSpec.id] = ["path": tinyASRModel.path, "backend": "cpu",
-                                  "languages": ["ru", "en", "uk"], "notes": "tinyasr Zipformer2 INT4; optional GPL-3.0+ helper"]
+                                  "languages": ["ru", "en"], "notes": "tinyasr Zipformer2 INT4; optional GPL-3.0+ helper"]
         object["models"] = entries
         try writeConfigObject(object)
     }

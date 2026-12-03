@@ -53,7 +53,7 @@
 "live.mic.device.default" = "System Default";
 "live.mic.device.missing" = "Saved microphone is not connected — using System Default";
 "live.mic-processing.device-note" = "Voice Processing applies to the system default microphone only; a selected device records the raw signal.";
-"asr.purpose.tinyasr" = "Optional GPL-3.0+ model: CPU, Russian/English/Ukrainian";
+"asr.purpose.tinyasr" = "Optional GPL-3.0+ model: CPU, Russian/English";
 "asr.tinyasr.size" = "31.9 MiB recognizer + 1.8 MiB VAD (compressed)";
 "asr.tinyasr.install" = "Downloading installs the pinned recognizer, VAD and a GPL-3.0+ helper from this project's GitHub releases. No local build needed; CPU only.";
 "asr.tinyasr.error.archive" = "The downloaded helper archive is not the trusted sr-tinyasr release.";

@@ -17,6 +17,8 @@ import RuntimeUIModel
 /// processes; nothing leaks past an aborted download.
 @MainActor
 final class TinyAsrModelStore {
+    private static let helperPolicy = "ru-en-v1"
+    private static let helperPolicyFile = "helper-policy"
     /// Fallback span for the helper archive when the release asset carries no
     /// size; only affects progress distribution, never verification.
     private static let helperSizeEstimate: Int64 = 8_000_000
@@ -108,11 +110,55 @@ final class TinyAsrModelStore {
         //    reads, then one atomic rename publishes the complete directory.
         try AppPaths.writePrivate(Data((TinyASRSpec.revision + "\n").utf8),
                                   to: stage.appendingPathComponent("revision"))
+        try AppPaths.writePrivate(Data((Self.helperPolicy + "\n").utf8),
+                                  to: stage.appendingPathComponent(Self.helperPolicyFile))
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stage.path)
         try Task.checkCancellation()
         try FileManager.default.moveItem(at: stage, to: AppPaths.tinyASRDirectory)
         progress(1)
+    }
+
+    /// Upgrade only the separately distributed helper; keep the existing model
+    /// and VAD intact. A failed download or validation leaves the old binary
+    /// in place, but the caller must not start the service until this succeeds.
+    func ensureCurrentHelper() async throws {
+        let directory = AppPaths.tinyASRDirectory
+        let marker = directory.appendingPathComponent(Self.helperPolicyFile)
+        if (try? String(contentsOf: marker, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)) == Self.helperPolicy {
+            return
+        }
+        guard AppPaths.tinyASRInstalled else { throw AppFailure(L("asr.tinyasr.error.missing")) }
+        let release = try await Self.helperRelease(currentVersion: UpdateChecker.currentVersion())
+        guard let archiveAsset = release.assets.first(where: { $0.name == TinyASRSpec.helperArchiveName }),
+              let checksumAsset = release.assets.first(where: { $0.name == TinyASRSpec.helperChecksumName }) else {
+            throw AppFailure(L("asr.tinyasr.error.helperUnavailable"))
+        }
+        let stage = directory.appendingPathComponent(".helper-update-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: stage) }
+        let hash = try await Self.fetchChecksum(checksumAsset.browser_download_url)
+        let archive = stage.appendingPathComponent(TinyASRSpec.helperArchiveName)
+        let download = ModelDownload(destination: archive, expectedBytes: max(archiveAsset.size ?? 0, 1), progress: { _ in })
+        try await download.fetch(archiveAsset.browser_download_url)
+        if let size = archiveAsset.size,
+           (try? FileManager.default.attributesOfItem(atPath: archive.path))?[.size] as? NSNumber != NSNumber(value: size) {
+            throw AppFailure(L("error.integrity"))
+        }
+        guard try await Self.sha256Hex(archive) == hash else { throw AppFailure(L("error.integrity")) }
+        try await Self.validateArchiveLayout(archive)
+        let helper = stage.appendingPathComponent(TinyASRSpec.executable)
+        let written = try await Self.runToolWritingOutput(URL(fileURLWithPath: "/usr/bin/tar"),
+            ["-xzOf", archive.path, TinyASRSpec.executable], output: helper, permissions: 0o700,
+            timeout: 120, errorMessage: L("asr.tinyasr.error.archive"))
+        guard written > 0, Self.isMachO(helper) else { throw AppFailure(L("asr.tinyasr.error.archive")) }
+        let checked = try await Command.run(helper, ["--check", AppPaths.tinyASRModel.path,
+            directory.appendingPathComponent(TinyASRSpec.vad).path], timeout: 45)
+        try Task.checkCancellation()
+        guard checked.status == 0 else { throw AppFailure(L("asr.tinyasr.error.validate")) }
+        let installed = directory.appendingPathComponent(TinyASRSpec.executable)
+        guard rename(helper.path, installed.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try AppPaths.writePrivate(Data((Self.helperPolicy + "\n").utf8), to: marker)
     }
 
     // MARK: - Release resolution
@@ -127,10 +173,8 @@ final class TinyAsrModelStore {
         let assets: [Asset]
     }
 
-    /// Same unauthenticated GitHub releases API as UpdateChecker. Prefer the
-    /// release whose tag matches the running app version (that release is
-    /// guaranteed by CI to carry a matching helper); otherwise the newest
-    /// release that actually carries both helper assets.
+    /// Resolve only the running app's release: older helper releases can have
+    /// different language policy even when their wire protocol is compatible.
     private static func helperRelease(currentVersion: String) async throws -> HelperRelease {
         let url = URL(string: "https://api.github.com/repos/\(UpdateChecker.repository)/releases?per_page=30")!
         var request = URLRequest(url: url)
@@ -149,10 +193,7 @@ final class TinyAsrModelStore {
         if let exact = usable.first(where: { $0.tag_name == tagged || $0.tag_name == currentVersion }) {
             return exact
         }
-        guard let newest = usable.first else {
-            throw AppFailure(L("asr.tinyasr.error.helperUnavailable"))
-        }
-        return newest
+        throw AppFailure(L("asr.tinyasr.error.helperUnavailable"))
     }
 
     // MARK: - Pins

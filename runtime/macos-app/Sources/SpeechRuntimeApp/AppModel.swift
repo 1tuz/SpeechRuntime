@@ -673,6 +673,8 @@ final class AppModel: ObservableObject {
                         try await gigaam.prepare()
                     }
                 case TinyASRSpec.id:
+                    phase = .preparing
+                    try await tinyasr.ensureCurrentHelper()
                     try AppPaths.registerTinyASR(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
                 default:
                     throw AppFailure(L("asr.error.selectFirst"))

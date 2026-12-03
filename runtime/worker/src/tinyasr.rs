@@ -88,8 +88,8 @@ fn normalize_language(language: Option<&str>) -> Result<String, String> {
     if language.is_empty() || language == "auto" { return Ok(String::new()); }
     let code = language.split(['-', '_']).next().unwrap_or("");
     match code {
-        "en" | "ru" | "uk" => Ok(code.into()),
-        _ => Err(format!("tinyasr does not support language {language:?}; use en, ru, uk or auto")),
+        "en" | "ru" => Ok(code.into()),
+        _ => Err(format!("tinyasr does not support language {language:?}; use en, ru or auto")),
     }
 }
 
@@ -133,7 +133,7 @@ impl TinyAsr {
         }
         let mut helper = Self { child, model_path: path.to_path_buf(), requests, replies, usable: true };
         let (ready, tokens) = helper.receive(Duration::from_secs(45))?;
-        if ready != "tinyasr-ready-v1" || !tokens.is_empty() {
+        if ready != "tinyasr-ready-ru-en-v2" || !tokens.is_empty() {
             return Err("incompatible tinyasr helper protocol".into());
         }
         Ok(helper)
@@ -212,5 +212,6 @@ mod tests {
         assert_eq!(normalize_language(Some("ru-RU")).unwrap(), "ru");
         assert_eq!(normalize_language(None).unwrap(), "");
         assert!(normalize_language(Some("de")).is_err());
+        assert!(normalize_language(Some("uk")).is_err());
     }
 }
