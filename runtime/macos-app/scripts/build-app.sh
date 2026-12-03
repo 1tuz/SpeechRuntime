@@ -71,9 +71,12 @@ for LIBRARY in "$APP/Contents/Frameworks"/lib*.dylib; do
   [[ ! -L "$LIBRARY" ]] || continue
   sign_one "$LIBRARY"
 done
-sign_one "$APP/Contents/MacOS/sr-media-decode"
+# The self-signed release identity has no Apple Team ID. Limit the library
+# validation exception to the decoder that loads our bundled FFmpeg dylibs.
+sign_one "$APP/Contents/MacOS/sr-media-decode" "$UI/Resources/MediaDecoder.entitlements"
 sign_one "$APP" "$APP_ENTITLEMENTS"
 codesign --verify --deep --strict "$APP"
+"$APP/Contents/MacOS/sr-media-decode" -version >/dev/null
 
 # Check the signed app's resource lookup before packaging it.
 "$APP/Contents/MacOS/SpeechRuntimeApp" --check-packaged-resources

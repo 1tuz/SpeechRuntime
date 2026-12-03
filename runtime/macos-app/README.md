@@ -164,24 +164,22 @@ therefore never shown. Formats that macOS does not type as audio or video (for e
 app declares the type) do not offer the service.
 Select up to 16 audio or video files in one request; the app processes one file at a time using
 the ASR model currently selected in the menu app. Invoking the service starts processing right
-away; there is no separate start step. Progress is shown by a floating pill (a glass capsule in
-the SpeechCast style) centered horizontally in the upper third of the screen, always on top. The
-collapsed pill is one line — *Transcribing · files: N · P%* — with a thin progress strip; clicking
-it expands a card with the current file featured large (name, own progress, phase) and the
+away; there is no separate start step. Progress is shown in a separate resizable macOS window,
+with the current file featured (name, own progress, phase) and the
 remaining files in a compact list (status, cancel per file; "and N more" beyond six). A file goes
 through queued, checking the service, loading the model (only when the model is not in memory yet;
 first-time Neural Engine compilation can add a separate delay), reading audio,
 transcribing, applying the dictionary, then complete, failed or cancelled. The close button in the
-expanded card only hides the pill while jobs keep running; **Cancel all jobs** stops the queue. A
-clean queue auto-dismisses the pill after 8 seconds, a failed one keeps it open. One summary macOS
-notification reports the drained queue whether the pill is visible, hidden or closed. Finder sends
+window only hides it while jobs keep running; **Cancel all jobs** stops the queue. The window
+stays open after completion so failures can be read. One summary macOS
+notification reports the drained queue whether the window is visible or hidden. Finder sends
 files to the app directly; no Automator workflow or separate script installation is needed.
 
 The service never starts the runtime by itself. Before the first transcription it probes the
 local API once (each attempt bounded to 1.5 s, at most two attempts, well below the 8 s request
 timeout of the API client). When the service is off or unreachable, every file is reported as
 failed with the message *The Speech Runtime service is off*, a macOS notification carries the
-same text, and the expanded pill offers **Open Speech Runtime**, which opens the menu panel to
+same text, and the window offers **Open Speech Runtime**, which opens the menu panel to
 turn the service on. Connection failures that happen later in a queue are reported with the same
 message instead of the system text "Could not connect to the server".
 

@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 import SpeechRuntimeCore
 
 /// `sr`: command line client of a running Speech Runtime. Uses only the public loopback API.
@@ -47,7 +48,7 @@ struct CLI {
           models                         configured models and what is loaded
           load <model> [--backend auto|gpu|ane]
           unload <model>
-          transcribe <file.wav> --model <name> [--language ru] [--window-ms N] [--priority batch|interactive]
+          transcribe <audio-file> --model <name> [--language ru] [--window-ms N] [--priority batch|interactive]
           enhance <in.wav> [--reference <far-end.wav>] [--out <out.wav>]
                                          speech enhancement; writes <in>.enhanced.wav by default
           features                       availability of the optional audio features
@@ -173,25 +174,93 @@ struct CLI {
 
     static func transcribe(_ arguments: [String]) async throws {
         guard let path = arguments.first, !path.hasPrefix("--") else {
-            throw RuntimeError.message("usage: sr transcribe <file.wav> --model <name>")
+            throw RuntimeError.message("usage: sr transcribe <audio-file> --model <name>")
         }
         guard let model = option("--model", in: arguments) else {
             throw RuntimeError.message("--model is required")
         }
-        let wav = try Data(contentsOf: URL(fileURLWithPath: path))
         let started = Date()
-        let result = try await client().transcribe(
-            wav: wav,
-            model: model,
-            language: option("--language", in: arguments),
-            windowMs: option("--window-ms", in: arguments).flatMap(Int.init),
-            priority: option("--priority", in: arguments) ?? "batch"
-        )
+        let runtime = try client()
+        var pending: [Float] = []
+        var transcript: [String] = []
+        var decodedFrames = 0
+        var audioMs = 0
+        var asrMs = 0
+        let chunkFrames = 30 * Int(AudioNormalizer.outputSampleRate)
+        func send(_ samples: [Float]) async throws {
+            let result = try await runtime.transcribe(
+                wav: Audio.wav16(samples: samples, sampleRate: Int(AudioNormalizer.outputSampleRate)),
+                model: model,
+                language: option("--language", in: arguments),
+                windowMs: option("--window-ms", in: arguments).flatMap(Int.init),
+                priority: option("--priority", in: arguments) ?? "batch"
+            )
+            audioMs += result["audio_ms"] as? Int ?? 0
+            asrMs += result["asr_ms"] as? Int ?? 0
+            if let text = result["text"] as? String, !text.isEmpty { transcript.append(text) }
+        }
+        func append(_ samples: [Float]) async throws {
+            decodedFrames += samples.count
+            pending.append(contentsOf: samples)
+            while pending.count >= chunkFrames {
+                try await send(Array(pending.prefix(chunkFrames)))
+                pending.removeFirst(chunkFrames)
+            }
+        }
+        let helper = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("sr-media-decode")
+        if let helper, FileManager.default.isExecutableFile(atPath: helper.path) {
+            let process = Process()
+            let output = Pipe()
+            process.executableURL = helper
+            process.arguments = ["-nostdin", "-v", "error", "-threads", "1", "-max_alloc", "16777216", "-i", path,
+                                 "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"]
+            process.standardOutput = output
+            process.standardError = FileHandle.nullDevice
+            process.standardInput = FileHandle.nullDevice
+            try process.run()
+            do {
+                var remainder = Data()
+                while let data = try output.fileHandleForReading.read(upToCount: 65_536), !data.isEmpty {
+                    remainder.append(data)
+                    let aligned = remainder.count - remainder.count % 4
+                    let samples: [Float] = remainder.withUnsafeBytes { bytes in
+                        stride(from: 0, to: aligned, by: 4).map {
+                            Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: $0, as: UInt32.self)))
+                        }
+                    }
+                    remainder.removeFirst(aligned)
+                    try await append(samples)
+                }
+                process.waitUntilExit()
+                guard process.terminationStatus == 0, remainder.isEmpty else {
+                    throw RuntimeError.message("could not decode the audio track; the file may be damaged or its codec unsupported")
+                }
+            } catch {
+                try? output.fileHandleForReading.close()
+                if process.isRunning { process.terminate() }
+                process.waitUntilExit()
+                throw error
+            }
+        } else {
+            // Standalone development builds do not bundle the optional helper.
+            let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+            guard file.length > 0 else { throw RuntimeError.message("audio file is empty") }
+            let normalizer = try AudioNormalizer(inputFormat: file.processingFormat)
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16_384) else {
+                throw RuntimeError.message("could not allocate audio buffer")
+            }
+            while file.framePosition < file.length {
+                try file.read(into: buffer)
+                guard buffer.frameLength > 0 else { break }
+                try await append(normalizer.append(buffer))
+            }
+            try await append(normalizer.finish())
+        }
+        guard decodedFrames > 0 else { throw RuntimeError.message("audio file is empty") }
+        if !pending.isEmpty { try await send(pending) }
         let wall = Int(Date().timeIntervalSince(started) * 1000)
-        let audioMs = result["audio_ms"] as? Int ?? 0
-        let asrMs = result["asr_ms"] as? Int ?? 0
         print("audio \(audioMs) ms, asr \(asrMs) ms, wall \(wall) ms, rtf \(String(format: "%.3f", Double(asrMs) / Double(max(audioMs, 1))))")
-        print(result["text"] as? String ?? "")
+        print(transcript.joined(separator: " "))
     }
 
     /// One-shot speech enhancement: writes the enhanced WAV and prints the latency summary.

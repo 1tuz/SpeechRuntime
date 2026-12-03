@@ -44,10 +44,10 @@ CONFIGURE_ARGS=(
   --enable-avcodec --enable-avformat --enable-avfilter --enable-avutil --enable-swresample
   --disable-avdevice --disable-swscale --disable-ffplay --disable-ffprobe
   --enable-filter=aresample,aformat,anull,atrim,crop,format,hflip,null,rotate,transpose,trim,vflip
-  --enable-parser=aac,flac,mpegaudio,opus,vorbis
-  --enable-demuxer=wav,aac,mp3,flac,ogg,opus,matroska,mov,avi,caf
-  --enable-decoder=aac,alac,flac,mp3,opus,vorbis,pcm_f32le,pcm_s16le,pcm_s24le,pcm_s32le,pcm_u8
-  --enable-protocol=file,pipe --enable-muxer=wav --enable-encoder=pcm_f32le
+  --enable-parser=aac,ac3,flac,mpegaudio,opus,vorbis
+  --enable-demuxer=wav,aac,ac3,mp3,flac,ogg,opus,matroska,mov,avi,caf,aiff,asf,mpegps,mpegts,wv
+  --enable-decoder=aac,ac3,eac3,alac,flac,mp2,mp3,opus,vorbis,wavpack,wmav1,wmav2,pcm_f32le,pcm_s16le,pcm_s24le,pcm_s32le,pcm_s16be,pcm_s24be,pcm_s32be,pcm_u8
+  --enable-protocol=file,pipe --enable-muxer=wav,f32le --enable-encoder=pcm_f32le
 )
 (
   cd "$WORK/source"

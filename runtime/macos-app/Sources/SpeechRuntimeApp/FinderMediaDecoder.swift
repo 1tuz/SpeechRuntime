@@ -43,9 +43,13 @@ enum FinderMediaDecoder {
         guard FileManager.default.isExecutableFile(atPath: helper.path) else {
             throw AppFailure(L("finder.error.decode"))
         }
-        do { try await decodeWithFFmpeg(url, helper: helper, consume: consume) }
+        do { try await decodeWithFFmpeg(url, helper: helper, consume: emit) }
         catch is CancellationError { throw CancellationError() }
-        catch { throw AppFailure("\(L("finder.error.decode")) (\(error.localizedDescription))") }
+        catch {
+            if emittedAnyBuffer { throw error }
+            if isAccessDenied(error) { throw FinderFileAccessFailure(filename: url.lastPathComponent) }
+            throw AppFailure(L("finder.error.decode"))
+        }
     }
 
     /// `AVAssetReader` is not `Sendable`, but the reading loop stays confined to

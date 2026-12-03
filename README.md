@@ -71,9 +71,13 @@ The `sr` client is inside the app bundle. Add it to `PATH` if you want to use it
 export PATH="$HOME/Applications/Speech Runtime.app/Contents/MacOS:$PATH"
 sr health
 sr models
-sr transcribe recording.wav --model gigaam-v4-rnnt --priority batch
+sr transcribe recording.m4a --model gigaam-v4-rnnt --priority batch
 sr features
 ```
+
+`sr transcribe` uses the decoder bundled with the app for audio and video files, including MKV with supported audio codecs. Standalone development builds use macOS audio decoding. It reads WAV, MP3 and M4A,
+and processes long recordings in consecutive 30-second segments. It prints the
+transcript and timing to the terminal; the runtime must already be running.
 
 Other applications can use the local API at `http://127.0.0.1:8477`. `GET /health` is unauthenticated; other routes require the bearer token stored at `~/Library/Application Support/SpeechRuntime/token`. The API supports model listing and loading, batch transcription, and stream creation, audio submission, event polling, ending, and cancellation.
 

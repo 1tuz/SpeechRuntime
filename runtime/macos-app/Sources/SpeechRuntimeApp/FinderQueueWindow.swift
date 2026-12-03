@@ -79,7 +79,7 @@ final class FinderQueueWindowController: NSObject {
     private var userHidden = false
     /// Compact capsule by default; the user's choice survives queue updates
     /// and user hiding, and is reset only when the panel is torn down.
-    private var expanded = false
+    private var expanded = true
     /// The pill grows downward from a fixed top edge: captured on first
     /// presentation (upper third of the main screen) or refreshed after the
     /// user drags the pill somewhere else.
@@ -111,20 +111,22 @@ final class FinderQueueWindowController: NSObject {
             // layout() drives the window frame from the SwiftUI ideal size so
             // the top edge stays anchored; no automatic window resizing here.
             hosting.sizingOptions = []
-            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0,
-                                                    width: FinderPillLayout.collapsedWidth, height: 52),
-                                styleMask: [.borderless, .nonactivatingPanel],
+            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 360),
+                                styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                 backing: .buffered, defer: false)
             panel.contentViewController = hosting
-            panel.level = .floating
+            panel.title = L("finder.window.title")
+            panel.contentMinSize = NSSize(width: 420, height: 260)
+            panel.setContentSize(NSSize(width: 460, height: 360))
+            panel.center()
             panel.hidesOnDeactivate = false
             // Dragging is handled by the SwiftUI window-drag gesture on the
             // content; AppKit's background dragging would take mouseDown away
             // from the capsule's tap gesture.
             panel.isMovableByWindowBackground = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            panel.isOpaque = false
-            panel.backgroundColor = .clear
+            panel.isOpaque = true
+            panel.backgroundColor = .windowBackgroundColor
             panel.hasShadow = true
             panel.isReleasedWhenClosed = false
             panel.delegate = self
@@ -146,7 +148,7 @@ final class FinderQueueWindowController: NSObject {
         guard let panel else { return }
         self.panel = nil
         hostingController = nil
-        expanded = false
+        expanded = true
         hiddenForPanel = false
         panel.delegate = nil
         panel.orderOut(nil)
@@ -181,11 +183,11 @@ final class FinderQueueWindowController: NSObject {
 
     private func present() {
         guard let panel else { return }
-        layout()
-        guard !panel.isVisible else { panel.orderFrontRegardless(); return }
+        NSApp.activate(ignoringOtherApps: true)
+        guard !panel.isVisible else { panel.makeKeyAndOrderFront(nil); return }
         let animate = RuntimeMotion.appKitEnabled
         panel.alphaValue = animate ? 0 : 1
-        panel.orderFrontRegardless()
+        panel.makeKeyAndOrderFront(nil)
         if animate {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = RuntimeMotion.standard
@@ -264,22 +266,16 @@ final class FinderQueueWindowController: NSObject {
             dismiss()
             return
         }
-        layout()
-        if FinderHUDMetrics.shouldAutoDismiss(jobs: jobs) {
-            guard dismissTask == nil else { return }
-            dismissTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(Self.autoDismissDelay * 1_000_000_000))
-                guard !Task.isCancelled else { return }
-                self?.panel?.orderOut(nil)
-            }
-        } else {
-            dismissTask?.cancel()
-            dismissTask = nil
-        }
+        dismissTask?.cancel()
+        dismissTask = nil
     }
 }
 
 extension FinderQueueWindowController: NSWindowDelegate {
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        hideByUser()
+        return false
+    }
     /// A real drag re-anchors the pill where the user left it; the frames the
     /// controller sets itself are ignored via `layingOut`.
     func windowDidMove(_ notification: Notification) {
@@ -323,7 +319,8 @@ private struct FinderPillView: View {
         !queue.jobs.isEmpty && !hasActiveJobs
     }
     private var stateLine: String {
-        FinderPillLayout.displayString(
+        if allFinished && hasFailedJobs { return L("finder.hud.doneWithProblems") }
+        return FinderPillLayout.displayString(
             FinderPillLayout.collapsedText(jobs: queue.jobs, readinessError: queue.readinessError))
     }
     private var percentValue: String {
@@ -332,16 +329,9 @@ private struct FinderPillView: View {
     }
 
     var body: some View {
-        Group {
-            if expanded { expandedContent } else { collapsedContent }
-        }
-        .frame(width: expanded ? FinderPillLayout.expandedWidth : FinderPillLayout.collapsedWidth)
-        .pillBackground(reduceTransparency: reduceTransparency || !liquidGlassEnabled, expanded: expanded)
+        ScrollView { expandedContent }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .runtimeMotionScope()
-        // Dragging is a SwiftUI window gesture rather than AppKit's
-        // isMovableByWindowBackground: the latter swallows mouseDown on a
-        // borderless panel and the capsule's tap never fired.
-        .gesture(WindowDragGesture().onEnded { _ in didDrag() })
     }
 
     /// Tells the controller the window was moved by the drag gesture, so the
@@ -471,16 +461,9 @@ private struct FinderPillView: View {
     /// Tapping the state text collapses the pill back to the capsule.
     private var header: some View {
         HStack(spacing: 8) {
-            Button(action: toggleExpanded) {
-                Text(stateLine)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary)
-            .help(L("finder.pill.collapse"))
-            .accessibilityLabel("\(stateLine). \(L("finder.pill.collapse"))")
+            Text(stateLine)
+                .font(.headline)
+                .lineLimit(1)
             Spacer(minLength: 8)
             if hasActiveJobs {
                 Button(action: queue.cancelAll) {
@@ -491,13 +474,6 @@ private struct FinderPillView: View {
                 .help(L("finder.hud.cancelAll"))
                 .accessibilityLabel(L("finder.hud.cancelAll"))
             }
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-            }
-            .buttonStyle(.borderless)
-            .controlSize(.small)
-            .help(L("finder.hud.close"))
-            .accessibilityLabel(L("finder.hud.close"))
         }
     }
 
@@ -517,7 +493,8 @@ private struct FinderPillView: View {
                     Text(job.detail)
                         .font(.caption)
                         .foregroundStyle(.red)
-                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                 }
             } else {
                 HStack(spacing: 8) {

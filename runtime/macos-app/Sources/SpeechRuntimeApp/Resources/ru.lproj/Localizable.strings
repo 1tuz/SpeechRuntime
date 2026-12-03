@@ -385,7 +385,7 @@
 "finder.access.openSettings" = "Открыть настройки «Файлы и папки»";
 "finder.access.retry" = "Разрешите доступ Speech Runtime, затем снова выберите файлы в Finder и запустите службу.";
 "finder.error.empty" = "В файле нет доступной аудиодорожки.";
-"finder.error.decode" = "Speech Runtime не смог декодировать этот аудиоформат.";
+"finder.error.decode" = "Не удалось прочитать аудиодорожку. Файл может быть повреждён или его кодек не поддерживается. Попробуйте преобразовать файл в WAV или M4A и повторить.";
 "finder.error.emptyResult" = "Речь в файле не распознана.";
 "finder.error.output" = "Не удалось сохранить распознанный текст для %@: %@";
 "finder.error.collision" = "%@ уже существует. Переместите или переименуйте файл и повторите; он не был перезаписан.";
@@ -404,6 +404,7 @@
 "finder.hud.done" = "Готово";
 "finder.hud.doneWithProblems" = "Завершено с ошибками";
 "finder.hud.openMenu" = "Открыть Speech Runtime";
+"finder.window.title" = "Транскрибация файлов";
 "finder.state.checkingService" = "Проверка службы";
 "finder.error.serviceOff" = "Служба Speech Runtime не включена. Откройте меню Speech Runtime и нажмите «Включить», затем запустите распознавание заново.";
 "finder.notification.summaryDone" = "Распознавание завершено · обработано: %d";
