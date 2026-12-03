@@ -546,6 +546,8 @@
 "live.dictionary.off" = "Dictionary is off";
 "live.dictionary.replacements" = "Dictionary: %d replacements";
 "live.dictionary.help" = "Turn on in Settings → Recognition: “Normalize with shared dictionary”.";
+"live.latency.last" = "Last phrase: %d ms";
+"live.latency.help" = "Time from the last voiced audio sample to raw text appearing in this window. Includes endpointing, recognition, and delivery.";
 "live.source" = "Audio source";
 "live.source.microphone" = "Microphone";
 "live.source.microphoneAndSystem" = "Microphone + System Audio";

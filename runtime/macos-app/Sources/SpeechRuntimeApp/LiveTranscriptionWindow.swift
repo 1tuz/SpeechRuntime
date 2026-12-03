@@ -188,6 +188,11 @@ private struct LiveTranscriptView: View {
                      : L("live.dictionary.off"))
                     .font(.caption).foregroundStyle(.secondary)
                     .help(L("live.dictionary.help"))
+                if let latency = model.lastFinalLatencyMs {
+                    Text(String(format: L("live.latency.last"), latency))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .help(L("live.latency.help"))
+                }
                 if model.audioSource == .microphone {
                     Toggle(L("live.smart-turn.toggle"), isOn: $model.smartTurnEnabled)
                         .toggleStyle(.checkbox)

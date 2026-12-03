@@ -2,6 +2,7 @@
 import AVFoundation
 import Combine
 import Foundation
+import Darwin
 import os
 import SpeechRuntimeCore
 import SpeechTextTools
@@ -72,6 +73,7 @@ final class LiveTranscriptionModel: ObservableObject {
     @Published private(set) var warningMessage: String?
     @Published private(set) var audioLevel: Float = 0
     @Published private(set) var capturedAudio = false
+    @Published private(set) var lastFinalLatencyMs: Int?
     private var captureWarning: String?
     private var sentSamples: [AudioTrack: Int] = [:]
     private var speechTracks: Set<AudioTrack> = []
@@ -250,6 +252,7 @@ final class LiveTranscriptionModel: ObservableObject {
         isStarting = true
         audioLevel = 0
         capturedAudio = false
+        lastFinalLatencyMs = nil
         captureWarning = nil
         signalDiagnosticsStartedAt = ProcessInfo.processInfo.systemUptime
         signalWarningShown = false
@@ -384,6 +387,7 @@ final class LiveTranscriptionModel: ObservableObject {
                                     lastVoiceMs: data["last_voice_ms"] as? UInt64,
                                     endReason: data["end_reason"] as? String,
                                     speakerID: data["speaker_id"] as? String)
+                        self.recordFinalLatency(track: track, event: data)
                         if normalize || cleanup {
                             do {
                                 let formatting = try await formattingAPI.formatText(raw, segments: [
@@ -881,6 +885,30 @@ final class LiveTranscriptionModel: ObservableObject {
         segments.append(segment)
         segments.sort(by: TranscriptSegment.spokenBefore)
         rebuildText()
+    }
+
+    private func recordFinalLatency(track: AudioTrack, event: [String: Any]) {
+        guard let lastVoiceMs = event["last_voice_ms"] as? UInt64,
+              let voiceTime = trackTimelines[track]?.time(atMilliseconds: lastVoiceMs) else { return }
+        let displayedAt = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+        let elapsed = (displayedAt - voiceTime) * 1_000
+        guard elapsed.isFinite, elapsed >= 0, elapsed < 120_000 else { return }
+        let totalMs = Int(elapsed.rounded())
+        let endpointMs: Int
+        if let detectedMs = event["detected_ms"] as? UInt64,
+           detectedMs >= lastVoiceMs, detectedMs - lastVoiceMs <= UInt64(Int.max) {
+            endpointMs = Int(detectedMs - lastVoiceMs)
+        } else {
+            endpointMs = 0
+        }
+        let queueMs = event["queue_ms"] as? Int ?? 0
+        let asrMs = event["asr_ms"] as? Int ?? 0
+        let deliveryMs = totalMs - endpointMs - queueMs - asrMs
+        lastFinalLatencyMs = totalMs
+        let diagnostics = PerformanceStore(directory: AppPaths.support.appendingPathComponent("Diagnostics"))
+        if diagnostics.control().enabled {
+            captureLog.notice("Dictation final latency track=\(track.rawValue, privacy: .public) total_ms=\(totalMs, privacy: .public) endpoint_ms=\(endpointMs, privacy: .public) queue_ms=\(queueMs, privacy: .public) asr_ms=\(asrMs, privacy: .public) delivery_ms=\(deliveryMs, privacy: .public)")
+        }
     }
 
     /// Speaker events can follow a final transcript; update labels without
