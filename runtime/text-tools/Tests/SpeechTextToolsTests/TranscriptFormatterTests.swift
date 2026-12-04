@@ -13,6 +13,15 @@ final class TranscriptFormatterTests: XCTestCase {
         XCTAssertTrue(result.formattedText.hasSuffix("!"))
     }
 
+    func testCleanupPreservesExplicitWindowParagraphs() throws {
+        let raw = "Kubernetes,  Istio!\n\nPostgreSQL,  Helm."
+        let result = try TranscriptFormatter.format(
+            rawText: raw,
+            options: .init(cleanup: true)
+        )
+        XCTAssertEqual(result.formattedText, "Kubernetes, Istio!\n\nPostgreSQL, Helm.")
+    }
+
     func testMeasuredVADPauseCreatesParagraphWithoutChangingWords() throws {
         let raw = "start deployment finish rollout"
         let segments = [

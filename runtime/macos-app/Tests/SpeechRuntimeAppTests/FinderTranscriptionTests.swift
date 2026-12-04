@@ -8,7 +8,7 @@ final class FinderTranscriptionTests: XCTestCase {
         var transcript = FinderTranscriptAccumulator()
         let verse = "Корабль летит над городом, красные огни горят, ветер уносит знакомую мелодию, ночь хранит наши тайны снова и снова каждый вечер.\n\nНовый куплет начинается здесь."
         for _ in 0..<4 { transcript.append(verse) }
-        XCTAssertEqual(transcript.text, Array(repeating: verse, count: 4).joined(separator: " "))
+        XCTAssertEqual(transcript.text, Array(repeating: verse, count: 4).joined(separator: "\n\n"))
     }
 
     func testWindowBufferIsBoundedAndCarriesOverlapIntoNextWindow() throws {
@@ -63,11 +63,11 @@ final class FinderTranscriptionTests: XCTestCase {
         XCTAssertEqual(finalPCM.first!, 0.90, accuracy: 0.005)
         XCTAssertEqual(requests.reduce(0) { $0 + (($1.httpBody?.count ?? 0) / 4) }, canonicalFrames,
                        "the resampled requests must cover each source frame exactly once, including converter flush output")
-        XCTAssertEqual(text, "window-1 window-2 window-3 window-4\n",
+        XCTAssertEqual(text, "window-1\n\nwindow-2\n\nwindow-3\n\nwindow-4\n",
                        "every API response, including the final tail, must contribute to the transcript")
     }
 
-    func testLongDiarizationFallsBackToCompleteTranscript() async throws {
+    func testLongDiarizationUsesBoundedChunksWithAbsoluteTimeAndScopedSpeakers() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FinderDiarizationFallback-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -76,20 +76,118 @@ final class FinderTranscriptionTests: XCTestCase {
         try "test-token".write(to: tokenURL, atomically: true, encoding: .utf8)
         let recorder = FinderBatchRequestRecorder()
         let api = RuntimeAPI(tokenURL: tokenURL) { request in
+            let path = request.url!.path
+            if path.hasSuffix("/v1/diarization") {
+                return (Data("{\"modes\":{\"nemotron\":{\"available\":true,\"model_available\":true}}}".utf8),
+                        HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
+            }
+            if path.hasSuffix("/v1/audio/diarization") {
+                let body = try XCTUnwrap(request.httpBody)
+                let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+                let base64 = try XCTUnwrap(object["system_audio_base64"] as? String)
+                let wav = try XCTUnwrap(Data(base64Encoded: base64))
+                let segments = try XCTUnwrap(object["segments"] as? [[String: Any]])
+                let duration = try XCTUnwrap(segments.first?["end_ms"] as? Int)
+                let chunkIndex = await recorder.recordDiarization(durationMs: duration, wavBytes: wav.count)
+                let turns: [[String: Any]] = chunkIndex == 1 ? [[
+                    "speaker_id": "remote:1", "start_ms": 0, "end_ms": duration,
+                ]] : []
+                let reply = try JSONSerialization.data(withJSONObject: ["turns": turns])
+                return (reply, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
+            }
             _ = await recorder.record(request)
-            return (Data("{\"text\":\"complete\"}".utf8),
+            return (Data("{\"text\":\"complete\"}".utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
+        }
+        let text = try await FinderTranscriptionQueue.process(
+            job: FinderJob(id: UUID(), source: source, model: "test-model"),
+            api: api, useDiarization: true, diarizationFrameLimit: 16_000
+        ) { amount, phase in await recorder.recordProgress(amount, phase: phase) }
+        let diarizations = await recorder.diarizationRequests
+        XCTAssertEqual(diarizations.map(\.durationMs), [1_000, 1_000])
+        XCTAssertEqual(diarizations.map(\.wavBytes), [32_044, 32_044], "each diarization request must contain at most one second of audio in this injected-limit test")
+        let progressUpdates = await recorder.progressUpdates
+        XCTAssertTrue(progressUpdates.contains { $0.phase == .diarizing && $0.fraction > 0 && $0.fraction < 0.99 })
+        XCTAssertTrue(progressUpdates.contains { $0.phase == .transcribing })
+        XCTAssertEqual(progressUpdates.last?.phase, .transcribing)
+        XCTAssertEqual(progressUpdates.last?.fraction, 0.99)
+        let speakerLine = String(format: L("finder.diarization.speaker"), 1, "complete")
+        XCTAssertEqual(text.components(separatedBy: speakerLine).count - 1, 1)
+        XCTAssertTrue(text.contains(String(format: L("finder.diarization.unknownSpeaker"), "complete")))
+        XCTAssertTrue(text.contains(String(format: L("finder.diarization.chunk"), 1, "00:00:00", "00:00:01")))
+        XCTAssertTrue(text.contains(String(format: L("finder.diarization.chunk"), 2, "00:00:01", "00:00:02")))
+    }
+
+    func testDiarizationMergeOnlyJoinsSameSpeakerAcrossAtMostOneSecond() {
+        let merged = FinderTranscriptionQueue.mergeDiarizationTurns([
+            FinderDiarizationTurn(speaker: 1, startMs: 0, endMs: 1_000),
+            FinderDiarizationTurn(speaker: 1, startMs: 1_700, endMs: 2_500),
+            FinderDiarizationTurn(speaker: 2, startMs: 2_600, endMs: 3_000),
+            FinderDiarizationTurn(speaker: 1, startMs: 3_500, endMs: 4_000),
+            FinderDiarizationTurn(speaker: 1, startMs: 5_001, endMs: 6_000),
+        ])
+        XCTAssertEqual(merged, [
+            FinderDiarizationTurn(speaker: 1, startMs: 0, endMs: 2_500),
+            FinderDiarizationTurn(speaker: 2, startMs: 2_600, endMs: 3_000),
+            FinderDiarizationTurn(speaker: 1, startMs: 3_500, endMs: 4_000),
+            FinderDiarizationTurn(speaker: 1, startMs: 5_001, endMs: 6_000),
+        ])
+    }
+
+    func testShortUnknownGapsAreSkippedButTwoSecondsRemainTranscribable() {
+        XCTAssertFalse(FinderTranscriptionQueue.shouldTranscribeUnknownGap(frames: 31_999))
+        XCTAssertTrue(FinderTranscriptionQueue.shouldTranscribeUnknownGap(frames: 32_000))
+    }
+
+    func testDiarizationSkipsShortUnknownGapsAndKeepsLongTail() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FinderDiarizationGaps-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = try Self.makeMarkedAudio(seconds: 6, in: directory)
+        let tokenURL = directory.appendingPathComponent("token")
+        try "test-token".write(to: tokenURL, atomically: true, encoding: .utf8)
+        let recorder = FinderBatchRequestRecorder()
+        let api = RuntimeAPI(tokenURL: tokenURL) { request in
+            let path = request.url!.path
+            if path.hasSuffix("/v1/diarization") {
+                return (Data("{\"modes\":{\"nemotron\":{\"available\":true,\"model_available\":true}}}".utf8),
+                        HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
+            }
+            if path.hasSuffix("/v1/audio/diarization") {
+                let turns: [[String: Any]] = [
+                    ["speaker_id": "remote:1", "start_ms": 500, "end_ms": 1_500],
+                    ["speaker_id": "remote:1", "start_ms": 2_200, "end_ms": 3_000],
+                    ["speaker_id": "remote:2", "start_ms": 3_400, "end_ms": 3_500],
+                ]
+                return (try JSONSerialization.data(withJSONObject: ["turns": turns]),
+                        HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
+            }
+            let ordinal = await recorder.record(request)
+            return (Data("{\"text\":\"asr-\(ordinal)\"}".utf8),
                     HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
         }
         let text = try await FinderTranscriptionQueue.process(
             job: FinderJob(id: UUID(), source: source, model: "test-model"),
-            api: api, useDiarization: true, diarizationFrameLimit: 16_000,
-            onDiarizationSkipped: { await recorder.recordSkip() }
+            api: api, useDiarization: true, diarizationFrameLimit: 10 * 16_000
         ) { _, _ in }
-        XCTAssertEqual(text, "complete\n")
-        let skipCount = await recorder.skipCount
-        let requestCount = await recorder.requests.count
-        XCTAssertEqual(skipCount, 1)
-        XCTAssertEqual(requestCount, 1)
+        let asrRequests = await recorder.requests.count
+        XCTAssertEqual(asrRequests, 3, "merged first speaker turn and long unknown tail should be transcribed; short unknown gaps should not be separate requests")
+        XCTAssertTrue(text.contains(String(format: L("finder.diarization.speaker"), 1, "asr-1")))
+        XCTAssertTrue(text.contains(String(format: L("finder.diarization.speaker"), 2, "asr-2")))
+        XCTAssertTrue(text.contains(String(format: L("finder.diarization.unknownSpeaker"), "asr-3")))
+    }
+
+    func testPersistTranscriptKeepsWindowParagraphsWhenFormattingIsEnabled() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FinderParagraphPersistence-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("video.mp4")
+        let rawText = "Первая часть окна.\n\nВторая часть окна."
+        let options = FinderNormalizationOptions(enabled: true, cleanup: true)
+        let files = try await FinderTranscriptionQueue.persistTranscript(rawText: rawText, for: source, options: options) { text in
+            XCTAssertEqual(text, rawText)
+            return FinderNormalizationResponse(text: text, warnings: [])
+        }
+        XCTAssertEqual(try String(contentsOf: files.outputURL, encoding: .utf8), rawText)
     }
 
     func testRepeatedLyricResultSurvivesAllWindowsAndFinalTail() async throws {
@@ -112,7 +210,7 @@ final class FinderTranscriptionTests: XCTestCase {
         ) { _, _ in }
         let requests = await recorder.requests
         XCTAssertEqual(requests.count, 4)
-        XCTAssertEqual(text, Array(repeating: verse, count: 4).joined(separator: " ") + "\n")
+        XCTAssertEqual(text, Array(repeating: verse, count: 4).joined(separator: "\n\n") + "\n")
     }
 
     func testLiveLongAudioFinderPipelineWhenOptedIn() async throws {
@@ -134,6 +232,40 @@ final class FinderTranscriptionTests: XCTestCase {
         XCTAssertTrue(text.localizedCaseInsensitiveContains(expectedTail),
                       "the expected spoken tail marker must survive all Finder windows")
         print("Finder live audio pipeline elapsed: \(String(format: "%.2f", elapsed))s; transcript characters: \(text.count)")
+    }
+
+    func testLiveDiarizationFinderPipelineWhenOptedIn() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let path = env["SR_FINDER_DIARIZATION_AUDIO_PATH"] else {
+            throw XCTSkip("Set SR_FINDER_DIARIZATION_AUDIO_PATH to opt in to the local Nemotron diarization integration check.")
+        }
+        guard let model = env["SR_FINDER_MODEL"] ?? AppPaths.selectedModelID else {
+            throw XCTSkip("Select a configured ASR model or set SR_FINDER_MODEL.")
+        }
+        let source = URL(fileURLWithPath: path)
+        let start = Date()
+        let text = try await FinderTranscriptionQueue.process(
+            job: FinderJob(id: UUID(), source: source, model: model),
+            api: RuntimeAPI(), useDiarization: true
+        ) { _, _ in }
+        if env["SR_FINDER_DIARIZATION_SAVE"] == "1" {
+            let files = try await FinderTranscriptionQueue.persistTranscript(
+                rawText: text, for: source, options: FinderNormalizationOptions(enabled: true)
+            ) { raw in
+                let result = try await RuntimeAPI().formatText(raw, cleanup: true,
+                    paragraphPauseMs: 2_000, applyDictionary: true)
+                return FinderNormalizationResponse(result)
+            }
+            print("Finder live diarization output: \(files.outputURL.path)")
+        }
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        let speakerPrefix = L("finder.diarization.speaker").components(separatedBy: "%1$d").first ?? ""
+        let chunkPrefix = L("finder.diarization.chunk").components(separatedBy: "%1$d").first ?? ""
+        let speakerLabels = text.components(separatedBy: .newlines).filter { $0.hasPrefix(speakerPrefix) }.count
+        let chunkLabels = text.components(separatedBy: .newlines).filter { $0.hasPrefix(chunkPrefix) }.count
+        XCTAssertGreaterThan(chunkLabels, 0, "diarized output must contain a timed chunk header")
+        print("Finder live diarization elapsed: \(String(format: "%.2f", elapsed))s; transcript characters: \(text.count); speaker labels: \(speakerLabels); chunks: \(chunkLabels)")
     }
 
     func testAtomicTranscriptSavePreservesSourceAndNeverOverwritesCollision() throws {
@@ -252,8 +384,15 @@ final class FinderTranscriptionTests: XCTestCase {
 
 private actor FinderBatchRequestRecorder {
     private(set) var requests: [URLRequest] = []
-    private(set) var skipCount = 0
-    func recordSkip() { skipCount += 1 }
+    private(set) var diarizationRequests: [(durationMs: Int, wavBytes: Int)] = []
+    private(set) var progressUpdates: [(fraction: Double, phase: FinderJob.State)] = []
+    func recordDiarization(durationMs: Int, wavBytes: Int) -> Int {
+        diarizationRequests.append((durationMs, wavBytes))
+        return diarizationRequests.count
+    }
+    func recordProgress(_ fraction: Double, phase: FinderJob.State) {
+        progressUpdates.append((fraction, phase))
+    }
     func record(_ request: URLRequest) -> Int {
         requests.append(request)
         return requests.count

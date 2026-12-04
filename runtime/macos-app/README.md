@@ -234,8 +234,15 @@ clicking the pill expands per-file status and any error details.
 For MKV and other containers that AVAudioFile cannot inspect, the bundled decoder probes the
 container duration before processing. Progress follows decoded audio against that duration;
 when duration is unavailable, the app does not show a fabricated percentage.
-When Nemotron is enabled, Finder files longer than 30 minutes are transcribed without speaker
-separation. The finished job displays that limitation as a warning instead of discarding the transcript.
+When Nemotron is enabled, long Finder files are separated into bounded five-minute diarization
+requests. The output marks each part's absolute time range and scopes speaker numbers to that part;
+speaker identity across parts is not inferred. Batch ASR windows without diarization are separated
+by blank lines for readability; these are processing boundaries, not detected pauses.
+On the local 3,609-second Kubernetes MP4, the opt-in Finder check completed in 44.49 s
+with the updated debug daemon (Metal GPU), producing 13 timed parts and 390 speaker-labeled
+paragraphs. The earlier CPU daemon took 266.24 s on the same MP4. The installed app was
+not replaced for this check; speaker identity across parts and transcript accuracy still
+require human review.
 If macOS denies access, the pill shows an **Open Files & Folders Settings** action; grant
 access, return to Finder, and invoke the service again. The app also reports completion or failure
 through macOS notifications when notification permission is available.

@@ -19,7 +19,7 @@ enum FinderPillLayout {
     static let doneKey = "finder.pill.done"
     /// States featured as the large "current file" card; still-queued files
     /// stay in the compact list because nothing is happening to them yet.
-    static let currentStates: Set<FinderJob.State> = [.checkingService, .loadingModel, .decoding, .transcribing, .normalizing]
+    static let currentStates: Set<FinderJob.State> = [.checkingService, .loadingModel, .decoding, .transcribing, .diarizing, .normalizing]
 
     /// The single line shown in the collapsed pill (and the expanded header):
     /// service-off trumps everything, a cleanly drained queue reports its
@@ -632,7 +632,7 @@ private struct FinderPillView: View {
         case .queued: "clock"
         case .checkingService: "hourglass"
         case .loadingModel: "cylinder.split.1x2"
-        case .decoding, .transcribing, .normalizing: "waveform"
+        case .decoding, .transcribing, .diarizing, .normalizing: "waveform"
         case .complete: "checkmark.circle.fill"
         case .completeWithWarning: "exclamationmark.triangle.fill"
         case .failed: "exclamationmark.triangle.fill"
@@ -654,6 +654,7 @@ private struct FinderPillView: View {
         case .loadingModel: L("finder.state.loadingModel")
         case .decoding: L("finder.state.decoding")
         case .transcribing: L("finder.state.transcribing")
+        case .diarizing: L("finder.state.diarizing")
         case .normalizing: L("finder.state.normalizing")
         case .complete: L("finder.state.complete")
         case .completeWithWarning: L("finder.state.warning")

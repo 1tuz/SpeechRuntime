@@ -160,7 +160,7 @@ actor RuntimeAPI {
             "system_audio_base64": wav.base64EncodedString(),
         ], timeout: 600)
         let object = try JSONSerialization.jsonObject(with: reply) as? [String: Any]
-        guard let rows = object?["turns"] as? [[String: Any]], !rows.isEmpty else {
+        guard let rows = object?["turns"] as? [[String: Any]] else {
             throw AppFailure(L("finder.diarization.empty"))
         }
         return try rows.map { row in

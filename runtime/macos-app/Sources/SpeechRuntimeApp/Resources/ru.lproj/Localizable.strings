@@ -374,6 +374,7 @@
 "finder.state.queued" = "В очереди";
 "finder.state.decoding" = "Чтение аудио";
 "finder.state.transcribing" = "Распознавание";
+"finder.state.diarizing" = "Определение говорящих";
 "finder.state.complete" = "Готово";
 "finder.state.failed" = "Ошибка";
 "finder.state.cancelled" = "Отменено";
@@ -572,7 +573,8 @@
 "finder.diarization.unavailable" = "Диаризация включена, но модель или служба недоступна. Установите Nemotron Diarization в настройках и повторите попытку.";
 "finder.diarization.empty" = "В записи не обнаружены отрезки речи с говорящими.";
 "finder.diarization.invalid" = "Служба диаризации вернула некорректные временные метки говорящих.";
-"finder.diarization.limit" = "Диаризация поддерживает записи длительностью до 30 минут. Разделите файл на более короткие части.";
-"finder.diarization.skippedLongFile" = "Файл длиннее 30 минут: текст распознан без разделения спикеров.";
+"finder.diarization.limit" = "Не удалось определить допустимый размер фрагмента для диаризации.";
+"finder.diarization.skippedLongFile" = "Длинная запись обрабатывается последовательными фрагментами; номера говорящих действуют только внутри каждого фрагмента.";
 "finder.diarization.speaker" = "Говорящий %1$d: %2$@";
+"finder.diarization.chunk" = "Фрагмент %1$d [%2$@–%3$@]; номера говорящих действуют только внутри фрагмента";
 "finder.diarization.unknownSpeaker" = "Говорящий не определён: %@";
