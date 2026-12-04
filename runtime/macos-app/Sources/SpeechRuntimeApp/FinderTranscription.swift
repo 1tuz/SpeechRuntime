@@ -159,6 +159,21 @@ struct FinderDiarizationTurn: Equatable {
     var endMs: Int
 }
 
+enum FinderDiarizationOutputFilter {
+    /// Exact vocal fillers only. Affirmative/negative replies and fillers inside
+    /// longer phrases are retained as transcript content.
+    private static let vocalizations: Set<String> = [
+        "mm-hmm", "mm-hm", "m-hm", "mhm", "hmm", "hm", "mm", "mmm",
+        "um", "umm", "uh", "erm", "er", "м-м", "мм", "эм", "э-э", "хм",
+    ]
+
+    static func shouldOmit(_ text: String) -> Bool {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            .lowercased()
+        return vocalizations.contains(value)
+    }
+}
+
 @MainActor
 final class FinderTranscriptionQueue: ObservableObject {
     // Raw s16le body cap is 256 MiB: about two hours at 16 kHz. One Wavo
@@ -546,7 +561,8 @@ final class FinderTranscriptionQueue: ObservableObject {
             }
             // Unknown duration must not use a fictitious ten-minute denominator:
             // that made hour-long MKV files jump to 90% in seconds.
-            let fraction = estimatedFrames > 0 ? min(0.95, inputFrames / estimatedFrames * 0.95) : 0
+            let decodeProgress = diarizationEnabled ? 0.10 : 0.95
+            let fraction = estimatedFrames > 0 ? min(decodeProgress, inputFrames / estimatedFrames * decodeProgress) : 0
             await progress(fraction, diarizationEnabled ? .decoding : .transcribing)
         }
         try Task.checkCancellation()
@@ -567,10 +583,11 @@ final class FinderTranscriptionQueue: ObservableObject {
         }
         canonicalSamples.append(contentsOf: finalSamples)
         guard !canonicalSamples.isEmpty else { throw AppFailure(L("finder.error.empty")) }
-        await progress(0.96, .diarizing)
+        await progress(0.10, .diarizing)
         let ordinary = try await transcribeDiarizationChunk(
             canonicalSamples, job: job, api: api,
-            onASRStarted: { await progress(0.97, .transcribing) }
+            onASRStarted: { await progress(0.15, .transcribing) },
+            onASRProgress: { await progress($0, .transcribing) }
         )
         guard !ordinary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AppFailure(L("finder.error.emptyResult"))
@@ -581,7 +598,8 @@ final class FinderTranscriptionQueue: ObservableObject {
 
     private static func transcribeDiarizationChunk(
         _ chunk: [Float], job: FinderJob, api: RuntimeAPI,
-        onASRStarted: @escaping @Sendable () async -> Void
+        onASRStarted: @escaping @Sendable () async -> Void,
+        onASRProgress: @escaping @Sendable (Double) async -> Void
     ) async throws -> String {
         try Task.checkCancellation()
         let responseTurns = try await api.diarizationTurns(samples: chunk)
@@ -589,11 +607,11 @@ final class FinderTranscriptionQueue: ObservableObject {
             FinderDiarizationTurn(speaker: $0.speaker, startMs: $0.startMs, endMs: $0.endMs)
         })
         await onASRStarted()
-        var text = ""
+        var ranges: [(Range<Int>, Int?)] = []
         guard !turns.isEmpty else {
-            let recognized = try await transcribeRange(chunk, 0..<chunk.count, job: job, api: api)
-            guard !recognized.isEmpty else { return "" }
-            return String(format: L("finder.diarization.unknownSpeaker"), recognized) + "\n"
+            ranges.append((0..<chunk.count, nil))
+            return try await transcribeDiarizationRanges(
+                ranges, audio: chunk, job: job, api: api, onASRProgress: onASRProgress)
         }
         var cursor = 0
         for turn in turns {
@@ -602,18 +620,42 @@ final class FinderTranscriptionQueue: ObservableObject {
             let end = min(chunk.count, turn.endMs * 16)
             guard end > start else { continue }
             if start > cursor, Self.shouldTranscribeUnknownGap(frames: start - cursor) {
-                let gapText = try await transcribeRange(chunk, cursor..<start, job: job, api: api)
-                if !gapText.isEmpty { text += String(format: L("finder.diarization.unknownSpeaker"), gapText) + "\n\n" }
+                ranges.append((cursor..<start, nil))
             }
-            let recognized = try await transcribeRange(chunk, start..<end, job: job, api: api)
-            if !recognized.isEmpty {
-                text += String(format: L("finder.diarization.speaker"), turn.speaker, recognized) + "\n\n"
-            }
+            ranges.append((start..<end, turn.speaker))
             cursor = max(cursor, end)
         }
         if cursor < chunk.count, Self.shouldTranscribeUnknownGap(frames: chunk.count - cursor) {
-            let tail = try await transcribeRange(chunk, cursor..<chunk.count, job: job, api: api)
-            if !tail.isEmpty { text += String(format: L("finder.diarization.unknownSpeaker"), tail) + "\n\n" }
+            ranges.append((cursor..<chunk.count, nil))
+        }
+        return try await transcribeDiarizationRanges(
+            ranges, audio: chunk, job: job, api: api, onASRProgress: onASRProgress)
+    }
+
+    private static func transcribeDiarizationRanges(
+        _ ranges: [(Range<Int>, Int?)], audio: [Float], job: FinderJob, api: RuntimeAPI,
+        onASRProgress: @escaping @Sendable (Double) async -> Void
+    ) async throws -> String {
+        let totalFrames = ranges.reduce(0) { $0 + $1.0.count }
+        var completedFrames = 0
+        var text = ""
+        for (range, speaker) in ranges {
+            try Task.checkCancellation()
+            let baseFrames = completedFrames
+            let recognized = try await transcribeRange(audio, range, job: job, api: api) { partFrames in
+                let fraction = totalFrames > 0
+                    ? 0.15 + 0.80 * Double(baseFrames + partFrames) / Double(totalFrames)
+                    : 0.15
+                await onASRProgress(min(0.95, fraction))
+            }
+            completedFrames += range.count
+            guard !recognized.isEmpty else { continue }
+            guard !FinderDiarizationOutputFilter.shouldOmit(recognized) else { continue }
+            if let speaker {
+                text += String(format: L("finder.diarization.speaker"), speaker, recognized) + "\n\n"
+            } else {
+                text += String(format: L("finder.diarization.unknownSpeaker"), recognized) + "\n\n"
+            }
         }
         let formatted = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return formatted.isEmpty ? "" : formatted + "\n"
@@ -639,15 +681,21 @@ final class FinderTranscriptionQueue: ObservableObject {
         frames >= diarizationMinimumUnknownGapMs * 16
     }
 
-    private static func transcribeRange(_ audio: [Float], _ range: Range<Int>, job: FinderJob, api: RuntimeAPI) async throws -> String {
+    private static func transcribeRange(
+        _ audio: [Float], _ range: Range<Int>, job: FinderJob, api: RuntimeAPI,
+        onPartComplete: @escaping @Sendable (Int) async -> Void = { _ in }
+    ) async throws -> String {
         let maximum = 30 * Int(AudioNormalizer.outputSampleRate)
         var text = ""
         var start = range.lowerBound
+        var completedFrames = 0
         while start < range.upperBound {
             try Task.checkCancellation()
             let end = min(range.upperBound, start + maximum)
             let part = try await api.transcribeBatch(samples: Array(audio[start..<end]), model: job.model)
             text += part + " "
+            completedFrames += end - start
+            await onPartComplete(completedFrames)
             start = end
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)

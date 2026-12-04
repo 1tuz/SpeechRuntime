@@ -146,6 +146,8 @@ final class LiveTranscriptionModel: ObservableObject {
     private var streamingSpeakerTimeline = StreamingSpeakerTimeline()
     private var streamingDiarizationDone = false
     private var streamingDiarizationActive = false
+    private var liveDiarizationTask: Task<Void, Never>?
+    private var lastLiveDiarizationSampleCount = 0
     private var systemRecordingPCM = Data()
     private var systemRecordingTooLong = false
     private static let maximumSystemRecordingBytes = 35 * 60 * 16_000 * MemoryLayout<Int16>.size
@@ -270,6 +272,8 @@ final class LiveTranscriptionModel: ObservableObject {
         streamingSpeakerTimeline = StreamingSpeakerTimeline()
         streamingDiarizationDone = false
         streamingDiarizationActive = false
+        liveDiarizationTask = nil
+        lastLiveDiarizationSampleCount = 0
         systemRecordingPCM.removeAll(keepingCapacity: false)
         systemRecordingTooLong = false
         replacementCount = 0
@@ -306,6 +310,7 @@ final class LiveTranscriptionModel: ObservableObject {
                 let opener = try RuntimeClient.local(requestTimeout: 120, resourceTimeout: 120)
                 let api = try RuntimeClient.local(requestTimeout: 30, resourceTimeout: 45)
                 let formattingAPI = RuntimeAPI(endpoint: api.baseURL)
+                let diarizationAPI = RuntimeAPI(endpoint: api.baseURL)
                 client = api
                 self.streamAPI = opener
                 captureLog.info("Opening recognition stream")
@@ -384,6 +389,10 @@ final class LiveTranscriptionModel: ObservableObject {
                                     lastVoiceMs: data["last_voice_ms"] as? UInt64,
                                     endReason: data["end_reason"] as? String,
                                     speakerID: data["speaker_id"] as? String)
+                        if track == .system {
+                            self.scheduleLiveNemotronUpdate(using: diarizationAPI,
+                                                            generation: currentGeneration)
+                        }
                         self.recordFinalLatency(track: track, event: data)
                         if normalize || cleanup {
                             do {
@@ -492,6 +501,8 @@ final class LiveTranscriptionModel: ObservableObject {
                         }
                         if packet.track == .system, self.nemotronSessionEnabled {
                             self.appendSystemRecording(packet.samples)
+                            self.scheduleLiveNemotronUpdate(using: diarizationAPI,
+                                                            generation: currentGeneration)
                         }
                     }
                     // Auto-completion is limited to microphone-only dictation. A pause
@@ -560,9 +571,10 @@ final class LiveTranscriptionModel: ObservableObject {
                 guard ended.count == self.streamIDs.count else {
                     throw LiveCaptureError.message("Timed out waiting for the final transcript.")
                 }
-                if self.streamingDiarizationActive, !self.streamingDiarizationDone {
-                    self.streamingDiarizationActive = false
+                if let liveDiarizationTask = self.liveDiarizationTask {
+                    await liveDiarizationTask.value
                 }
+                self.streamingDiarizationActive = false
                 if self.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let stats = capture.signalSnapshot()
                     if stats.packets == 0 || self.sentSamples.values.reduce(0, +) == 0 {
@@ -578,8 +590,9 @@ final class LiveTranscriptionModel: ObservableObject {
                 if self.nemotronSessionEnabled, !self.streamingDiarizationActive,
                    !self.systemRecordingPCM.isEmpty || self.systemRecordingTooLong {
                     do {
-                        let diarizationClient = try RuntimeClient.local(requestTimeout: 600, resourceTimeout: 900)
-                        try await self.applyNemotronDiarization(using: diarizationClient)
+                        try await self.applyNemotronDiarization(using: diarizationAPI,
+                                                                generation: currentGeneration,
+                                                                phase: .final)
                     }
                     catch is LiveNemotronNoSpeakerTurns {
                         self.warningMessage = L("live.nemotron.noTurns")
@@ -598,6 +611,12 @@ final class LiveTranscriptionModel: ObservableObject {
                 }
             }
             guard self.generation == currentGeneration else { return }
+            if let liveDiarizationTask = self.liveDiarizationTask {
+                liveDiarizationTask.cancel()
+                await liveDiarizationTask.value
+                self.liveDiarizationTask = nil
+                self.streamingDiarizationActive = false
+            }
             if let switching = self.sourceSwitchTask {
                 switching.cancel()
                 await switching.value
@@ -915,13 +934,16 @@ final class LiveTranscriptionModel: ObservableObject {
 
     /// Speaker events can follow a final transcript; update labels without
     /// changing text corrections or the established spoken order.
-    private func updateStreamingSpeakerLabels() {
+    private func updateStreamingSpeakerLabels(forSegmentIDs segmentIDs: Set<Int>? = nil) {
         var changed = false
-        for index in segments.indices where segments[index].track == .system {
+        for index in segments.indices where segments[index].track == .system
+            && (segmentIDs == nil || segmentIDs?.contains(segments[index].id) == true) {
             guard let first = segments[index].speechStartMs, let last = segments[index].lastVoiceMs,
                   first <= UInt64(Int.max), last <= UInt64(Int.max),
-                  let speaker = streamingSpeakerTimeline.speakerID(startMs: Int(first), endMs: Int(last)) else { continue }
-            if segments[index].speakerID != speaker {
+                  last > first else { continue }
+            let speaker = streamingSpeakerTimeline.speakerID(startMs: Int(first), endMs: Int(last))
+            if speaker != nil || segments[index].speakerID?.hasPrefix("remote:") == true,
+               segments[index].speakerID != speaker {
                 segments[index].speakerID = speaker
                 changed = true
             }
@@ -970,21 +992,67 @@ final class LiveTranscriptionModel: ObservableObject {
         }
     }
 
-    private func applyNemotronDiarization(using client: RuntimeClient) async throws {
+    private func scheduleLiveNemotronUpdate(using api: RuntimeAPI, generation: Int) {
+        guard isRecording, nemotronSessionEnabled, audioSource.usesSystem,
+              !systemRecordingTooLong, liveDiarizationTask == nil,
+              !systemRecordingPCM.isEmpty else { return }
+        let latestSystemSpeechEnd = segments
+            .filter { $0.track == .system }
+            .compactMap(\.lastVoiceMs)
+            .max()
+        guard let latestSystemSpeechEnd,
+              latestSystemSpeechEnd <= UInt64(Int.max / 16) else { return }
+        let audioSamples = systemRecordingPCM.count / MemoryLayout<Int16>.size
+        guard LiveNemotronCadence.shouldSchedule(
+            audioSamples: audioSamples,
+            latestSpeechEndSample: Int(latestSystemSpeechEnd) * 16,
+            lastScheduledSample: lastLiveDiarizationSampleCount
+        ) else { return }
+
+        lastLiveDiarizationSampleCount = audioSamples
+        streamingDiarizationActive = true
+        liveDiarizationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.applyNemotronDiarization(using: api, generation: generation, phase: .live)
+                guard self.generation == generation else { return }
+                self.streamingDiarizationDone = true
+            } catch is CancellationError {
+                // Stop or a new capture superseded this snapshot.
+            } catch is LiveNemotronNoSpeakerTurns {
+                // Short or silent snapshots are common during live capture. The
+                // next cadence retries without replacing the last useful labels.
+            } catch {
+                captureLog.error("Nemotron live snapshot failed; will retry after the next audio cadence")
+            }
+            guard self.generation == generation else { return }
+            self.streamingDiarizationActive = false
+            self.liveDiarizationTask = nil
+            if self.isRecording {
+                self.scheduleLiveNemotronUpdate(using: api, generation: generation)
+            }
+        }
+    }
+
+    private func applyNemotronDiarization(using api: RuntimeAPI, generation: Int,
+                                          phase: LiveNemotronRetryPolicy.Phase) async throws {
         var stage = "input_validation"
         var responseTurnCount = -1
-        var engineAvailable = false
-        var modelAvailable = false
         var succeeded = false
-        let systemIndices = segments.indices.filter { segments[$0].track == .system }
+        let phaseName = phase == .live ? "live" : "final"
+        let audioSnapshot = Data(systemRecordingPCM)
+        let systemSegmentSnapshot = segments.compactMap { segment -> (id: Int, startMs: UInt64?, endMs: UInt64?)? in
+            guard segment.track == .system else { return nil }
+            return (segment.id, segment.speechStartMs, segment.lastVoiceMs)
+        }
         defer {
             // These diagnostics deliberately exclude PCM, recognized text, and
             // arbitrary daemon error strings. They identify the failing stage
             // while keeping the local capture private.
             if succeeded {
-                captureLog.notice("Nemotron post-stop succeeded segments=\(systemIndices.count, privacy: .public) turns=\(responseTurnCount, privacy: .public) pcm_bytes=\(self.systemRecordingPCM.count, privacy: .public)")
+                captureLog.notice("Nemotron \(phaseName, privacy: .public) snapshot succeeded segments=\(systemSegmentSnapshot.count, privacy: .public) turns=\(responseTurnCount, privacy: .public) pcm_bytes=\(audioSnapshot.count, privacy: .public)")
             } else {
-                captureLog.error("Nemotron post-stop failed stage=\(stage, privacy: .public) segments=\(systemIndices.count, privacy: .public) turns=\(responseTurnCount, privacy: .public) pcm_bytes=\(self.systemRecordingPCM.count, privacy: .public) engine_available=\(engineAvailable, privacy: .public) model_available=\(modelAvailable, privacy: .public)")
+                captureLog.error("Nemotron \(phaseName, privacy: .public) snapshot failed stage=\(stage, privacy: .public) segments=\(systemSegmentSnapshot.count, privacy: .public) turns=\(responseTurnCount, privacy: .public) pcm_bytes=\(audioSnapshot.count, privacy: .public)")
             }
         }
         stage = "audio_limit"
@@ -992,68 +1060,49 @@ final class LiveTranscriptionModel: ObservableObject {
             throw LiveCaptureError.message(L("live.nemotron.tooLong"))
         }
         stage = "missing_audio_or_segments"
-        guard !systemIndices.isEmpty, !systemRecordingPCM.isEmpty else {
+        guard !systemSegmentSnapshot.isEmpty, !audioSnapshot.isEmpty else {
             throw LiveCaptureError.message(L("live.nemotron.invalidTiming"))
         }
-        stage = "segment_timing"
-        let requestSegments: [[String: Any]] = try systemIndices.map { index in
-            let segment = segments[index]
-            guard let start = segment.speechStartMs, let end = segment.lastVoiceMs, end > start else {
-                throw LiveCaptureError.message(L("live.nemotron.invalidTiming"))
-            }
-            return ["source": "system", "start_ms": start, "end_ms": end, "text": segment.rawText]
-        }
-        stage = "status_request"
-        let status = try await client.diarizationStatus()
-        let modes = status["modes"] as? [String: Any]
-        let nemotron = modes?["nemotron"] as? [String: Any]
-        stage = "status_validation"
-        engineAvailable = nemotron?["available"] as? Bool == true
-        modelAvailable = nemotron?["model_available"] as? Bool == true
-        guard engineAvailable, modelAvailable else {
-            throw LiveCaptureError.message(L("live.nemotron.notInstalled"))
+        stage = "speaker_timing"
+        let latestSpeechEnd = systemSegmentSnapshot.compactMap(\.endMs).max()
+        guard let latestSpeechEnd, latestSpeechEnd > 0,
+              latestSpeechEnd <= UInt64(Int.max / 16),
+              audioSnapshot.count / MemoryLayout<Int16>.size >= Int(latestSpeechEnd) * 16 else {
+            throw LiveCaptureError.message(L("live.nemotron.invalidTiming"))
         }
         stage = "diarization_request"
-        let reply = try await client.diarize(segments: requestSegments, mode: "nemotron",
-                                             systemWAV: makeSystemWAV(), systemAudioOffsetMs: 0)
-        responseTurnCount = (reply["turns"] as? [[String: Any]])?.count ?? 0
-        stage = "response_validation"
-        let annotated: [[String: Any]]
-        switch LiveNemotronReply.validate(reply, expectedSegmentCount: systemIndices.count) {
-        case .failure(.noSpeakerTurns):
-            stage = "no_speaker_turns"
-            throw LiveNemotronNoSpeakerTurns()
-        case .failure(.invalidTiming):
-            stage = "invalid_response"
-            throw LiveCaptureError.message(L("live.nemotron.invalidTiming"))
-        case .success(let segments):
-            annotated = segments
-        }
-        for (position, index) in systemIndices.enumerated() {
-            segments[index].speakerID = annotated[position]["speaker_id"] as? String
-        }
-        rebuildText()
-        succeeded = true
-    }
+        let turns = try await LiveNemotronRetryPolicy.run(phase: phase, perform: {
+            guard self.generation == generation else { throw CancellationError() }
+            return try await api.diarizationTurns(pcmS16le: audioSnapshot)
+        }, wait: { nanoseconds in
+            try await Task.sleep(nanoseconds: nanoseconds)
+            guard self.generation == generation else { throw CancellationError() }
+        }, onRetry: { attempt, delay in
+            captureLog.info("Nemotron \(phaseName, privacy: .public) busy retry=\(attempt, privacy: .public) delay_ms=\(Int(delay * 1_000), privacy: .public)")
+        })
+        guard self.generation == generation else { throw CancellationError() }
+        responseTurnCount = turns.count
+        stage = "no_speaker_turns"
+        guard !turns.isEmpty else { throw LiveNemotronNoSpeakerTurns() }
 
-    private func makeSystemWAV() -> Data {
-        var wav = Data(capacity: 44 + systemRecordingPCM.count)
-        let dataSize = UInt32(systemRecordingPCM.count)
-        let riffSize = dataSize + 36
-        wav.append(contentsOf: "RIFF".utf8)
-        wav.appendLittleEndian(riffSize)
-        wav.append(contentsOf: "WAVEfmt ".utf8)
-        wav.appendLittleEndian(UInt32(16))
-        wav.appendLittleEndian(UInt16(1))
-        wav.appendLittleEndian(UInt16(1))
-        wav.appendLittleEndian(UInt32(16_000))
-        wav.appendLittleEndian(UInt32(32_000))
-        wav.appendLittleEndian(UInt16(2))
-        wav.appendLittleEndian(UInt16(16))
-        wav.append(contentsOf: "data".utf8)
-        wav.appendLittleEndian(dataSize)
-        wav.append(systemRecordingPCM)
-        return wav
+        stage = "turn_validation"
+        var replacementTimeline = StreamingSpeakerTimeline()
+        guard replacementTimeline.replace(remoteTurns: turns) else {
+            throw LiveCaptureError.message(L("live.nemotron.invalidTiming"))
+        }
+        let mappedSegmentIDs = Set(systemSegmentSnapshot.compactMap { item -> Int? in
+            guard let start = item.startMs, let end = item.endMs,
+                  start <= UInt64(Int.max), end <= UInt64(Int.max),
+                  replacementTimeline.speakerID(startMs: Int(start), endMs: Int(end)) != nil else { return nil }
+            return item.id
+        })
+        guard !mappedSegmentIDs.isEmpty else {
+            throw LiveCaptureError.message(L("live.nemotron.invalidTiming"))
+        }
+        guard self.generation == generation else { throw CancellationError() }
+        streamingSpeakerTimeline = replacementTimeline
+        updateStreamingSpeakerLabels(forSegmentIDs: mappedSegmentIDs)
+        succeeded = true
     }
 
     private func separatorBetween(_ first: Int, _ second: Int) -> String {
@@ -1121,6 +1170,58 @@ enum LiveNemotronReply {
 }
 
 struct LiveNemotronNoSpeakerTurns: Error {}
+
+enum LiveNemotronCadence {
+    static let firstAnalysisMinimumSamples = 5 * 16_000
+    static let subsequentAnalysisIntervalSamples = 15 * 16_000
+
+    static func shouldSchedule(audioSamples: Int, latestSpeechEndSample: Int,
+                               lastScheduledSample: Int) -> Bool {
+        guard audioSamples >= firstAnalysisMinimumSamples,
+              audioSamples >= latestSpeechEndSample,
+              lastScheduledSample >= 0,
+              audioSamples >= lastScheduledSample else { return false }
+        if lastScheduledSample == 0 { return true }
+        return audioSamples - lastScheduledSample >= subsequentAnalysisIntervalSamples
+    }
+}
+
+enum LiveNemotronRetryPolicy {
+    enum Phase: Equatable {
+        case live
+        case final
+    }
+
+    static func delay(for error: Error, phase: Phase, retriesUsed: Int) -> TimeInterval? {
+        guard error.localizedDescription.localizedCaseInsensitiveContains("diarization is already running") else {
+            return nil
+        }
+        let delays: [TimeInterval] = phase == .live
+            ? [0.5, 1]
+            : [0.5, 1, 2, 4, 8, 12, 12, 12, 12, 12]
+        guard delays.indices.contains(retriesUsed) else { return nil }
+        return delays[retriesUsed]
+    }
+
+    static func run<Value>(phase: Phase,
+                           perform: () async throws -> Value,
+                           wait: (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) },
+                           onRetry: (Int, TimeInterval) -> Void = { _, _ in }) async throws -> Value {
+        var retriesUsed = 0
+        while true {
+            do {
+                return try await perform()
+            } catch {
+                guard let delay = delay(for: error, phase: phase, retriesUsed: retriesUsed) else {
+                    throw error
+                }
+                onRetry(retriesUsed + 1, delay)
+                retriesUsed += 1
+                try await wait(UInt64(delay * 1_000_000_000))
+            }
+        }
+    }
+}
 
 enum LiveCaptureError: LocalizedError {
     case message(String)

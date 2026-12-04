@@ -91,6 +91,11 @@ final class FinderHUDStateTests: XCTestCase {
         XCTAssertEqual(rows.hidden, 0)
     }
 
+    func testPillWindowSizeUsesBoundedCollapsedAndExpandedFrames() {
+        XCTAssertEqual(FinderPillLayout.windowSize(expanded: false), CGSize(width: 360, height: 68))
+        XCTAssertEqual(FinderPillLayout.windowSize(expanded: true), CGSize(width: 420, height: 360))
+    }
+
     func testPillCollapsedTextPrefersServiceOffThenDone() {
         // A readiness failure is the loudest state, regardless of job progress.
         let off = FinderPillLayout.collapsedText(jobs: [job(.transcribing, progress: 0.4)],

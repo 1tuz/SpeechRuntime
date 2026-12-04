@@ -8,11 +8,13 @@ import SwiftUI
 /// (not private) so tests cover it without instantiating AppKit windows.
 enum FinderPillLayout {
     static let collapsedWidth: CGFloat = 360
+    static let collapsedHeight: CGFloat = 68
     static let expandedWidth: CGFloat = 420
+    static let expandedHeight: CGFloat = 360
     static let expandedCornerRadius: CGFloat = 26
     /// Cap for the "other files" list; with the row count capped at six the
-    /// whole expanded card stays inside its 460 pt height ceiling.
-    static let listMaxHeight: CGFloat = 240
+    /// whole expanded card stays inside its fixed window height.
+    static let listMaxHeight: CGFloat = 160
 
     static let collapsedKey = "finder.pill.collapsed"
     static let serviceOffKey = "finder.pill.serviceOff"
@@ -20,6 +22,11 @@ enum FinderPillLayout {
     /// States featured as the large "current file" card; still-queued files
     /// stay in the compact list because nothing is happening to them yet.
     static let currentStates: Set<FinderJob.State> = [.checkingService, .loadingModel, .decoding, .transcribing, .diarizing, .normalizing]
+
+    static func windowSize(expanded: Bool) -> CGSize {
+        CGSize(width: expanded ? expandedWidth : collapsedWidth,
+               height: expanded ? expandedHeight : collapsedHeight)
+    }
 
     /// The single line shown in the collapsed pill (and the expanded header):
     /// service-off trumps everything, a cleanly drained queue reports its
@@ -130,7 +137,9 @@ final class FinderQueueWindowController: NSObject {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.isOpaque = false
             panel.backgroundColor = .clear
-            panel.hasShadow = true
+            // The borderless panel has a rectangular frame. Draw the shadow
+            // from the clipped SwiftUI shell so its corners stay rounded.
+            panel.hasShadow = false
             panel.isReleasedWhenClosed = false
             panel.delegate = self
             self.panel = panel
@@ -214,28 +223,11 @@ final class FinderQueueWindowController: NSObject {
     /// Rebuilds the window frame from the SwiftUI ideal size: the top edge
     /// stays put so expansion and collapse grow downward, and the horizontal
     /// center follows the main screen until the user drags the pill.
-    private var layoutRetryScheduled = false
     private func layout() {
-        guard let panel, let hostingController else { return }
-        // The width is ours to fix (a constant per state); only the height comes
-        // from SwiftUI. Asking the hosting view for its ideal size before SwiftUI
-        // has run a layout pass yields 0x0, which used to leave the window
-        // invisible — so measure with the width proposed explicitly.
-        let width = expanded ? FinderPillLayout.expandedWidth : FinderPillLayout.collapsedWidth
-        let height = hostingController.sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude)).height
-        guard height.isFinite, height > 0 else {
-            // Not laid out yet: try again on the next run-loop turn instead of
-            // giving up with a zero-sized window.
-            guard !layoutRetryScheduled else { return }
-            layoutRetryScheduled = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.layoutRetryScheduled = false
-                self.layout()
-            }
-            return
-        }
-        let size = NSSize(width: width, height: min(height, expanded ? 460 : 80))
+        guard let panel else { return }
+        // A ScrollView has no useful unbounded ideal height. Fixed panel
+        // dimensions keep the window frame aligned with the visible glass shell.
+        let size = FinderPillLayout.windowSize(expanded: expanded)
         let visible = NSScreen.main?.visibleFrame ?? panel.frame
         if anchorTopY == nil {
             // Upper third: the collapsed capsule is centered on the 72% line of
@@ -339,13 +331,15 @@ private struct FinderPillView: View {
     var body: some View {
         Group {
             if expanded {
-                ScrollView { expandedContent }
+                expandedContent
             } else {
                 collapsedContent
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .runtimeWindowBackground()
+        .pillBackground(reduceTransparency: reduceTransparency, expanded: expanded)
+        .pillClip(expanded: expanded)
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
         .runtimeMotionScope()
     }
 
@@ -358,15 +352,15 @@ private struct FinderPillView: View {
     private var collapsedContent: some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
-                if hasActiveJobs {
-                    Button(action: queue.cancelAll) {
-                        Image(systemName: "stop.fill")
-                    }
-                    .buttonStyle(.borderless)
-                    .controlSize(.small)
-                    .help(L("finder.hud.cancelAll"))
-                    .accessibilityLabel(L("finder.hud.cancelAll"))
+                HStack(spacing: 8) {
+                    statusIcon
+                    Text(stateLine)
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
                 }
+                .contentShape(Rectangle())
+                .onTapGesture(perform: toggleExpanded)
+                Spacer(minLength: 0)
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                 }
@@ -374,23 +368,20 @@ private struct FinderPillView: View {
                 .controlSize(.small)
                 .help(L("finder.hud.close"))
                 .accessibilityLabel(L("finder.hud.close"))
-                statusIcon
-                Text(stateLine)
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
             }
+            .padding(.vertical, 5)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
             progressBar
+                .contentShape(Rectangle())
+                .onTapGesture(perform: toggleExpanded)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
-        .contentShape(Capsule())
-        .onTapGesture(perform: toggleExpanded)
         .help(L("finder.pill.expand"))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("\(stateLine). \(L("finder.pill.expand"))")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(stateLine)
         .accessibilityValue(percentValue)
+        .accessibilityAction(.default, toggleExpanded)
     }
 
     private func toggleExpanded() {
@@ -450,37 +441,43 @@ private struct FinderPillView: View {
         return VStack(alignment: .leading, spacing: 10) {
             header
             progressBar
-            if let readiness = queue.readinessError {
-                errorBlock(message: readiness, systemImage: "power") {
-                    HStack {
-                        Button(L("finder.hud.openMenu"), action: openPanel)
-                        if queue.canRetryReadinessFailure {
-                            Button(L("finder.hud.retry"), action: queue.retryReadinessFailures)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let readiness = queue.readinessError {
+                        errorBlock(message: readiness, systemImage: "power") {
+                            HStack {
+                                Button(L("finder.hud.openMenu"), action: openPanel)
+                                if queue.canRetryReadinessFailure {
+                                    Button(L("finder.hud.retry"), action: queue.retryReadinessFailures)
+                                }
+                            }
                         }
                     }
-                }
-            }
-            if let submission = queue.submissionError {
-                errorBlock(message: submission, systemImage: "exclamationmark.triangle.fill") {
-                    if queue.submissionNeedsAccessHelp {
-                        HStack {
-                            Button(L("finder.access.openSettings"), action: openFileAccessSettings)
-                            Text(L("finder.access.retry")).font(.caption).foregroundStyle(.secondary)
+                    if let submission = queue.submissionError {
+                        errorBlock(message: submission, systemImage: "exclamationmark.triangle.fill") {
+                            if queue.submissionNeedsAccessHelp {
+                                HStack {
+                                    Button(L("finder.access.openSettings"), action: openFileAccessSettings)
+                                    Text(L("finder.access.retry")).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
                         }
                     }
+                    if queue.jobs.isEmpty {
+                        Text(L("finder.empty.title")).font(.callout).foregroundStyle(.secondary)
+                    } else {
+                        if let current = rows.current {
+                            currentJobCard(current)
+                        }
+                        otherJobsList(rows)
+                    }
+                    if allFinished {
+                        doneRow
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if queue.jobs.isEmpty {
-                Text(L("finder.empty.title")).font(.callout).foregroundStyle(.secondary)
-            } else {
-                if let current = rows.current {
-                    currentJobCard(current)
-                }
-                otherJobsList(rows)
-            }
-            if allFinished {
-                doneRow
-            }
+            .frame(maxHeight: .infinity)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
@@ -492,17 +489,17 @@ private struct FinderPillView: View {
             Text(stateLine)
                 .font(.headline)
                 .lineLimit(1)
-            Spacer(minLength: 8)
-            if hasActiveJobs {
-                Button(action: queue.cancelAll) {
-                    Image(systemName: "xmark.circle")
-                }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .help(L("finder.hud.cancelAll"))
-                .accessibilityLabel(L("finder.hud.cancelAll"))
+            Spacer(minLength: 0)
+            Button(action: onClose) {
+                Image(systemName: "xmark")
             }
+            .buttonStyle(.borderless)
+            .controlSize(.small)
+            .help(L("finder.hud.close"))
+            .accessibilityLabel(L("finder.hud.close"))
         }
+        .padding(.vertical, 5)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
     }
 
     /// The current file featured large: name, its own progress and phase; when
@@ -532,14 +529,6 @@ private struct FinderPillView: View {
                     Text(String(format: "%.0f%%", job.progress * 100))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
-                    if FinderHUDMetrics.activeStates.contains(job.state) {
-                        Button(action: { queue.cancel(job.id) }) {
-                            Image(systemName: "xmark.circle.fill")
-                        }
-                        .buttonStyle(.borderless)
-                        .help(L("finder.hud.cancelJob"))
-                        .accessibilityLabel(L("finder.hud.cancelJob"))
-                    }
                 }
                 Text(stateText(job.state))
                     .font(.caption)
@@ -591,15 +580,6 @@ private struct FinderPillView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(color(for: job.state))
                     .accessibilityLabel(stateText(job.state))
-            }
-            if active {
-                Button(action: { queue.cancel(job.id) }) {
-                    Image(systemName: "xmark")
-                }
-                .buttonStyle(.borderless)
-                .controlSize(.mini)
-                .help(L("finder.hud.cancelJob"))
-                .accessibilityLabel(L("finder.hud.cancelJob"))
             }
         }
     }
@@ -672,6 +652,15 @@ private func openFileAccessSettings() {
 }
 
 private extension View {
+    @ViewBuilder
+    func pillClip(expanded: Bool) -> some View {
+        if expanded {
+            self.clipShape(RoundedRectangle(cornerRadius: FinderPillLayout.expandedCornerRadius))
+        } else {
+            self.clipShape(Capsule())
+        }
+    }
+
     /// Mirror of PanelView's nativeGlass for the floating pill: real glass on
     /// current systems, plain material when unavailable or transparency is
     /// reduced. The capsule/rounded shape belongs to the background only, so

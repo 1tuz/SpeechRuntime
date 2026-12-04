@@ -229,11 +229,16 @@ The media source is never changed. If normalization fails, the job reports failu
 transcript. An existing output, including a symlink at that path, is never replaced; the transcript
 gets the next numbered name instead.
 File access scopes are released when a queued job ends or is cancelled.
-The Finder progress window opens as a compact pill with a progress bar and a cancel button;
-clicking the pill expands per-file status and any error details.
+The Finder progress window opens as a rounded compact pill with a progress bar;
+clicking the pill expands per-file status and any error details. Its close button hides
+the window while jobs continue in the background and still report completion by notification.
 For MKV and other containers that AVAudioFile cannot inspect, the bundled decoder probes the
 container duration before processing. Progress follows decoded audio against that duration;
 when duration is unavailable, the app does not show a fabricated percentage.
+With diarization, decoding occupies up to 10% and Nemotron holds at 10% until its
+turns arrive; subsequent ASR progress follows processed audio ranges rather than
+jumping to 97% before transcription. Exact standalone vocal fillers such as
+`Mm-hmm.` are omitted from the output TXT, while short answers remain.
 When Nemotron is enabled, Finder sends 16-bit PCM to one Wavo process so speaker numbers
 stay consistent for the whole file. Files over the PCM body limit (about two hours at
 16 kHz) fail explicitly instead of dropping speaker labels. Progress during decode uses
@@ -458,14 +463,17 @@ modify the ASR worker or its idle-unload policy.
 
 ### Speaker separation in recordings
 
-The recording window can optionally run Nemotron after capture ends when system
-sound is selected, including alongside the microphone. Only the system track is
+The recording window can optionally run Nemotron on periodic system-audio snapshots
+while capture is active, then confirm labels on the complete recording after Stop.
+The first snapshot needs at least five seconds of system audio and a final ASR phrase;
+later snapshots need fifteen more seconds of audio. Only the system track is
 sent to Nemotron; microphone segments remain separate. System audio is collected
 even when the session starts with the microphone and later switches to system audio,
 provided Nemotron was enabled at session start. Timed transcript segments use each
 track's VAD offsets mapped to capture time; segments without usable timestamps fall
-back to arrival order after timed segments. Live speaker identification is not yet
-implemented.
+back to arrival order after timed segments. Live snapshots use the same raw speaker-turn
+API as Finder. A busy Nemotron process is retried briefly during capture and for up to
+75.5 seconds after Stop; other failures keep the transcript and any prior labels.
 The transcript follows new phrases while scrolled to the bottom; scrolling up pauses
 that behavior until the user returns to the bottom. Resizing the window or showing a
 message does not turn off following. Errors and warnings have individual dismiss
@@ -479,7 +487,8 @@ in memory for at most 35 minutes and released after processing. If the limit is
 exceeded, the component is unavailable, or processing fails, the transcript is
 preserved and a warning is shown. Speaker labels apply to whole VAD utterances;
 a single utterance containing multiple speakers cannot be split without word
-timings. Real meeting accuracy and long-recording resource use remain unmeasured.
+timings. Provisional speaker IDs can change as the recording grows. Real meeting accuracy,
+ID stability and long-recording resource use remain unmeasured.
 
 ### Live microphone enhancement
 

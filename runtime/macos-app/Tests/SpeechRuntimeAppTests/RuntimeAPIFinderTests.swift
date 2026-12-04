@@ -3,6 +3,29 @@ import XCTest
 @testable import SpeechRuntimeApp
 
 final class RuntimeAPIFinderTests: XCTestCase {
+    func testDiarizationUsesExistingPCMBytesWithoutReencoding() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let tokenURL = directory.appendingPathComponent("token")
+        try "test-token".write(to: tokenURL, atomically: true, encoding: .utf8)
+        let pcm = Data(repeating: 0, count: 32_000)
+        var postedBody: Data?
+        let api = RuntimeAPI(endpoint: URL(string: "http://127.0.0.1:8477")!, tokenURL: tokenURL) { request in
+            if request.url?.path == "/v1/diarization" {
+                let body = Data("{\"modes\":{\"nemotron\":{\"available\":true,\"model_available\":true}}}".utf8)
+                return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+            postedBody = request.httpBody
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Sample-Format"), "s16le")
+            let body = Data("{\"turns\":[{\"speaker_id\":\"remote:1\",\"start_ms\":0,\"end_ms\":500}]}".utf8)
+            return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let turns = try await api.diarizationTurns(pcmS16le: pcm)
+        XCTAssertEqual(postedBody, pcm)
+        XCTAssertEqual(turns.map(\.speaker), [1])
+    }
+
     func testBatchRetryReusesExactRequestAndCancellationStopsNextAttempt() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FinderAPITests-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

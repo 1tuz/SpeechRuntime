@@ -128,6 +128,11 @@ final class FinderTranscriptionTests: XCTestCase {
         XCTAssertTrue(progressUpdates.contains { $0.phase == .decoding })
         XCTAssertTrue(progressUpdates.contains { $0.phase == .diarizing })
         XCTAssertTrue(progressUpdates.contains { $0.phase == .transcribing })
+        XCTAssertTrue(progressUpdates.filter { $0.phase == .decoding }.allSatisfy { $0.fraction <= 0.10 })
+        XCTAssertEqual(progressUpdates.first { $0.phase == .diarizing }?.fraction, 0.10)
+        XCTAssertEqual(progressUpdates.first { $0.phase == .transcribing }?.fraction, 0.15)
+        XCTAssertTrue(progressUpdates.filter { $0.phase == .transcribing }.contains { $0.fraction >= 0.90 })
+        XCTAssertTrue(zip(progressUpdates, progressUpdates.dropFirst()).allSatisfy { $0.0.fraction <= $0.1.fraction })
         XCTAssertEqual(progressUpdates.last?.phase, .transcribing)
         XCTAssertEqual(progressUpdates.last?.fraction, 0.99)
         XCTAssertTrue(text.contains(String(format: L("finder.diarization.speaker"), 1, "complete")))
@@ -163,6 +168,54 @@ final class FinderTranscriptionTests: XCTestCase {
         XCTAssertFalse(FinderTranscriptionQueue.shouldTranscribeUnknownGap(frames: 31_999))
         XCTAssertFalse(FinderTranscriptionQueue.shouldTranscribeUnknownGap(frames: 16_000))
         XCTAssertTrue(FinderTranscriptionQueue.shouldTranscribeUnknownGap(frames: 32_000))
+    }
+
+    func testDiarizedOutputOmitsOnlyExactVocalFillers() {
+        for filler in ["Mm-hmm.", " (MHM)! ", "Хм.", "Э-э"] {
+            XCTAssertTrue(FinderDiarizationOutputFilter.shouldOmit(filler), filler)
+        }
+        for meaningful in ["да", "нет", "угу", "ага", "yes", "no", "Mm-hmm, да"] {
+            XCTAssertFalse(FinderDiarizationOutputFilter.shouldOmit(meaningful), meaningful)
+        }
+    }
+
+    func testDiarizedTXTFiltersFillerButKeepsYesAndNoReplies() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FinderDiarizationFillers-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = try Self.makeMarkedAudio(seconds: 2, in: directory)
+        let tokenURL = directory.appendingPathComponent("token")
+        try "test-token".write(to: tokenURL, atomically: true, encoding: .utf8)
+        let recorder = FinderBatchRequestRecorder()
+        let api = RuntimeAPI(tokenURL: tokenURL) { request in
+            if request.url!.path.hasSuffix("/v1/diarization") {
+                return (Data("{\"modes\":{\"nemotron\":{\"available\":true,\"model_available\":true}}}".utf8),
+                        HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
+            }
+            if request.url!.path.hasSuffix("/v1/audio/diarization") {
+                let turns: [[String: Any]] = [
+                    ["speaker_id": "remote:1", "start_ms": 0, "end_ms": 1_000],
+                    ["speaker_id": "remote:2", "start_ms": 1_000, "end_ms": 2_000],
+                ]
+                return (try JSONSerialization.data(withJSONObject: ["turns": turns]),
+                        HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
+            }
+            let ordinal = await recorder.record(request)
+            let text = ordinal == 1 ? "Mm-hmm." : "да"
+            return (Data("{\"text\":\"\(text)\"}".utf8),
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
+        }
+
+        let text = try await FinderTranscriptionQueue.process(
+            job: FinderJob(id: UUID(), source: source, model: "test-model"),
+            api: api, useDiarization: true
+        ) { _, _ in }
+
+        let asrRequestCount = await recorder.requests.count
+        XCTAssertEqual(asrRequestCount, 2, "the filter must run after both ASR requests")
+        XCTAssertFalse(text.contains("Mm-hmm"))
+        XCTAssertTrue(text.contains(String(format: L("finder.diarization.speaker"), 2, "да")))
+        XCTAssertFalse(text.contains(String(format: L("finder.diarization.speaker"), 1, "Mm-hmm.")))
     }
 
     func testDiarizationSkipsShortUnknownGapsAndKeepsLongTail() async throws {

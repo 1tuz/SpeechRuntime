@@ -141,7 +141,14 @@ actor RuntimeAPI {
         throw AppFailure(L("error.response"))
     }
     func diarizationTurns(samples: [Float]) async throws -> [(speaker: Int, startMs: Int, endMs: Int)] {
-        let durationMs = Int(Double(samples.count) / AudioNormalizer.outputSampleRate * 1_000)
+        try await diarizationTurns(pcmS16le: Self.pcmS16le(samples))
+    }
+
+    func diarizationTurns(pcmS16le: Data) async throws -> [(speaker: Int, startMs: Int, endMs: Int)] {
+        guard pcmS16le.count.isMultiple(of: MemoryLayout<Int16>.size) else {
+            throw AppFailure(L("finder.diarization.invalid"))
+        }
+        let durationMs = pcmS16le.count / MemoryLayout<Int16>.size / 16
         let statusData = try await send("/v1/diarization", timeout: 30)
         let status = try JSONSerialization.jsonObject(with: statusData) as? [String: Any]
         let modes = status?["modes"] as? [String: Any]
@@ -160,7 +167,7 @@ actor RuntimeAPI {
         let token = try String(contentsOf: tokenURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { throw AppFailure(L("error.token")) }
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        request.httpBody = Self.pcmS16le(samples)
+        request.httpBody = pcmS16le
         let (responseData, response) = try await sendRequest(request)
         guard let http = response as? HTTPURLResponse else { throw AppFailure(L("error.response")) }
         guard (200..<300).contains(http.statusCode) else {
