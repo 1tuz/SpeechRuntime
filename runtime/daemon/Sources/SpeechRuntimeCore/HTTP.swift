@@ -181,6 +181,28 @@ final class HTTPBodyLeaseHolder: @unchecked Sendable {
     }
 }
 
+/// Mutable per-connection receive storage. Receive callbacks for one connection
+/// are chained sequentially; keeping the growing Data behind a reference avoids
+/// carrying a second live Data value through every callback (which would force
+/// copy-on-write to recopy all previously received bytes on each append).
+final class HTTPReceiveBuffer: @unchecked Sendable {
+    private var storage = Data()
+
+    var count: Int { storage.count }
+
+    func append(_ data: Data?) {
+        guard let data else { return }
+        storage.append(data)
+    }
+
+    func snapshot() -> Data { storage }
+
+    func reserveCapacity(_ minimumCapacity: Int) {
+        guard minimumCapacity > storage.count else { return }
+        storage.reserveCapacity(minimumCapacity)
+    }
+}
+
 /// Minimal HTTP/1.1 server on loopback: one request per connection, `Content-Length` bodies.
 ///
 /// Loopback clients are few (one per app) and requests are small except audio uploads, so a
@@ -316,7 +338,7 @@ public final class HTTPServer: @unchecked Sendable {
                 lease.release()
                 connection.cancel()
             }
-            self.receive(on: connection, buffer: Data(), deadline: uploadDeadline, timeout: timeout,
+            self.receive(on: connection, buffer: HTTPReceiveBuffer(), deadline: uploadDeadline, timeout: timeout,
                          connectionLease: lease, bodyLeaseHolder: bodyLeaseHolder)
         }
         listener.start(queue: queue)
@@ -326,7 +348,7 @@ public final class HTTPServer: @unchecked Sendable {
         listener.cancel()
     }
 
-    private func receive(on connection: NWConnection, buffer: Data, deadline: DispatchTime,
+    private func receive(on connection: NWConnection, buffer: HTTPReceiveBuffer, deadline: DispatchTime,
                          timeout: CancelableTimeout, connectionLease: HTTPAdmissionLease,
                          bodyLeaseHolder: HTTPBodyLeaseHolder) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, isComplete, error in
@@ -334,10 +356,9 @@ public final class HTTPServer: @unchecked Sendable {
             guard DispatchTime.now() < deadline else {
                 bodyLeaseHolder.release(); connectionLease.release(); connection.cancel(); return
             }
-            var buffer = buffer
-            if let data { buffer.append(data) }
+            buffer.append(data)
 
-            switch Self.parse(buffer, canonicalPath: self.canonicalPath) {
+            switch Self.parse(buffer.snapshot(), canonicalPath: self.canonicalPath) {
             case .ready(let parsed):
                 if !bodyLeaseHolder.hasLease {
                     guard let reservation = self.bodyAdmission.acquire(bytes: parsed.contentLength) else {
@@ -350,6 +371,10 @@ public final class HTTPServer: @unchecked Sendable {
                         connection.cancel()
                         return
                     }
+                    // The declared length has passed route and aggregate limits;
+                    // reserve the rest once instead of repeatedly growing/copying
+                    // the accumulator as upload fragments arrive.
+                    buffer.reserveCapacity(parsed.headerByteCount + parsed.contentLength)
                 }
                 guard parsed.request.body.count >= parsed.contentLength else {
                     self.receive(on: connection, buffer: buffer, deadline: deadline, timeout: timeout,
@@ -517,6 +542,7 @@ public final class HTTPServer: @unchecked Sendable {
     struct Parsed {
         var request: HTTPRequest
         var contentLength: Int
+        var headerByteCount: Int
     }
 
     static func parse(_ buffer: Data,
@@ -595,7 +621,8 @@ public final class HTTPServer: @unchecked Sendable {
         return .ready(Parsed(
             request: HTTPRequest(method: method, path: path, query: query, headers: headers,
                                  body: Data(body), pathIsCanonical: true, originalPath: String(split[0])),
-            contentLength: length
+            contentLength: length,
+            headerByteCount: buffer.distance(from: buffer.startIndex, to: bodyStart)
         ))
     }
 }

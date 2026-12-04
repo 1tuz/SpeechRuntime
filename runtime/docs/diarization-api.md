@@ -71,17 +71,19 @@ For a manually managed installation, set the paths in the daemon JSON config:
   "diarization": {
     "binary": "/absolute/path/to/wavo-v0.6.0",
     "model": "/absolute/path/to/nemotron-3-diarization-q8_0.gguf",
-    "backend": "cpu"
+    "backend": "gpu"
   }
 }
 ```
 
 `SPEECH_RUNTIME_WAVO_BINARY` overrides the configured binary. Runtime invokes
-Wavo **0.6.0 or compatible** as `wavo run /path/to/model.gguf FILE --json --backend cpu`.
+Wavo **0.6.0 or compatible** as `wavo run /path/to/model.gguf FILE --json --backend gpu`.
 Inference does not download assets. If the executable or local weights are
 missing, a request that needs Nemotron fails explicitly; `source` still works
-offline. The default is `cpu`; `gpu` and `auto` are optional. Only one Nemotron
-subprocess runs at a time. It is bounded by a deadline and never stays resident.
+offline. The default is `gpu`; `cpu` and `auto` are optional. An explicit `cpu`
+setting is preserved. If GPU initialization fails, the request fails explicitly.
+Only one Nemotron subprocess runs at a time. It is bounded by a deadline and
+never stays resident.
 
 The optional component uses the [Wavo 0.6.0 release](https://github.com/vladkens/wavo/releases/tag/v0.6.0)
 and the [Nemotron GGUF conversion](https://huggingface.co/mudler/Nemotron-3-Diarization-GGUF)

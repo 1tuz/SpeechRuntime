@@ -3,6 +3,12 @@ import XCTest
 @testable import SpeechRuntimeCore
 
 final class ModelSelectionTests: XCTestCase {
+    func testDiarizationDefaultsToGPUButPreservesExplicitCPU() {
+        XCTAssertEqual(RuntimeConfig(jsonObject: [:]).diarizationBackend, "gpu")
+        XCTAssertEqual(RuntimeConfig(jsonObject: ["diarization": [:]]).diarizationBackend, "gpu")
+        XCTAssertEqual(RuntimeConfig(jsonObject: ["diarization": ["backend": "cpu"]]).diarizationBackend, "cpu")
+    }
+
     func testExplicitIDsNeverFollowDefaultAndOpenSessionKeepsResolvedID() async throws {
         let selection = ModelSelection(model: "parakeet-ultra", configURL: nil)
         let openSessionModel = try await selection.resolve("runtime-default")

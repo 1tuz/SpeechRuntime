@@ -146,7 +146,7 @@ public struct RuntimeConfig: Sendable {
     public var diarizationBinary: String = ""
     /// Explicit GGUF override. Empty means the managed optional component path.
     public var diarizationModel: String = ""
-    public var diarizationBackend: String = "cpu"
+    public var diarizationBackend: String = "gpu"
     /// NDJSON `soniqo-tts-sidecar` that owns the resident TTS model. One
     /// process serves every client of this runtime.
     public var ttsBinary: String = ""
@@ -187,7 +187,7 @@ public struct RuntimeConfig: Sendable {
         if let diarization = jsonObject["diarization"] as? [String: Any] {
             diarizationBinary = diarization["binary"] as? String ?? ""
             diarizationModel = diarization["model"] as? String ?? ""
-            diarizationBackend = diarization["backend"] as? String ?? "cpu"
+            diarizationBackend = diarization["backend"] as? String ?? "gpu"
         }
         if let tts = jsonObject["tts"] as? [String: Any] {
             ttsBinary = tts["binary"] as? String ?? ""

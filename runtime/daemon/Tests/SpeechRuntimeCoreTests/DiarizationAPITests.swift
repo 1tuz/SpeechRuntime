@@ -32,10 +32,11 @@ final class DiarizationAPITests: XCTestCase {
         return script.path
     }
 
-    private func makeRouter(binary: String, model: String = "/nonexistent/model.gguf") -> Router {
+    private func makeRouter(binary: String, model: String = "/nonexistent/model.gguf",
+                            backend: String = "cpu") -> Router {
         let spec: [String: Any] = [
             "models": [:],
-            "diarization": ["binary": binary, "model": model, "backend": "cpu"],
+            "diarization": ["binary": binary, "model": model, "backend": backend],
         ]
         let snapshot = RuntimeConfig(jsonObject: spec)
         return Router(
@@ -262,6 +263,62 @@ final class DiarizationAPITests: XCTestCase {
             _ = try json(response)
         }
         XCTAssertTrue(first.status == 200 || second.status == 200)
+    }
+
+    func testFiveMinuteDiarizationUploadOverRealHTTP() async throws {
+        let binary = try stubWavo(turnsJSON:
+            #"{"turns":[{"speaker":1,"start_ms":100,"end_ms":500}]}"#)
+        let router = makeRouter(binary: binary, model: try presentModel())
+        let port = UInt16.random(in: 50_000...60_000)
+        let server = try HTTPServer(port: port) { request in await router.handle(request) }
+        server.start()
+        defer { server.stop() }
+
+        let wav = stubWAV(pcmBytes: 300 * 16_000 * 2)
+        let body = try JSONSerialization.data(withJSONObject: wavBody(
+            wav, offset: 0,
+            segments: [["source": "system", "start_ms": 0, "end_ms": 300_000, "text": ""]]
+        ))
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/audio/diarization")!)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.setValue("Bearer test-token", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual((object["turns"] as? [[String: Any]])?.count, 1)
+    }
+
+    func testRealFiveMinuteDiarizationUploadWhenOptedIn() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let wavPath = environment["SR_DIARIZATION_BENCH_WAV"],
+              let binary = environment["SR_DIARIZATION_BENCH_BINARY"],
+              let model = environment["SR_DIARIZATION_BENCH_MODEL"] else {
+            throw XCTSkip("Set SR_DIARIZATION_BENCH_WAV, _BINARY and _MODEL for the real Wavo check.")
+        }
+        let wav = try Data(contentsOf: URL(fileURLWithPath: wavPath))
+        let backend = environment["SR_DIARIZATION_BENCH_BACKEND"] ?? "gpu"
+        let router = makeRouter(binary: binary, model: model, backend: backend)
+        let port = UInt16.random(in: 50_000...60_000)
+        let server = try HTTPServer(port: port) { request in await router.handle(request) }
+        server.start()
+        defer { server.stop() }
+
+        let body = try JSONSerialization.data(withJSONObject: wavBody(
+            wav, offset: 0,
+            segments: [["source": "system", "start_ms": 0, "end_ms": 300_000, "text": ""]]
+        ))
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/audio/diarization")!)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.setValue("Bearer test-token", forHTTPHeaderField: "Authorization")
+        let started = Date()
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let elapsed = Date().timeIntervalSince(started)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual((object["turns"] as? [[String: Any]])?.count, 105)
+        print("Real five-minute Nemotron \(backend) API elapsed: \(String(format: "%.3f", elapsed))s")
     }
 
     // MARK: - client surface

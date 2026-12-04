@@ -3,6 +3,24 @@ import XCTest
 @testable import SpeechRuntimeCore
 
 final class HTTPTests: XCTestCase {
+    func testLargeBodyArrivesIntactAcrossSocketReceives() async throws {
+        let payload = Data(repeating: 0xA5, count: 12_800_000)
+        let port = UInt16.random(in: 50_000...60_000)
+        let server = try HTTPServer(port: port) { request in
+            .json(["matches": request.body == payload])
+        }
+        server.start()
+        defer { server.stop() }
+
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/audio/diarization")!)
+        request.httpMethod = "POST"
+        request.httpBody = payload
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        let result = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Bool])
+        XCTAssertEqual(result["matches"], true)
+    }
+
     func testBodyLeaseHolderRejectsReservationInstalledAfterTimeoutRelease() {
         let budget = HTTPBodyAdmissionGate(capacityBytes: 64)
         let holder = HTTPBodyLeaseHolder()
@@ -61,6 +79,30 @@ final class HTTPTests: XCTestCase {
         }
         XCTAssertEqual(parsed.contentLength, 10)
         XCTAssertEqual(parsed.request.body.count, 0, "body is only complete when Content-Length bytes arrived")
+    }
+
+    func testReceiveAccumulatorPreservesFramingAcrossFragments() throws {
+        let header = Data("POST /x HTTP/1.1\r\nContent-Length: 6\r\n\r\n".utf8)
+        let accumulator = HTTPReceiveBuffer()
+        accumulator.append(header)
+        guard case .ready(let partial) = HTTPServer.parse(accumulator.snapshot()) else {
+            return XCTFail("a complete header with a partial body should be ready for more bytes")
+        }
+        XCTAssertEqual(partial.request.body.count, 0)
+        accumulator.reserveCapacity(partial.headerByteCount + partial.contentLength)
+
+        accumulator.append(Data("ab".utf8))
+        guard case .ready(let stillPartial) = HTTPServer.parse(accumulator.snapshot()) else {
+            return XCTFail("a body fragment shorter than Content-Length must remain incomplete")
+        }
+        XCTAssertEqual(stillPartial.request.body.count, 0)
+
+        accumulator.append(Data("cdef".utf8))
+        guard case .ready(let complete) = HTTPServer.parse(accumulator.snapshot()) else {
+            return XCTFail("the accumulated body should complete at Content-Length")
+        }
+        XCTAssertEqual(complete.request.body, Data("abcdef".utf8))
+        XCTAssertEqual(accumulator.count, header.count + 6)
     }
 
     func testEmptyQueryValueDoesNotCrashOrDropTheKey() throws {
