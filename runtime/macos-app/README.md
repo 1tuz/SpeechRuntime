@@ -467,7 +467,11 @@ track's VAD offsets mapped to capture time; segments without usable timestamps f
 back to arrival order after timed segments. Live speaker identification is not yet
 implemented.
 The transcript follows new phrases while scrolled to the bottom; scrolling up pauses
-that behavior until the user returns to the bottom. If Nemotron finds no speaker turns,
+that behavior until the user returns to the bottom. Resizing the window or showing a
+message does not turn off following. Errors and warnings have individual dismiss
+buttons. A dictionary correction may include surrounding punctuation in its selection;
+only the words become an alias, and the punctuation stays in the visible transcript.
+If Nemotron finds no speaker turns,
 the window reports that result separately from invalid audio timestamps and preserves the text.
 
 The system track is held

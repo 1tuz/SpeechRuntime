@@ -99,6 +99,9 @@ final class LiveTranscriptionModel: ObservableObject {
         errorMessage = message
     }
 
+    func dismissErrorMessage() { errorMessage = nil }
+    func dismissWarningMessage() { warningMessage = nil }
+
     /// One exclusive microphone input mode: raw signal or macOS Voice Processing.
     /// "none" stays the safe default until the Apple path is validated on real
     /// call audio.
@@ -317,12 +320,6 @@ final class LiveTranscriptionModel: ObservableObject {
                 self.resetSignalDiagnostics()
                 self.isStarting = false
                 self.isRecording = true
-                if self.nemotronSessionEnabled, self.audioSource.usesSystem {
-                    // The current daemon exposes batch diarization only. Keep the
-                    // transcript live, but make clear that speaker labels arrive
-                    // after capture ends rather than implying streaming support.
-                    self.warningMessage = L("live.nemotron.streamingUnavailable")
-                }
                 @MainActor func drain(_ track: AudioTrack, _ wait: Double) async throws -> Bool {
                     guard let id = self.streamIDs[track] else { return true }
                     let cursor = self.streamCursors[track, default: 0]
@@ -565,7 +562,6 @@ final class LiveTranscriptionModel: ObservableObject {
                 }
                 if self.streamingDiarizationActive, !self.streamingDiarizationDone {
                     self.streamingDiarizationActive = false
-                    self.warningMessage = L("live.nemotron.streamingUnavailable")
                 }
                 if self.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let stats = capture.signalSnapshot()
@@ -975,13 +971,31 @@ final class LiveTranscriptionModel: ObservableObject {
     }
 
     private func applyNemotronDiarization(using client: RuntimeClient) async throws {
+        var stage = "input_validation"
+        var responseTurnCount = -1
+        var engineAvailable = false
+        var modelAvailable = false
+        var succeeded = false
+        let systemIndices = segments.indices.filter { segments[$0].track == .system }
+        defer {
+            // These diagnostics deliberately exclude PCM, recognized text, and
+            // arbitrary daemon error strings. They identify the failing stage
+            // while keeping the local capture private.
+            if succeeded {
+                captureLog.notice("Nemotron post-stop succeeded segments=\(systemIndices.count, privacy: .public) turns=\(responseTurnCount, privacy: .public) pcm_bytes=\(self.systemRecordingPCM.count, privacy: .public)")
+            } else {
+                captureLog.error("Nemotron post-stop failed stage=\(stage, privacy: .public) segments=\(systemIndices.count, privacy: .public) turns=\(responseTurnCount, privacy: .public) pcm_bytes=\(self.systemRecordingPCM.count, privacy: .public) engine_available=\(engineAvailable, privacy: .public) model_available=\(modelAvailable, privacy: .public)")
+            }
+        }
+        stage = "audio_limit"
         guard !systemRecordingTooLong else {
             throw LiveCaptureError.message(L("live.nemotron.tooLong"))
         }
-        let systemIndices = segments.indices.filter { segments[$0].track == .system }
+        stage = "missing_audio_or_segments"
         guard !systemIndices.isEmpty, !systemRecordingPCM.isEmpty else {
             throw LiveCaptureError.message(L("live.nemotron.invalidTiming"))
         }
+        stage = "segment_timing"
         let requestSegments: [[String: Any]] = try systemIndices.map { index in
             let segment = segments[index]
             guard let start = segment.speechStartMs, let end = segment.lastVoiceMs, end > start else {
@@ -989,20 +1003,28 @@ final class LiveTranscriptionModel: ObservableObject {
             }
             return ["source": "system", "start_ms": start, "end_ms": end, "text": segment.rawText]
         }
+        stage = "status_request"
         let status = try await client.diarizationStatus()
         let modes = status["modes"] as? [String: Any]
         let nemotron = modes?["nemotron"] as? [String: Any]
-        guard nemotron?["available"] as? Bool == true,
-              nemotron?["model_available"] as? Bool == true else {
+        stage = "status_validation"
+        engineAvailable = nemotron?["available"] as? Bool == true
+        modelAvailable = nemotron?["model_available"] as? Bool == true
+        guard engineAvailable, modelAvailable else {
             throw LiveCaptureError.message(L("live.nemotron.notInstalled"))
         }
+        stage = "diarization_request"
         let reply = try await client.diarize(segments: requestSegments, mode: "nemotron",
                                              systemWAV: makeSystemWAV(), systemAudioOffsetMs: 0)
+        responseTurnCount = (reply["turns"] as? [[String: Any]])?.count ?? 0
+        stage = "response_validation"
         let annotated: [[String: Any]]
         switch LiveNemotronReply.validate(reply, expectedSegmentCount: systemIndices.count) {
         case .failure(.noSpeakerTurns):
+            stage = "no_speaker_turns"
             throw LiveNemotronNoSpeakerTurns()
         case .failure(.invalidTiming):
+            stage = "invalid_response"
             throw LiveCaptureError.message(L("live.nemotron.invalidTiming"))
         case .success(let segments):
             annotated = segments
@@ -1011,6 +1033,7 @@ final class LiveTranscriptionModel: ObservableObject {
             segments[index].speakerID = annotated[position]["speaker_id"] as? String
         }
         rebuildText()
+        succeeded = true
     }
 
     private func makeSystemWAV() -> Data {

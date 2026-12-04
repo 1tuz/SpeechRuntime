@@ -166,8 +166,12 @@ private struct RuntimeSettingsView: View {
     private var advanced: some View {
         Form {
             PerformanceSettingsSection(model: model.performance)
+                .listRowBackground(Color.clear)
             ModelComparisonView(model: model)
-        }.formStyle(.grouped)
+                .listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
     }
 
     private var general: some View {
@@ -186,6 +190,7 @@ private struct RuntimeSettingsView: View {
                 Toggle(L("appearance.animations"), isOn: $animationsEnabled)
                     .help(L("appearance.animations.note"))
             }
+            .listRowBackground(Color.clear)
             Section(L("settings.group.launch")) {
                 // Closure, not a bare `model.setLogin` reference: a direct method
                 // reference loses its MainActor isolation and trips the SDK's
@@ -195,7 +200,10 @@ private struct RuntimeSettingsView: View {
                 if model.loginNeedsApproval { Button(L("permissions.openSettings"), action: model.openLoginSettings) }
                 Toggle(L("update.auto"), isOn: Binding(get: { model.autoUpdate }, set: { model.autoUpdate = $0 }))
             }
-        }.formStyle(.grouped)
+            .listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
     }
 
     private var recognition: some View {
@@ -215,6 +223,7 @@ private struct RuntimeSettingsView: View {
                     Label(L("asr.quick.stop"), systemImage: "lock").font(.caption).foregroundStyle(.secondary)
                 }
             }
+            .listRowBackground(Color.clear)
             Section(L("settings.group.retention")) {
                 Toggle(L("warm.title"), isOn: $model.keepModelWarm)
                     .help(L("warm.note"))
@@ -227,8 +236,12 @@ private struct RuntimeSettingsView: View {
                 Text(L("idle.note")).font(.caption).foregroundStyle(.secondary)
                 if model.prewarming { Label(L("warm.loading"), systemImage: "clock") }
             }
+            .listRowBackground(Color.clear)
             Section { OptionalComponentsSection(store: model.optionalModels) }
-        }.formStyle(.grouped)
+                .listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
     }
 
     /// Real installed artifact size for the selected model; a dash when nothing is
@@ -266,13 +279,17 @@ private struct RuntimeSettingsView: View {
                 }
                 Text(L("metric.scopeNote")).font(.caption).foregroundStyle(.secondary)
             }
+            .listRowBackground(Color.clear)
             Section(L("settings.group.service")) {
                 LabeledContent("API", value: configuredConnectionEndpoint).textSelection(.enabled)
                 LabeledContent(L("capability.timestamps"), value: RuntimeCapabilities.timestamps ? L("capability.value.true") : L("capability.value.false"))
                 Button(action: model.revealFiles) { Label(L("files.open"), systemImage: "folder") }
                 Button(action: model.showLog) { Label(L("log"), systemImage: "doc.text.magnifyingglass") }
             }
-        }.formStyle(.grouped)
+            .listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
     }
 
     private var connection: some View {
@@ -348,8 +365,10 @@ private struct RuntimeSettingsView: View {
                     Text(connectionMessage).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .listRowBackground(Color.clear)
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
     }
 
     private var connectionPortIsValid: Bool {
@@ -540,7 +559,9 @@ private struct RuntimeRecognitionSettingsView: View {
                 .help(L("live.mic-processing.note"))
                 Toggle(L("live.smart-turn.toggle"), isOn: $liveModel.smartTurnEnabled)
                     .help(L("live.smart-turn.help"))
-            }.disabled(liveModel.isRecording || liveModel.isStarting || liveModel.isStopping)
+            }
+            .disabled(liveModel.isRecording || liveModel.isStarting || liveModel.isStopping)
+            .listRowBackground(Color.clear)
             Section(L("settings.group.text")) {
                 Toggle(L("finder.normalize.title"), isOn: $finderNormalize)
                 Text(L("finder.normalize.note")).font(.caption).foregroundStyle(.secondary)
@@ -556,7 +577,10 @@ private struct RuntimeRecognitionSettingsView: View {
                 Text(L("transcript.paragraphPause.note"))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-        }.formStyle(.grouped)
+            .listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
     }
 }
 

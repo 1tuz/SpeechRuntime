@@ -61,15 +61,43 @@ final class LiveTranscriptCorrectionTests: XCTestCase {
         XCTAssertEqual(snapshot.document.entries.count, 4)
     }
 
-    func testRejectsSubstringAndPunctuationThatCannotMatch() async throws {
+    func testRejectsSubstringAndPunctuationInsideSelection() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = DictionaryStore(url: directory.appendingPathComponent("dictionary.json"))
-        for (text, range) in [("переход", NSRange(location: 0, length: 4)), ("слово,", NSRange(location: 0, length: 6))] {
+        for (text, range) in [("переход", NSRange(location: 0, length: 4)), ("слово, фраза", NSRange(location: 0, length: 12))] {
             let correction = try LiveTranscriptCorrection(text: text, range: range, replacement: "исправление")
             do { try await correction.save(store: store); XCTFail("Expected unmatched selection") }
             catch LiveTranscriptCorrection.Failure.unmatchedSelection { }
         }
+    }
+
+    func testSelectionWithOuterPunctuationSavesTermAndPreservesPunctuation() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = DictionaryStore(url: directory.appendingPathComponent("dictionary.json"))
+        let text = "«хэльм,»"
+        let range = NSRange(location: 0, length: (text as NSString).length)
+        let correction = try LiveTranscriptCorrection(text: text, range: range, replacement: "«Helm,»")
+        XCTAssertEqual(correction.dictionarySource, "хэльм")
+        XCTAssertEqual(correction.dictionaryTarget, "Helm")
+
+        try await correction.save(store: store)
+        let snapshot = try await store.load()
+        XCTAssertTrue(snapshot.document.entries.contains { $0.canonical == "Helm" && $0.aliases.contains("хэльм") })
+        XCTAssertEqual(correction.applying(to: text), "«Helm,»")
+
+        var current = [TranscriptSegment(id: 12, track: .microphone, start: 0, end: 1,
+                                         streamID: nil, speechStartMs: nil, lastVoiceMs: nil,
+                                         endReason: nil, speakerID: nil, rawText: text, text: text)]
+        let anchor = try XCTUnwrap(LiveTranscriptCorrectionAnchor.resolve(
+            range: range, segments: current, renderedPieces: [text], separators: []))
+        XCTAssertTrue(LiveTranscriptCorrectionAnchor.apply(correction, anchor: anchor, to: &current))
+        XCTAssertEqual(current[0].text, "«Helm,»")
+
+        let nextSegment = try TranscriptNormalizer.normalize("хэльм готов", document: snapshot.document, cleanup: false)
+        XCTAssertEqual(nextSegment.text, "Helm готов")
+        XCTAssertEqual(nextSegment.edits.count, 1)
     }
 }
 #endif

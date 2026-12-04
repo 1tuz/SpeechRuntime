@@ -415,7 +415,6 @@
 "finder.normalize.note" = "Для диктовки и распознавания файлов: заменяет написание терминов общим словарём.";
 "live.nemotron.title" = "Разделять говорящих (Nemotron)";
 "live.nemotron.help" = "Метки говорящих в системном звуке добавляются после остановки записи; до 35 минут звука хранится в памяти.";
-"live.nemotron.streamingUnavailable" = "Метки говорящих Nemotron появятся после остановки записи.";
 "live.nemotron.speaker" = "Говорящий %@";
 "live.nemotron.unavailable" = "Ошибка диаризации Nemotron: %@";
 "live.nemotron.tooLong" = "Системный звук превышает лимит Nemotron в 35 минут; текст сохранён.";
@@ -564,6 +563,7 @@
 "live.systemAudio.denied" = "Системный звук недоступен. Разрешите Speech Runtime записывать экран и системный звук в Системных настройках → Конфиденциальность и безопасность.";
 "live.systemAudio.noDisplay" = "Системный звук недоступен: не найден экран для захвата.";
 "live.audio.overflow" = "Распознавание не успевает за потоком звука.";
+"live.dismissMessage" = "Закрыть сообщение";
 "comparison.title" = "Сравнение моделей";
 "comparison.choose" = "Выбрать аудиофайл…";
 "comparison.reference" = "Эталонный текст для оценки качества (необязательно)";

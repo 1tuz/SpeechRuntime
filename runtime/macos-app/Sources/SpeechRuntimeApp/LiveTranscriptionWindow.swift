@@ -148,26 +148,21 @@ private struct LiveTranscriptView: View {
                 }
             }
             if correctionError != nil || model.errorMessage != nil || model.warningMessage != nil {
-              ScrollView {
-                VStack(alignment: .leading) {
-            if let correctionError {
-                Label(correctionError, systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let error = model.errorMessage {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let warning = model.warningMessage {
-                Label(warning, systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let correctionError {
+                            messageRow(correctionError, color: .red) { self.correctionError = nil }
+                        }
+                        if let error = model.errorMessage {
+                            messageRow(error, color: .red, dismiss: model.dismissErrorMessage)
+                        }
+                        if let warning = model.warningMessage {
+                            messageRow(warning, color: .orange, dismiss: model.dismissWarningMessage)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-              }
-              .frame(maxHeight: 70)
+                .frame(maxHeight: 70)
             }
             HStack {
                 Circle().fill(model.isRecording ? Color.red : Color.secondary).frame(width: 7, height: 7)
@@ -216,6 +211,23 @@ private struct LiveTranscriptView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .runtimePanelBackground(cornerRadius: livePanelCornerRadius)
         .runtimeMotionScope()
+    }
+
+    private func messageRow(_ message: String, color: Color, dismiss: @escaping () -> Void) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(.caption)
+                .foregroundStyle(color)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button(action: dismiss) {
+                Image(systemName: "xmark.circle.fill")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help(L("live.dismissMessage"))
+            .accessibilityLabel(L("live.dismissMessage"))
+        }
     }
 
     /// Microphone chooser for dictation plus a fixed-height caption strip.
@@ -318,7 +330,7 @@ private struct LiveTranscriptView: View {
                         correctionError = L("live.correction.changed")
                     }
                     if publishPair {
-                        do { try community.enqueue(source: correction.original, target: correction.replacement) }
+                        do { try community.enqueue(source: correction.dictionarySource, target: correction.dictionaryTarget) }
                         catch { correctionError = L("community.error.queue") }
                     }
                 } catch { correctionError = error.localizedDescription }
@@ -493,16 +505,22 @@ private struct TranscriptTextView: NSViewRepresentable {
 /// Scrolling away from the bottom pauses following; reaching the bottom again
 /// re-enables it.
 @MainActor
-private final class TranscriptScrollCoordinator {
+final class TranscriptScrollCoordinator {
     private(set) var isFollowingBottom = true
     private weak var observedScrollView: NSScrollView?
     private var boundsObserver: NSObjectProtocol?
     private let bottomTolerance: CGFloat = 24
+    private var viewportSize: NSSize = .zero
+    private var documentSize: NSSize = .zero
+    private var isProgrammaticScroll = false
+    private var pendingGeometryReanchor = false
 
     func track(_ scrollView: NSScrollView) {
         guard observedScrollView !== scrollView else { return }
         if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
         observedScrollView = scrollView
+        viewportSize = scrollView.contentView.bounds.size
+        documentSize = scrollView.documentView?.bounds.size ?? .zero
         boundsObserver = NotificationCenter.default.addObserver(
             forName: NSView.boundsDidChangeNotification,
             object: scrollView.contentView,
@@ -510,6 +528,25 @@ private final class TranscriptScrollCoordinator {
         ) { [weak self, weak scrollView] _ in
             MainActor.assumeIsolated {
                 guard let self, let scrollView else { return }
+                let newViewportSize = scrollView.contentView.bounds.size
+                let newDocumentSize = scrollView.documentView?.bounds.size ?? .zero
+                if newViewportSize != self.viewportSize || newDocumentSize != self.documentSize {
+                    self.viewportSize = newViewportSize
+                    self.documentSize = newDocumentSize
+                    // Warnings, window resizing and incoming text move the clip
+                    // view without any user scrolling. Preserve the follow state.
+                    if self.isFollowingBottom && !self.pendingGeometryReanchor {
+                        self.pendingGeometryReanchor = true
+                        DispatchQueue.main.async { [weak self, weak scrollView] in
+                            guard let self else { return }
+                            defer { self.pendingGeometryReanchor = false }
+                            guard let scrollView, self.isFollowingBottom else { return }
+                            self.scrollToBottom(of: scrollView, if: true)
+                        }
+                    }
+                    return
+                }
+                guard !self.isProgrammaticScroll && !self.pendingGeometryReanchor else { return }
                 self.isFollowingBottom = self.isAtBottom(scrollView)
             }
         }
@@ -519,8 +556,10 @@ private final class TranscriptScrollCoordinator {
     func scrollToBottom(of scrollView: NSScrollView, if shouldScroll: Bool) {
         guard shouldScroll else { return }
         guard let textView = scrollView.documentView as? NSTextView else { return }
+        isProgrammaticScroll = true
         textView.scrollRangeToVisible(NSRange(location: (textView.string as NSString).length, length: 0))
         isFollowingBottom = true
+        isProgrammaticScroll = false
     }
 
     private func isAtBottom(_ scrollView: NSScrollView) -> Bool {
