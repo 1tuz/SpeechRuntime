@@ -13,7 +13,9 @@ final class DictionaryWindowController: NSWindowController, NSWindowDelegate {
     init(store: DictionaryStore = DictionaryStore()) {
         let viewModel = DictionaryWindowModel(store: store)
         model = viewModel
-        let window = NSWindow(contentViewController: NSHostingController(rootView: DictionaryWindowView(model: viewModel).runtimeMotionScope()))
+        let hosting = NSHostingController(rootView: DictionaryWindowView(model: viewModel).runtimeMotionScope())
+        hosting.sizingOptions = []
+        let window = NSWindow(contentViewController: hosting)
         window.title = L("dictionary.title")
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.titlebarAppearsTransparent = true
@@ -41,21 +43,17 @@ final class DictionaryWindowController: NSWindowController, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if closingAfterDecision { closingAfterDecision = false; return true }
+        // A previous prompt that never returned (SwiftUI sheet/alert on glass)
+        // used to lock the window forever. The second close discards and exits.
+        if decidingClose {
+            decidingClose = false
+            model.discardChanges()
+            return true
+        }
         guard !model.saving else { return false }
         guard model.isDirty else { return true }
-        guard !decidingClose else { return false }
         decidingClose = true
-        // A sheet on this transparent vibrancy window dims the whole frame and
-        // can swallow the Save/Discard/Cancel clicks. Application-modal matches
-        // the quit path and leaves the dictionary window itself interactive.
-        let alert = NSAlert()
-        alert.messageText = L("dictionary.close.title")
-        alert.informativeText = L("dictionary.close.message")
-        alert.addButton(withTitle: L("dictionary.save"))
-        alert.addButton(withTitle: L("dictionary.discard"))
-        alert.addButton(withTitle: L("cancel"))
-        alert.buttons.last?.keyEquivalent = "\u{1b}"
-        let response = alert.runModal()
+        let response = DictionaryPrompt.closeUnsaved()
         decidingClose = false
         switch response {
         case .alertFirstButtonReturn:
@@ -83,14 +81,7 @@ final class DictionaryWindowController: NSWindowController, NSWindowDelegate {
         decidingClose = false
         guard !model.saving else { return false }
         guard model.isDirty else { return true }
-        let alert = NSAlert()
-        alert.messageText = L("dictionary.close.title")
-        alert.informativeText = L("dictionary.close.message")
-        alert.addButton(withTitle: L("dictionary.save"))
-        alert.addButton(withTitle: L("dictionary.discard"))
-        alert.addButton(withTitle: L("cancel"))
-        alert.buttons.last?.keyEquivalent = "\u{1b}"
-        switch alert.runModal() {
+        switch DictionaryPrompt.closeUnsaved() {
         case .alertFirstButtonReturn:
             return await model.save()
         case .alertSecondButtonReturn:
@@ -122,9 +113,35 @@ final class DictionaryWindowController: NSWindowController, NSWindowDelegate {
     }
 }
 
+/// Application-modal prompts. SwiftUI `.alert` on a transparent glass window
+/// draws a dim overlay that never receives clicks, so the dictionary stuck.
+private enum DictionaryPrompt {
+    static func closeUnsaved() -> NSApplication.ModalResponse {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L("dictionary.close.title")
+        alert.informativeText = L("dictionary.close.message")
+        alert.addButton(withTitle: L("dictionary.save"))
+        alert.addButton(withTitle: L("dictionary.discard"))
+        alert.addButton(withTitle: L("cancel"))
+        alert.buttons.last?.keyEquivalent = "\u{1b}"
+        return alert.runModal()
+    }
+
+    static func confirm(title: String, message: String, action: String) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: action)
+        alert.addButton(withTitle: L("cancel"))
+        alert.buttons.last?.keyEquivalent = "\u{1b}"
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+}
+
 private struct DictionaryWindowView: View {
     @ObservedObject var model: DictionaryWindowModel
-    @State private var confirmation: DictionaryConfirmation?
     @State private var languageVersion = 0
     @State private var showCommunity = false
     @AppStorage("dictionarySidebarWidth") private var sidebarWidth = 230.0
@@ -166,18 +183,6 @@ private struct DictionaryWindowView: View {
         .runtimeWindowBackground()
         .id(languageVersion)
         .onReceive(NotificationCenter.default.publisher(for: .appLanguageChanged)) { _ in languageVersion += 1 }
-        .alert(confirmationTitle, isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } })) {
-            switch confirmation {
-            case .remove(let id):
-                Button(L("dictionary.delete"), role: .destructive) { model.removeEntry(id) }
-            case .addVariant(let proposal):
-                Button(L("dictionary.preview.confirmVariant")) { model.addVariant(proposal) }
-            case .discard, .reload:
-                Button(L("dictionary.discard"), role: .destructive) { Task { await model.reload(discardDraft: true) } }
-            case nil: EmptyView()
-            }
-            Button(L("cancel"), role: .cancel) {}
-        } message: { Text(confirmationMessage) }
     }
 
     private var header: some View {
@@ -213,7 +218,7 @@ private struct DictionaryWindowView: View {
                 }
             } else if model.externalChange && !model.externalNoticeDismissed {
                 notice(L("dictionary.external.message"), symbol: "arrow.triangle.2.circlepath", color: .orange) {
-                    Button(L("dictionary.external.reload")) { confirmation = .reload }
+                    Button(L("dictionary.external.reload")) { reloadPressed() }
                     Button(L("dictionary.external.keep"), action: model.keepDraft)
                 }
             }
@@ -309,8 +314,21 @@ private struct DictionaryWindowView: View {
     @ViewBuilder private var detail: some View {
         if let entry = model.selectedEntry, model.visibleEntries.contains(where: { $0.id == entry.id }) {
             DictionaryEntryEditor(model: model, entry: entry,
-                                  remove: { confirmation = .remove(entry.id) },
-                                  addVariant: { confirmation = .addVariant($0) })
+                                  remove: {
+                                      if DictionaryPrompt.confirm(
+                                          title: L("dictionary.delete.title"),
+                                          message: String(format: L("dictionary.delete.message"), entry.canonical),
+                                          action: L("dictionary.delete")
+                                      ) { model.removeEntry(entry.id) }
+                                  },
+                                  addVariant: { proposal in
+                                      if DictionaryPrompt.confirm(
+                                          title: L("dictionary.preview.confirmTitle"),
+                                          message: String(format: L("dictionary.preview.confirmMessage"),
+                                                          proposal.observed, proposal.replacement),
+                                          action: L("dictionary.preview.confirmVariant")
+                                      ) { model.addVariant(proposal) }
+                                  })
                 .id(entry.id)
         } else if model.selectedEntry != nil {
             ContentUnavailableView(L("dictionary.selection.hidden"), systemImage: "magnifyingglass",
@@ -331,7 +349,7 @@ private struct DictionaryWindowView: View {
             Spacer(minLength: 8)
             Text(L(model.isDirty ? "dictionary.unsaved" : "dictionary.saved"))
                 .font(.caption).foregroundStyle(.secondary)
-            Button(L("dictionary.discard")) { confirmation = .discard }
+            Button(L("dictionary.discard")) { discardPressed() }
                 .disabled(!model.isDirty || model.isBusy)
             Button(L("dictionary.save")) { Task { await model.save() } }
                 .buttonStyle(.borderedProminent).keyboardShortcut("s", modifiers: [.command])
@@ -341,29 +359,26 @@ private struct DictionaryWindowView: View {
     }
 
     private func reloadPressed() {
-        if model.isDirty { confirmation = .reload }
-        else { Task { await model.reload() } }
-    }
-
-    private var confirmationTitle: String {
-        if case .remove = confirmation { return L("dictionary.delete.title") }
-        if case .addVariant = confirmation { return L("dictionary.preview.confirmTitle") }
-        return L("dictionary.discard.title")
-    }
-
-    private var confirmationMessage: String {
-        if case .remove(let id) = confirmation {
-            return String(format: L("dictionary.delete.message"), model.draft.entries.first { $0.id == id }?.canonical ?? "")
+        if model.isDirty {
+            guard DictionaryPrompt.confirm(
+                title: L("dictionary.discard.title"),
+                message: L("dictionary.discard.message"),
+                action: L("dictionary.discard")
+            ) else { return }
+            Task { await model.reload(discardDraft: true) }
+        } else {
+            Task { await model.reload() }
         }
-        if case .addVariant(let proposal) = confirmation {
-            return String(format: L("dictionary.preview.confirmMessage"), proposal.observed, proposal.replacement)
-        }
-        return L("dictionary.discard.message")
     }
-}
 
-private enum DictionaryConfirmation {
-    case remove(String), addVariant(DictionaryPreviewSuggestion), discard, reload
+    private func discardPressed() {
+        guard DictionaryPrompt.confirm(
+            title: L("dictionary.discard.title"),
+            message: L("dictionary.discard.message"),
+            action: L("dictionary.discard")
+        ) else { return }
+        Task { await model.reload(discardDraft: true) }
+    }
 }
 
 private struct DictionaryEntryEditor: View {
