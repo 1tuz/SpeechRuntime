@@ -141,8 +141,8 @@ transport smoke with two half-second silent streams, not a transcription benchma
 ## Finder Services transcription
 
 When Nemotron diarization is enabled in the live transcription settings, Finder uses the
-installed diarization component to label speaker turns. This mode supports files up to
-30 minutes; unassigned intervals are transcribed as an unknown speaker. The result is
+installed diarization component to label speaker turns. This mode sends 16-bit PCM to one
+Wavo process (about two hours at 16 kHz); unassigned intervals are transcribed as an unknown speaker. The result is
 an estimate, and turn boundaries may affect recognition. If the component is unavailable,
 the request fails explicitly. Finder batch transcription does not supply word timestamps,
 so paragraph breaks based on word or utterance pauses are not guaranteed.
@@ -234,8 +234,9 @@ clicking the pill expands per-file status and any error details.
 For MKV and other containers that AVAudioFile cannot inspect, the bundled decoder probes the
 container duration before processing. Progress follows decoded audio against that duration;
 when duration is unavailable, the app does not show a fabricated percentage.
-When Nemotron is enabled, Finder files longer than 30 minutes are transcribed without speaker
-separation. The finished job displays that limitation as a warning instead of discarding the transcript.
+When Nemotron is enabled, files over the PCM body limit fail explicitly instead of
+dropping speaker labels. Progress during decode uses the container duration; Nemotron
+itself has no mid-run percentage.
 If macOS denies access, the pill shows an **Open Files & Folders Settings** action; grant
 access, return to Finder, and invoke the service again. The app also reports completion or failure
 through macOS notifications when notification permission is available.

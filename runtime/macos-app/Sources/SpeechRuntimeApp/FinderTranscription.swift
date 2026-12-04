@@ -149,15 +149,25 @@ struct FinderWindowBuffer {
     }
 }
 
+struct FinderDiarizationTurn: Equatable {
+    let speaker: Int
+    let startMs: Int
+    var endMs: Int
+}
+
 @MainActor
 final class FinderTranscriptionQueue: ObservableObject {
-    nonisolated private static let diarizationMaximumFrames = 30 * 60 * Int(AudioNormalizer.outputSampleRate)
+    nonisolated private static let diarizationMaximumFrames = (256 * 1024 * 1024) / 2
     static let maximumQueuedFiles = 16
     static let maximumHistory = 100
     static let windowFrames = 30 * 16_000
     // Text-only replies cannot distinguish repeated speech from duplicated overlap.
     // Keep Finder windows contiguous so repeated lyrics are never removed as duplicates.
     static let overlapFrames = 0
+    // Raw s16le body cap is 256 MiB: about two hours at 16 kHz. One Wavo
+    // process keeps the speaker cache; splitting would renumber speakers.
+    nonisolated static let diarizationSameSpeakerMergeGapMs = 1_000
+    nonisolated static let diarizationMinimumUnknownGapMs = 2_000
 
     @Published private(set) var jobs: [FinderJob] = []
     @Published private(set) var submissionError: String?
@@ -371,8 +381,7 @@ final class FinderTranscriptionQueue: ObservableObject {
         runningTask = Task.detached(priority: .utility) { [self] in
             do {
                 let rawText = try await Self.process(job: job, api: api, modelResident: modelResident,
-                    useDiarization: UserDefaults.standard.bool(forKey: "liveNemotronEnabled"),
-                    onDiarizationSkipped: { await self.noteDiarizationSkipped(id: job.id) }) { amount, phase in
+                    useDiarization: UserDefaults.standard.bool(forKey: "liveNemotronEnabled")) { amount, phase in
                     await self.update(id: job.id, progress: amount, phase: phase)
                 }
                 try Task.checkCancellation()
@@ -407,11 +416,6 @@ final class FinderTranscriptionQueue: ObservableObject {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
         jobs[index].progress = min(max(progress, 0), 1)
         jobs[index].state = phase
-    }
-
-    private func noteDiarizationSkipped(id: UUID) {
-        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
-        jobs[index].detail = L("finder.diarization.skippedLongFile")
     }
 
     private func finish(id: UUID, state: FinderJob.State, detail: String, needsAccessHelp: Bool = false) {
@@ -495,12 +499,11 @@ final class FinderTranscriptionQueue: ObservableObject {
                         modelResident: (@Sendable () async -> Bool?)? = nil,
                         useDiarization: Bool = false,
                         diarizationFrameLimit: Int = diarizationMaximumFrames,
-                        onDiarizationSkipped: @escaping @Sendable () async -> Void = {},
                         progress: @escaping @Sendable (Double, FinderJob.State) async -> Void) async throws -> String {
         var windows = FinderWindowBuffer(windowFrames: windowFrames, overlapFrames: overlapFrames)
         var canonicalSamples: [Float] = []
         var transcript = FinderTranscriptAccumulator()
-        var diarizationEnabled = useDiarization
+        let diarizationEnabled = useDiarization
         var normalizer: AudioNormalizer?
         var inputFrames = 0.0
         var firstWindow = true
@@ -521,17 +524,10 @@ final class FinderTranscriptionQueue: ObservableObject {
             if normalizer == nil { normalizer = try AudioNormalizer(inputFormat: input.format) }
             inputFrames += Double(input.frameLength) * AudioNormalizer.outputSampleRate / input.format.sampleRate
             let converted = try normalizer!.append(input)
-            if diarizationEnabled, canonicalSamples.count + converted.count > diarizationFrameLimit {
-                diarizationEnabled = false
-                await onDiarizationSkipped()
-                windows.append(canonicalSamples)
-                canonicalSamples.removeAll(keepingCapacity: false)
-                while let samples = windows.takeReady() {
-                    try Task.checkCancellation()
-                    transcript.append(try await api.transcribeBatch(samples: samples, model: job.model))
-                }
-            }
             if diarizationEnabled {
+                if canonicalSamples.count + converted.count > diarizationFrameLimit {
+                    throw AppFailure(L("finder.diarization.limit"))
+                }
                 canonicalSamples.append(contentsOf: converted)
             } else {
                 windows.append(converted)
@@ -544,22 +540,12 @@ final class FinderTranscriptionQueue: ObservableObject {
             // Unknown duration must not use a fictitious ten-minute denominator:
             // that made hour-long MKV files jump to 90% in seconds.
             let fraction = estimatedFrames > 0 ? min(0.95, inputFrames / estimatedFrames * 0.95) : 0
-            await progress(fraction, .transcribing)
+            await progress(fraction, diarizationEnabled ? .decoding : .transcribing)
         }
         try Task.checkCancellation()
         guard let normalizer else { throw AppFailure(L("finder.error.empty")) }
         try Task.checkCancellation()
         let finalSamples = try normalizer.finish()
-        if diarizationEnabled, canonicalSamples.count + finalSamples.count > diarizationFrameLimit {
-            diarizationEnabled = false
-            await onDiarizationSkipped()
-            windows.append(canonicalSamples)
-            canonicalSamples.removeAll(keepingCapacity: false)
-            while let samples = windows.takeReady() {
-                try Task.checkCancellation()
-                transcript.append(try await api.transcribeBatch(samples: samples, model: job.model))
-            }
-        }
         if !diarizationEnabled {
             windows.append(finalSamples)
             if let samples = windows.finish() {
@@ -569,21 +555,29 @@ final class FinderTranscriptionQueue: ObservableObject {
             guard !ordinary.isEmpty else { throw AppFailure(L("finder.error.emptyResult")) }
             return ordinary + "\n"
         }
-        canonicalSamples.append(contentsOf: finalSamples)
-        await progress(0.99, .transcribing)
-        guard !canonicalSamples.isEmpty, canonicalSamples.count <= diarizationMaximumFrames else {
+        if canonicalSamples.count + finalSamples.count > diarizationFrameLimit {
             throw AppFailure(L("finder.diarization.limit"))
         }
+        canonicalSamples.append(contentsOf: finalSamples)
+        guard !canonicalSamples.isEmpty else { throw AppFailure(L("finder.error.empty")) }
+        await progress(0.96, .transcribing)
+        let responseTurns = try await api.diarizationTurns(samples: canonicalSamples)
+        let turns = mergeDiarizationTurns(responseTurns.map {
+            FinderDiarizationTurn(speaker: $0.speaker, startMs: $0.startMs, endMs: $0.endMs)
+        })
         var text = ""
-        let durationMs = Int(Double(canonicalSamples.count) / AudioNormalizer.outputSampleRate * 1_000)
-        let turns = try await api.diarizationTurns(wav: Self.diarizationWAV(canonicalSamples), durationMs: durationMs)
+        if turns.isEmpty {
+            let recognized = try await transcribeRange(canonicalSamples, 0..<canonicalSamples.count, job: job, api: api)
+            guard !recognized.isEmpty else { throw AppFailure(L("finder.error.emptyResult")) }
+            return String(format: L("finder.diarization.unknownSpeaker"), recognized) + "\n"
+        }
         var cursor = 0
         for turn in turns {
             try Task.checkCancellation()
             let start = max(cursor, min(canonicalSamples.count, turn.startMs * 16))
             let end = min(canonicalSamples.count, turn.endMs * 16)
             guard end > start else { continue }
-            if start > cursor {
+            if start > cursor, shouldTranscribeUnknownGap(frames: start - cursor) {
                 let gapText = try await transcribeRange(canonicalSamples, cursor..<start, job: job, api: api)
                 if !gapText.isEmpty { text += String(format: L("finder.diarization.unknownSpeaker"), gapText) + "\n" }
             }
@@ -593,7 +587,7 @@ final class FinderTranscriptionQueue: ObservableObject {
             }
             cursor = max(cursor, end)
         }
-        if cursor < canonicalSamples.count {
+        if cursor < canonicalSamples.count, shouldTranscribeUnknownGap(frames: canonicalSamples.count - cursor) {
             let tail = try await transcribeRange(canonicalSamples, cursor..<canonicalSamples.count, job: job, api: api)
             if !tail.isEmpty { text += String(format: L("finder.diarization.unknownSpeaker"), tail) + "\n" }
         }
@@ -616,18 +610,24 @@ final class FinderTranscriptionQueue: ObservableObject {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func diarizationWAV(_ samples: [Float]) -> Data {
-        var data = Data(capacity: 44 + samples.count * 2)
-        data.append(contentsOf: "RIFF".utf8); data.appendLE(UInt32(samples.count * 2 + 36))
-        data.append(contentsOf: "WAVEfmt ".utf8); data.appendLE(UInt32(16))
-        data.appendLE(UInt16(1)); data.appendLE(UInt16(1)); data.appendLE(UInt32(16_000))
-        data.appendLE(UInt32(32_000)); data.appendLE(UInt16(2)); data.appendLE(UInt16(16))
-        data.append(contentsOf: "data".utf8); data.appendLE(UInt32(samples.count * 2))
-        for sample in samples {
-            let clipped = max(-1, min(1, sample.isFinite ? sample : 0))
-            data.appendLE(Int16((clipped * (clipped < 0 ? 32768 : 32767)).rounded()))
+    nonisolated static func mergeDiarizationTurns(
+        _ turns: [FinderDiarizationTurn], maximumGapMs: Int = diarizationSameSpeakerMergeGapMs
+    ) -> [FinderDiarizationTurn] {
+        var merged: [FinderDiarizationTurn] = []
+        for turn in turns.sorted(by: { $0.startMs < $1.startMs }) where turn.endMs > turn.startMs {
+            if let lastIndex = merged.indices.last,
+               merged[lastIndex].speaker == turn.speaker,
+               turn.startMs - merged[lastIndex].endMs <= maximumGapMs {
+                merged[lastIndex].endMs = max(merged[lastIndex].endMs, turn.endMs)
+            } else {
+                merged.append(turn)
+            }
         }
-        return data
+        return merged
+    }
+
+    nonisolated static func shouldTranscribeUnknownGap(frames: Int) -> Bool {
+        frames >= diarizationMinimumUnknownGapMs * 16
     }
 
     nonisolated static func writeTranscript(_ text: String, for source: URL) throws -> URL {
@@ -669,13 +669,6 @@ final class FinderTranscriptionQueue: ObservableObject {
     private nonisolated static func outputFailure(source: URL, code: Int32) -> FinderOutputFailure {
         FinderOutputFailure(message: String(format: L("finder.error.output"), source.lastPathComponent, String(cString: strerror(code))),
                             systemErrorCode: code)
-    }
-}
-
-private extension Data {
-    mutating func appendLE<T: FixedWidthInteger>(_ value: T) {
-        var littleEndian = value.littleEndian
-        Swift.withUnsafeBytes(of: &littleEndian) { append(contentsOf: $0) }
     }
 }
 

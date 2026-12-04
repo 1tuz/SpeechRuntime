@@ -33,36 +33,68 @@ private struct RuntimeWindowBackgroundModifier: ViewModifier {
     func body(content: Content) -> some View {
         content.background {
             if RuntimeTransparency.isAllowed(liquidGlassEnabled: liquidGlassEnabled, reduceTransparency: reduceTransparency) {
-                RuntimeWindowMaterial().ignoresSafeArea()
+                windowGlass.ignoresSafeArea()
             } else {
                 Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
             }
         }
     }
+
+    @ViewBuilder
+    private var windowGlass: some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            Color.clear.glassEffect(.regular, in: Rectangle())
+        } else {
+            RuntimeWindowMaterial()
+        }
+        #else
+        RuntimeWindowMaterial()
+        #endif
+    }
 }
 
-/// Backing for borderless floating panels: the same always-on vibrancy clipped
-/// to the panel's rounded shell, so corners stay translucent without a
-/// rectangular AppKit shadow or opaque fill.
+/// Backing for borderless floating panels. On macOS 26 the shell is the same
+/// `glassEffect` as the Finder pill. Older systems keep vibrancy clipped to
+/// the rounded shell, so corners stay translucent without an opaque fill.
 private struct RuntimePanelBackgroundModifier: ViewModifier {
     let cornerRadius: CGFloat
     @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    @ViewBuilder
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius)
-        let glass = RuntimeTransparency.isAllowed(liquidGlassEnabled: liquidGlassEnabled, reduceTransparency: reduceTransparency)
-        return content.background {
-            if glass {
-                RuntimeWindowMaterial()
-                    .ignoresSafeArea()
-                    .clipShape(shape)
-            } else {
+        if RuntimeTransparency.isAllowed(liquidGlassEnabled: liquidGlassEnabled, reduceTransparency: reduceTransparency) {
+            panelGlass(content, shape: shape)
+        } else {
+            content.background {
                 shape
                     .fill(Color(nsColor: .windowBackgroundColor))
                     .ignoresSafeArea()
             }
         }
+    }
+
+    @ViewBuilder
+    private func panelGlass(_ content: Content, shape: RoundedRectangle) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content.background {
+                RuntimeWindowMaterial()
+                    .ignoresSafeArea()
+                    .clipShape(shape)
+            }
+        }
+        #else
+        content.background {
+            RuntimeWindowMaterial()
+                .ignoresSafeArea()
+                .clipShape(shape)
+        }
+        #endif
     }
 }
 

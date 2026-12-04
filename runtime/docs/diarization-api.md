@@ -49,9 +49,11 @@ is never sent to Nemotron. Use word-sized segments (`start_ms`, `end_ms`, `text`
 input text, timings, order, and extra fields and adds or replaces `speaker_id`.
 When no turns are found, system segments have `speaker_id: null`.
 
-The JSON body is limited to 128 MiB, including base64 and segment data. This fits
-roughly 50 minutes at 16 kHz, 16-bit mono PCM; higher-rate audio or large segment
-metadata reduce that duration. Use one system track and keep the mic track separate.
+The JSON body is limited to 256 MiB, including base64 and segment data. Finder
+file transcription instead POSTs raw `s16le` PCM with `X-Sample-Format` so an
+hour-long 16 kHz mono recording fits without base64. That raw path runs one Wavo
+process on the whole file. Live dictation still sends JSON with `system_audio_base64`.
+Use one system track and keep the mic track separate.
 
 Both modes are opt-in. The authenticated `GET /v1/diarization` reports the
 Nemotron executable as `modes.nemotron.available` and local weights as

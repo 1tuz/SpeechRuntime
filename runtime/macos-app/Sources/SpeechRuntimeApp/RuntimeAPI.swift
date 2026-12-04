@@ -122,12 +122,7 @@ actor RuntimeAPI {
         let token = try String(contentsOf: tokenURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { throw AppFailure(L("error.token")) }
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        var data = Data(capacity: samples.count * MemoryLayout<Float>.size)
-        for sample in samples {
-            var bits = (sample.isFinite ? sample : 0).bitPattern.littleEndian
-            withUnsafeBytes(of: &bits) { data.append(contentsOf: $0) }
-        }
-        request.httpBody = data
+        request.httpBody = samples.withUnsafeBufferPointer { Data(buffer: $0) }
         for attempt in 0...FinderBatchRetryPolicy.maximumRetries {
             let (responseData, response) = try await sendRequest(request)
             guard let http = response as? HTTPURLResponse else { throw AppFailure(L("error.response")) }
@@ -145,7 +140,8 @@ actor RuntimeAPI {
         }
         throw AppFailure(L("error.response"))
     }
-    func diarizationTurns(wav: Data, durationMs: Int) async throws -> [(speaker: Int, startMs: Int, endMs: Int)] {
+    func diarizationTurns(samples: [Float]) async throws -> [(speaker: Int, startMs: Int, endMs: Int)] {
+        let durationMs = Int(Double(samples.count) / AudioNormalizer.outputSampleRate * 1_000)
         let statusData = try await send("/v1/diarization", timeout: 30)
         let status = try JSONSerialization.jsonObject(with: statusData) as? [String: Any]
         let modes = status?["modes"] as? [String: Any]
@@ -154,13 +150,25 @@ actor RuntimeAPI {
               nemotron?["model_available"] as? Bool == true else {
             throw AppFailure(L("finder.diarization.unavailable"))
         }
-        let reply = try await send("/v1/audio/diarization", body: [
-            "mode": "nemotron",
-            "segments": [["source": "system", "start_ms": 0, "end_ms": durationMs, "text": ""]],
-            "system_audio_base64": wav.base64EncodedString(),
-        ], timeout: 600)
-        let object = try JSONSerialization.jsonObject(with: reply) as? [String: Any]
-        guard let rows = object?["turns"] as? [[String: Any]], !rows.isEmpty else {
+        var request = URLRequest(url: endpoint.appendingPathComponent("v1/audio/diarization"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 600
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("s16le", forHTTPHeaderField: "X-Sample-Format")
+        request.setValue("16000", forHTTPHeaderField: "X-Sample-Rate")
+        request.setValue("1", forHTTPHeaderField: "X-Channel-Count")
+        let token = try String(contentsOf: tokenURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { throw AppFailure(L("error.token")) }
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.httpBody = Self.pcmS16le(samples)
+        let (responseData, response) = try await sendRequest(request)
+        guard let http = response as? HTTPURLResponse else { throw AppFailure(L("error.response")) }
+        guard (200..<300).contains(http.statusCode) else {
+            let object = (try? JSONSerialization.jsonObject(with: responseData)) as? [String: Any]
+            throw AppFailure(object?["error"] as? String ?? "HTTP \(http.statusCode)")
+        }
+        let object = try JSONSerialization.jsonObject(with: responseData) as? [String: Any]
+        guard let rows = object?["turns"] as? [[String: Any]] else {
             throw AppFailure(L("finder.diarization.empty"))
         }
         return try rows.map { row in
@@ -174,6 +182,20 @@ actor RuntimeAPI {
             }
             return (speaker, start, end)
         }.sorted { $0.startMs < $1.startMs }
+    }
+
+    nonisolated static func pcmS16le(_ samples: [Float]) -> Data {
+        var data = Data(count: samples.count * 2)
+        data.withUnsafeMutableBytes { raw in
+            let dest = raw.bindMemory(to: Int16.self)
+            for index in samples.indices {
+                let sample = samples[index]
+                let finite = sample.isFinite ? sample : 0
+                let clipped = max(-1, min(1, finite))
+                dest[index] = Int16((clipped * (clipped < 0 ? 32768 : 32767)).rounded()).littleEndian
+            }
+        }
+        return data
     }
     func normalizeText(_ rawText: String, cleanup: Bool = true) async throws -> FinderNormalizationResponse {
         let data = try await send("/v1/text/normalize", body: [

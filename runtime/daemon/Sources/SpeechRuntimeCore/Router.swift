@@ -335,9 +335,9 @@ public struct Router: Sendable {
         return result
     }
 
-    /// Per-route cap for meeting WAV diarization. The global body cap remains
-    /// 256 MiB for all other requests.
-    static let diarizationBodyBytes = 128 * 1024 * 1024
+    /// Per-route cap for meeting diarization. Raw s16le at 16 kHz fits about
+    /// two hours; JSON+base64 still wastes a third of this on encoding.
+    static let diarizationBodyBytes = 256 * 1024 * 1024
 
     /// The body cap a route's `Content-Length` is checked against at parse time,
     /// before the body even arrives.
@@ -707,11 +707,55 @@ public struct Router: Sendable {
         ])
     }
 
+    /// Finder file path: PCM in the body, one Wavo process, turns only.
+    /// Live dictation still sends JSON with `system_audio_base64`.
+    private func diarizeRawAudio(_ request: HTTPRequest) async throws -> HTTPResponse {
+        let format = request.headers["x-sample-format"]
+        let rate = try inputSampleRate(request, body: nil) ?? Audio.sampleRate
+        let channels = try inputChannelCount(request, body: nil) ?? 1
+        let wav: Data
+        let durationMs: Int
+        if format == "s16le", abs(rate - Audio.sampleRate) < 0.5, channels == 1 {
+            guard request.body.count % 2 == 0 else {
+                throw RuntimeError.message("raw audio body is not aligned to a complete sample frame")
+            }
+            wav = Audio.wav16Container(pcmS16le: request.body, sampleRate: Int(Audio.sampleRate))
+            durationMs = max(1, request.body.count / 32)
+        } else {
+            let audio = try Audio.normalize(
+                body: request.body, rawFormat: format, sampleRate: rate, channelCount: channels)
+            guard !audio.samples.isEmpty else { throw RuntimeError.message("empty audio") }
+            wav = Audio.wav16(samples: audio.samples, sampleRate: Int(Audio.sampleRate))
+            durationMs = Int(Double(audio.samples.count) / Audio.sampleRate * 1_000)
+        }
+        guard durationMs > 0 else { throw RuntimeError.message("empty audio") }
+        let segments: [[String: Any]] = [
+            ["source": "system", "start_ms": 0, "end_ms": durationMs, "text": ""],
+        ]
+        _ = try Diarization.annotate(segments, mode: .source, systemAudioOffsetMs: 0)
+        let toolchain = diarizationToolchain()
+        let turns = try await diarization.diarize(
+            wav: wav, binary: toolchain.binary, model: toolchain.model,
+            backend: toolchain.backend, lock: toolchain.lockURL
+        )
+        let annotated = try Diarization.annotate(
+            segments, mode: .nemotron, turns: turns, systemAudioOffsetMs: 0)
+        log("diarization mode=nemotron raw segments=\(segments.count) turns=\(turns.count)")
+        return .json([
+            "mode": "nemotron",
+            "segments": annotated,
+            "turns": turns.map(\.json),
+        ])
+    }
+
     private func diarize(_ request: HTTPRequest) async throws -> HTTPResponse {
         try await refuseWhileDraining()
         guard request.body.count <= Self.diarizationBodyBytes else {
             throw RuntimeError.message(
                 "diarization request body is \(request.body.count) bytes; the limit is \(Self.diarizationBodyBytes)")
+        }
+        if request.headers["x-sample-format"] != nil {
+            return try await diarizeRawAudio(request)
         }
         let body = try Self.body(request)
         guard let name = body["mode"] as? String,
