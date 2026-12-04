@@ -302,7 +302,8 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         return true
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        DictionaryWindowController.shared.canTerminate() ? .terminateNow : .terminateCancel
+        if model.updateRelaunchArmed { return .terminateNow }
+        return DictionaryWindowController.shared.canTerminate() ? .terminateNow : .terminateCancel
     }
     // No termination handler stops the LaunchAgent. UI lifetime is intentionally independent.
 }

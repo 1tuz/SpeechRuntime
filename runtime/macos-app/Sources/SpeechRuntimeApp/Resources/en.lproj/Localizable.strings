@@ -32,6 +32,7 @@
 "update.block.busy" = "Wait for the current operation to finish.";
 "update.block.model" = "Stop the model before installing the update.";
 "update.block.unknownHealth" = "Runtime status is unavailable. Stop or reconnect the service before installing.";
+"update.block.dictionary" = "Save or discard dictionary changes before installing the update.";
 "update.stopModel" = "Stop model";
 "live.copyRaw" = "Copy original recognition text";
 "settings.tab.advanced" = "Advanced";

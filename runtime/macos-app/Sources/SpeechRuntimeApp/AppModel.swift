@@ -146,6 +146,11 @@ final class AppModel: ObservableObject {
         checkForUpdates(manual: false)
     }
 
+    /// True after the on-disk bundle has been replaced. Quit must proceed:
+    /// a cancelled terminate leaves this process on the renamed bundle with
+    /// no status item, and the relaunch helper then gives up.
+    private(set) var updateRelaunchArmed = false
+
     /// Installs the pending update: download + verify + replace, then relaunch.
     func installUpdate() {
         guard canInstallUpdate, let tag = updateAvailableVersion else {
@@ -158,6 +163,11 @@ final class AppModel: ObservableObject {
         updateTask = Task { [weak self] in
             do {
                 guard let self else { return }
+                guard await DictionaryWindowController.shared.prepareForUpdate() else {
+                    self.updating = false
+                    self.updateMessage = L("update.block.dictionary")
+                    return
+                }
                 try await self.checkUpdatePreflight(allowResident: false)
                 let release = try await UpdateChecker.latestRelease()
                 guard release.tag_name == tag else { throw AppFailure(L("update.error.network")) }
@@ -165,11 +175,15 @@ final class AppModel: ObservableObject {
                     Task { @MainActor in self?.updateProgress = progress }
                 }, beforeReplace: { [weak self] in
                     guard let self else { throw CancellationError() }
+                    guard await DictionaryWindowController.shared.prepareForUpdate() else {
+                        throw AppFailure(L("update.block.dictionary"))
+                    }
                     try await self.stopOwnedServiceForUpdate(allowResident: false)
                 })
                 self.updating = false
                 self.updateAvailableVersion = nil
                 self.updateProgress = nil
+                self.updateRelaunchArmed = true
                 self.relaunchApp()
             } catch {
                 guard let self else { return }
@@ -308,6 +322,7 @@ final class AppModel: ObservableObject {
             monitor?.cancel()
             NSApp.terminate(nil)
         case .failed:
+            updateRelaunchArmed = false
             updateMessage = L("update.error.relaunch")
         }
     }

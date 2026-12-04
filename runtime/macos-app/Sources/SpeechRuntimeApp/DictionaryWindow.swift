@@ -73,6 +73,34 @@ final class DictionaryWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) { model.deactivate() }
 
+    /// Called before the updater replaces the running bundle. A dirty
+    /// dictionary used to cancel quit after the files were already swapped,
+    /// which removed the status item and left the old process running.
+    func prepareForUpdate() async -> Bool {
+        if let sheet = window?.attachedSheet {
+            window?.endSheet(sheet, returnCode: .cancel)
+        }
+        decidingClose = false
+        guard !model.saving else { return false }
+        guard model.isDirty else { return true }
+        let alert = NSAlert()
+        alert.messageText = L("dictionary.close.title")
+        alert.informativeText = L("dictionary.close.message")
+        alert.addButton(withTitle: L("dictionary.save"))
+        alert.addButton(withTitle: L("dictionary.discard"))
+        alert.addButton(withTitle: L("cancel"))
+        alert.buttons.last?.keyEquivalent = "\u{1b}"
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            return await model.save()
+        case .alertSecondButtonReturn:
+            model.discardChanges()
+            return true
+        default:
+            return false
+        }
+    }
+
     /// AppMain calls this before quitting. Saving remains an explicit operation
     /// in the window, so termination never races an unfinished write.
     func canTerminate() -> Bool {
