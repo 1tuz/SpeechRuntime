@@ -231,6 +231,8 @@ gets the next numbered name instead.
 File access scopes are released when a queued job ends or is cancelled.
 The Finder progress window opens as a compact pill with a progress bar and a cancel button;
 clicking the pill expands per-file status and any error details.
+When Nemotron is enabled, Finder files longer than 30 minutes are transcribed without speaker
+separation. The finished job displays that limitation as a warning instead of discarding the transcript.
 If macOS denies access, the pill shows an **Open Files & Folders Settings** action; grant
 access, return to Finder, and invoke the service again. The app also reports completion or failure
 through macOS notifications when notification permission is available.

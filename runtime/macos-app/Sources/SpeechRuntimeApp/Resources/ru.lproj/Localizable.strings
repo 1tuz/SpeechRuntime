@@ -571,5 +571,6 @@
 "finder.diarization.empty" = "В записи не обнаружены отрезки речи с говорящими.";
 "finder.diarization.invalid" = "Служба диаризации вернула некорректные временные метки говорящих.";
 "finder.diarization.limit" = "Диаризация поддерживает записи длительностью до 30 минут. Разделите файл на более короткие части.";
+"finder.diarization.skippedLongFile" = "Файл длиннее 30 минут: текст распознан без разделения спикеров.";
 "finder.diarization.speaker" = "Говорящий %1$d: %2$@";
 "finder.diarization.unknownSpeaker" = "Говорящий не определён: %@";

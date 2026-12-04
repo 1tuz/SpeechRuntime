@@ -151,7 +151,7 @@ struct FinderWindowBuffer {
 
 @MainActor
 final class FinderTranscriptionQueue: ObservableObject {
-    private static let diarizationMaximumFrames = 30 * 60 * Int(AudioNormalizer.outputSampleRate)
+    nonisolated private static let diarizationMaximumFrames = 30 * 60 * Int(AudioNormalizer.outputSampleRate)
     static let maximumQueuedFiles = 16
     static let maximumHistory = 100
     static let windowFrames = 30 * 16_000
@@ -371,7 +371,8 @@ final class FinderTranscriptionQueue: ObservableObject {
         runningTask = Task.detached(priority: .utility) { [self] in
             do {
                 let rawText = try await Self.process(job: job, api: api, modelResident: modelResident,
-                    useDiarization: UserDefaults.standard.bool(forKey: "liveNemotronEnabled")) { amount, phase in
+                    useDiarization: UserDefaults.standard.bool(forKey: "liveNemotronEnabled"),
+                    onDiarizationSkipped: { await self.noteDiarizationSkipped(id: job.id) }) { amount, phase in
                     await self.update(id: job.id, progress: amount, phase: phase)
                 }
                 try Task.checkCancellation()
@@ -386,8 +387,10 @@ final class FinderTranscriptionQueue: ObservableObject {
                     }
                     catch { throw Self.mapTransportError(error) }
                 }
-                let warningDetail = files.warnings.isEmpty ? "" : files.warnings.joined(separator: "\n") + "\n"
-                let state: FinderJob.State = files.warnings.isEmpty ? .complete : .completeWithWarning
+                let fallbackWarning = await self.jobs.first(where: { $0.id == job.id })?.detail ?? ""
+                let warnings = files.warnings + (fallbackWarning.isEmpty ? [] : [fallbackWarning])
+                let warningDetail = warnings.isEmpty ? "" : warnings.joined(separator: "\n") + "\n"
+                let state: FinderJob.State = warnings.isEmpty ? .complete : .completeWithWarning
                 await self.finish(id: job.id, state: state, detail: warningDetail + files.outputURL.lastPathComponent)
             } catch is CancellationError {
                 await self.finish(id: job.id, state: .cancelled, detail: L("finder.state.cancelled"))
@@ -404,6 +407,11 @@ final class FinderTranscriptionQueue: ObservableObject {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
         jobs[index].progress = min(max(progress, 0), 1)
         jobs[index].state = phase
+    }
+
+    private func noteDiarizationSkipped(id: UUID) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        jobs[index].detail = L("finder.diarization.skippedLongFile")
     }
 
     private func finish(id: UUID, state: FinderJob.State, detail: String, needsAccessHelp: Bool = false) {
@@ -486,11 +494,13 @@ final class FinderTranscriptionQueue: ObservableObject {
     static func process(job: FinderJob, api: RuntimeAPI,
                         modelResident: (@Sendable () async -> Bool?)? = nil,
                         useDiarization: Bool = false,
+                        diarizationFrameLimit: Int = diarizationMaximumFrames,
+                        onDiarizationSkipped: @escaping @Sendable () async -> Void = {},
                         progress: @escaping @Sendable (Double, FinderJob.State) async -> Void) async throws -> String {
         var windows = FinderWindowBuffer(windowFrames: windowFrames, overlapFrames: overlapFrames)
         var canonicalSamples: [Float] = []
         var transcript = FinderTranscriptAccumulator()
-        let diarizationEnabled = useDiarization
+        var diarizationEnabled = useDiarization
         var normalizer: AudioNormalizer?
         var inputFrames = 0.0
         var firstWindow = true
@@ -506,10 +516,18 @@ final class FinderTranscriptionQueue: ObservableObject {
         try await FinderMediaDecoder.decode(job.source) { input in
             try Task.checkCancellation()
             if normalizer == nil { normalizer = try AudioNormalizer(inputFormat: input.format) }
-            let estimatedTotal = Int(ceil(inputFrames + Double(input.frameLength) * AudioNormalizer.outputSampleRate / input.format.sampleRate))
-            if diarizationEnabled, estimatedTotal > diarizationMaximumFrames { throw AppFailure(L("finder.diarization.limit")) }
             inputFrames += Double(input.frameLength) * AudioNormalizer.outputSampleRate / input.format.sampleRate
             let converted = try normalizer!.append(input)
+            if diarizationEnabled, canonicalSamples.count + converted.count > diarizationFrameLimit {
+                diarizationEnabled = false
+                await onDiarizationSkipped()
+                windows.append(canonicalSamples)
+                canonicalSamples.removeAll(keepingCapacity: false)
+                while let samples = windows.takeReady() {
+                    try Task.checkCancellation()
+                    transcript.append(try await api.transcribeBatch(samples: samples, model: job.model))
+                }
+            }
             if diarizationEnabled {
                 canonicalSamples.append(contentsOf: converted)
             } else {
@@ -527,7 +545,16 @@ final class FinderTranscriptionQueue: ObservableObject {
         guard let normalizer else { throw AppFailure(L("finder.error.empty")) }
         try Task.checkCancellation()
         let finalSamples = try normalizer.finish()
-        canonicalSamples.append(contentsOf: finalSamples)
+        if diarizationEnabled, canonicalSamples.count + finalSamples.count > diarizationFrameLimit {
+            diarizationEnabled = false
+            await onDiarizationSkipped()
+            windows.append(canonicalSamples)
+            canonicalSamples.removeAll(keepingCapacity: false)
+            while let samples = windows.takeReady() {
+                try Task.checkCancellation()
+                transcript.append(try await api.transcribeBatch(samples: samples, model: job.model))
+            }
+        }
         if !diarizationEnabled {
             windows.append(finalSamples)
             if let samples = windows.finish() {
@@ -537,6 +564,7 @@ final class FinderTranscriptionQueue: ObservableObject {
             guard !ordinary.isEmpty else { throw AppFailure(L("finder.error.emptyResult")) }
             return ordinary + "\n"
         }
+        canonicalSamples.append(contentsOf: finalSamples)
         await progress(0.99, .transcribing)
         guard !canonicalSamples.isEmpty, canonicalSamples.count <= diarizationMaximumFrames else {
             throw AppFailure(L("finder.diarization.limit"))

@@ -67,6 +67,31 @@ final class FinderTranscriptionTests: XCTestCase {
                        "every API response, including the final tail, must contribute to the transcript")
     }
 
+    func testLongDiarizationFallsBackToCompleteTranscript() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FinderDiarizationFallback-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = try Self.makeMarkedAudio(seconds: 2, in: directory)
+        let tokenURL = directory.appendingPathComponent("token")
+        try "test-token".write(to: tokenURL, atomically: true, encoding: .utf8)
+        let recorder = FinderBatchRequestRecorder()
+        let api = RuntimeAPI(tokenURL: tokenURL) { request in
+            _ = await recorder.record(request)
+            return (Data("{\"text\":\"complete\"}".utf8),
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
+        }
+        let text = try await FinderTranscriptionQueue.process(
+            job: FinderJob(id: UUID(), source: source, model: "test-model"),
+            api: api, useDiarization: true, diarizationFrameLimit: 16_000,
+            onDiarizationSkipped: { await recorder.recordSkip() }
+        ) { _, _ in }
+        XCTAssertEqual(text, "complete\n")
+        let skipCount = await recorder.skipCount
+        let requestCount = await recorder.requests.count
+        XCTAssertEqual(skipCount, 1)
+        XCTAssertEqual(requestCount, 1)
+    }
+
     func testRepeatedLyricResultSurvivesAllWindowsAndFinalTail() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FinderRepeatedLyric-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -227,6 +252,8 @@ final class FinderTranscriptionTests: XCTestCase {
 
 private actor FinderBatchRequestRecorder {
     private(set) var requests: [URLRequest] = []
+    private(set) var skipCount = 0
+    func recordSkip() { skipCount += 1 }
     func record(_ request: URLRequest) -> Int {
         requests.append(request)
         return requests.count
