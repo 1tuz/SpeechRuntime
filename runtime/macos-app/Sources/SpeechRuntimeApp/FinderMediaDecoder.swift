@@ -7,6 +7,36 @@ import Foundation
 /// Decodes one source into bounded native float PCM buffers. AVFoundation stays
 /// first in the chain; the bundled LGPL FFmpeg helper only handles native gaps.
 enum FinderMediaDecoder {
+    /// FFmpeg can read container duration even when AVAudioFile cannot open the
+    /// media (notably MKV). Probe metadata only; no audio is decoded here.
+    static func estimatedDurationSeconds(_ url: URL, ffmpegURL: URL? = nil) -> Double? {
+        let helper = ffmpegURL ?? Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/sr-media-decode")
+        guard FileManager.default.isExecutableFile(atPath: helper.path) else { return nil }
+        let process = Process()
+        process.executableURL = helper
+        process.arguments = ["-nostdin", "-hide_banner", "-i", url.path]
+        process.standardOutput = FileHandle.nullDevice
+        let errors = Pipe()
+        process.standardError = errors
+        guard (try? process.run()) != nil else { return nil }
+        let output = errors.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return parseDuration(String(decoding: output, as: UTF8.self))
+    }
+
+    static func parseDuration(_ output: String) -> Double? {
+        guard let line = output.split(separator: "\n").first(where: { $0.contains("Duration:") }),
+              let value = line.components(separatedBy: "Duration:").dropFirst().first?
+                .split(separator: ",").first?.trimmingCharacters(in: .whitespaces),
+              value != "N/A" else { return nil }
+        let parts = value.split(separator: ":")
+        guard parts.count == 3,
+              let hours = Double(parts[0]), let minutes = Double(parts[1]), let seconds = Double(parts[2]),
+              minutes < 60, seconds < 60 else { return nil }
+        let total = hours * 3600 + minutes * 60 + seconds
+        return total.isFinite && total > 0 ? total : nil
+    }
+
     static func decode(
         _ url: URL,
         ffmpegURL: URL? = nil,

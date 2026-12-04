@@ -22,7 +22,7 @@ final class AudioTimelineMapTests: XCTestCase {
         XCTAssertNil(map.time(atMilliseconds: 4_000))
     }
 
-    func testLateFinalsSortByUtteranceTimeAndUntimedByArrival() {
+    func testLateFinalsUseArrivalOrderIfAnyTrackIsUntimed() {
         func segment(_ id: Int, _ start: TimeInterval?, _ track: AudioTrack) -> TranscriptSegment {
             TranscriptSegment(id: id, track: track, start: start, end: nil, streamID: nil,
                               speechStartMs: nil, lastVoiceMs: nil, endReason: nil,
@@ -30,7 +30,10 @@ final class AudioTimelineMapTests: XCTestCase {
         }
         let arrived = [segment(0, 102, .microphone), segment(1, nil, .system),
                        segment(2, 101, .system), segment(3, nil, .microphone)]
-        XCTAssertEqual(arrived.sorted(by: TranscriptSegment.spokenBefore).map(\.id), [2, 0, 1, 3])
+        XCTAssertEqual(TranscriptSegment.inSpokenOrder(arrived).map(\.id), [0, 1, 2, 3])
+        let fullyTimed = [segment(0, 102, .microphone), segment(1, 100, .system),
+                          segment(2, 101, .system)]
+        XCTAssertEqual(TranscriptSegment.inSpokenOrder(fullyTimed).map(\.id), [1, 2, 0])
     }
 }
 #endif

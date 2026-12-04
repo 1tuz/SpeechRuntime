@@ -5,6 +5,11 @@ import XCTest
 @testable import SpeechRuntimeApp
 
 final class FinderDecoderTests: XCTestCase {
+    func testFFmpegContainerDurationParsing() {
+        XCTAssertEqual(FinderMediaDecoder.parseDuration("  Duration: 01:00:09.56, start: 0.000000, bitrate: 976 kb/s"), 3609.56)
+        XCTAssertNil(FinderMediaDecoder.parseDuration("  Duration: N/A, start: 0.000000"))
+    }
+
     func testAccessDeniedRecognitionSupportsActionableTCCFlow() {
         XCTAssertTrue(FinderMediaDecoder.isAccessDenied(NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))))
         XCTAssertTrue(FinderMediaDecoder.isAccessDenied(NSError(domain: NSCocoaErrorDomain, code: CocoaError.fileReadNoPermission.rawValue)))

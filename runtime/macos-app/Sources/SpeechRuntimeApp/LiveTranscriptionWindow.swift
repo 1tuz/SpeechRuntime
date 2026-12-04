@@ -445,6 +445,7 @@ private struct TranscriptTextView: NSViewRepresentable {
         scroll.borderType = .noBorder
         scroll.contentView.drawsBackground = false
         scroll.hasVerticalScroller = true
+        scroll.contentView.postsBoundsChangedNotifications = true
         guard let view = scroll.documentView as? CorrectableTextView else {
             // scrollableTextView creates an NSTextView, so install our subclass.
             let replacement = CorrectableTextView(frame: scroll.contentView.bounds)
@@ -472,13 +473,63 @@ private struct TranscriptTextView: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? CorrectableTextView else { return }
+        context.coordinator.track(scroll)
         view.correct = correct
         view.suggestRepairs = suggestRepairs
         if view.string != text {
+            let shouldFollowTranscript = context.coordinator.isFollowingBottom
             let selection = view.selectedRange()
             view.string = text
             if NSMaxRange(selection) <= (text as NSString).length { view.setSelectedRange(selection) }
+            context.coordinator.scrollToBottom(of: scroll, if: shouldFollowTranscript)
         }
+    }
+
+    func makeCoordinator() -> TranscriptScrollCoordinator { TranscriptScrollCoordinator() }
+}
+
+/// Keeps the transcript pinned while the user is reading the newest text.
+/// Scrolling away from the bottom pauses following; reaching the bottom again
+/// re-enables it.
+@MainActor
+private final class TranscriptScrollCoordinator {
+    private(set) var isFollowingBottom = true
+    private weak var observedScrollView: NSScrollView?
+    private var boundsObserver: NSObjectProtocol?
+    private let bottomTolerance: CGFloat = 24
+
+    func track(_ scrollView: NSScrollView) {
+        guard observedScrollView !== scrollView else { return }
+        if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
+        observedScrollView = scrollView
+        boundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView,
+            queue: .main
+        ) { [weak self, weak scrollView] _ in
+            MainActor.assumeIsolated {
+                guard let self, let scrollView else { return }
+                self.isFollowingBottom = self.isAtBottom(scrollView)
+            }
+        }
+        isFollowingBottom = isAtBottom(scrollView)
+    }
+
+    func scrollToBottom(of scrollView: NSScrollView, if shouldScroll: Bool) {
+        guard shouldScroll else { return }
+        guard let textView = scrollView.documentView as? NSTextView else { return }
+        textView.scrollRangeToVisible(NSRange(location: (textView.string as NSString).length, length: 0))
+        isFollowingBottom = true
+    }
+
+    private func isAtBottom(_ scrollView: NSScrollView) -> Bool {
+        let visibleMaxY = scrollView.contentView.bounds.maxY
+        let documentMaxY = scrollView.documentView?.bounds.maxY ?? visibleMaxY
+        return documentMaxY - visibleMaxY <= bottomTolerance
+    }
+
+    deinit {
+        if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
     }
 }
 

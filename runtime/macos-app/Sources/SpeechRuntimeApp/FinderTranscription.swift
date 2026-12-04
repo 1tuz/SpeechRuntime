@@ -511,6 +511,9 @@ final class FinderTranscriptionQueue: ObservableObject {
             if let file = try? AVAudioFile(forReading: job.source), file.processingFormat.sampleRate > 0 {
                 return Double(file.length) * AudioNormalizer.outputSampleRate / file.processingFormat.sampleRate
             }
+            if let duration = FinderMediaDecoder.estimatedDurationSeconds(job.source) {
+                return duration * AudioNormalizer.outputSampleRate
+            }
             return 0
         }()
         try await FinderMediaDecoder.decode(job.source) { input in
@@ -538,7 +541,9 @@ final class FinderTranscriptionQueue: ObservableObject {
                     if firstWindow { firstWindow = false; await progress(0, .transcribing) }
                 }
             }
-            let fraction = estimatedFrames > 0 ? min(0.9, inputFrames / estimatedFrames * 0.9) : min(0.9, inputFrames / (10 * 60 * AudioNormalizer.outputSampleRate) * 0.9)
+            // Unknown duration must not use a fictitious ten-minute denominator:
+            // that made hour-long MKV files jump to 90% in seconds.
+            let fraction = estimatedFrames > 0 ? min(0.95, inputFrames / estimatedFrames * 0.95) : 0
             await progress(fraction, .transcribing)
         }
         try Task.checkCancellation()

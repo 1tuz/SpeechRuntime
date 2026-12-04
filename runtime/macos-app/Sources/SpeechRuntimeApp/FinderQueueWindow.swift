@@ -61,6 +61,10 @@ enum FinderPillLayout {
 /// rounded detail card. Non-activating, always on top, auto-dismissed when
 /// everything finished cleanly. One controller for the process; the queue is
 /// passed on every service invocation and re-observed when it changes.
+private final class FinderPillPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
 @MainActor
 final class FinderQueueWindowController: NSObject {
     static let shared = FinderQueueWindowController()
@@ -111,11 +115,10 @@ final class FinderQueueWindowController: NSObject {
             // layout() drives the window frame from the SwiftUI ideal size so
             // the top edge stays anchored; no automatic window resizing here.
             hosting.sizingOptions = []
-            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 360),
-                                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            let panel = FinderPillPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 360),
+                                styleMask: [.borderless],
                                 backing: .buffered, defer: false)
             panel.contentViewController = hosting
-            panel.title = L("finder.window.title")
             panel.contentMinSize = NSSize(width: 0, height: 0)
             panel.setContentSize(NSSize(width: 460, height: 360))
             panel.center()
@@ -125,7 +128,6 @@ final class FinderQueueWindowController: NSObject {
             // from the capsule's tap gesture.
             panel.isMovableByWindowBackground = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            panel.titlebarAppearsTransparent = true
             panel.isOpaque = false
             panel.backgroundColor = .clear
             panel.hasShadow = true

@@ -231,6 +231,9 @@ gets the next numbered name instead.
 File access scopes are released when a queued job ends or is cancelled.
 The Finder progress window opens as a compact pill with a progress bar and a cancel button;
 clicking the pill expands per-file status and any error details.
+For MKV and other containers that AVAudioFile cannot inspect, the bundled decoder probes the
+container duration before processing. Progress follows decoded audio against that duration;
+when duration is unavailable, the app does not show a fabricated percentage.
 When Nemotron is enabled, Finder files longer than 30 minutes are transcribed without speaker
 separation. The finished job displays that limitation as a warning instead of discarding the transcript.
 If macOS denies access, the pill shows an **Open Files & Folders Settings** action; grant
@@ -455,6 +458,9 @@ provided Nemotron was enabled at session start. Timed transcript segments use ea
 track's VAD offsets mapped to capture time; segments without usable timestamps fall
 back to arrival order after timed segments. Live speaker identification is not yet
 implemented.
+The transcript follows new phrases while scrolled to the bottom; scrolling up pauses
+that behavior until the user returns to the bottom. If Nemotron finds no speaker turns,
+the window reports that result separately from invalid audio timestamps and preserves the text.
 
 The system track is held
 in memory for at most 35 minutes and released after processing. If the limit is

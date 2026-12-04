@@ -418,6 +418,7 @@
 "live.nemotron.unavailable" = "Nemotron diarization failed: %@";
 "live.nemotron.tooLong" = "System audio exceeds the 35-minute Nemotron limit; transcript is preserved.";
 "live.nemotron.invalidTiming" = "System audio timestamps are missing or invalid; transcript is preserved.";
+"live.nemotron.noTurns" = "No speaker turns were detected in the system audio; transcript is preserved.";
 "live.nemotron.notInstalled" = "Nemotron is not installed or is unavailable; transcript is preserved.";
 "transcript.cleanup.title" = "Collapse repeated spaces";
 "transcript.cleanup.help" = "Applies during dictionary normalization in dictation and file transcription. It only collapses repeated horizontal spaces; it does not change punctuation.";

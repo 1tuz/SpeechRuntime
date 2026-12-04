@@ -591,6 +591,9 @@ final class LiveTranscriptionModel: ObservableObject {
                         let diarizationClient = try RuntimeClient.local(requestTimeout: 600, resourceTimeout: 900)
                         try await self.applyNemotronDiarization(using: diarizationClient)
                     }
+                    catch is LiveNemotronNoSpeakerTurns {
+                        self.warningMessage = L("live.nemotron.noTurns")
+                    }
                     catch {
                         self.warningMessage = String(format: L("live.nemotron.unavailable"), error.localizedDescription)
                     }
@@ -876,6 +879,9 @@ final class LiveTranscriptionModel: ObservableObject {
         let timeline = trackTimelines[track]
         let start = speechStartMs.flatMap { timeline?.time(atMilliseconds: $0) }
         let end = lastVoiceMs.flatMap { timeline?.time(atMilliseconds: $0) }
+        if start == nil {
+            captureLog.info("Transcript timing unavailable track=\(track.rawValue, privacy: .public)")
+        }
         let liveSpeaker: String?
         if track == .system, let first = speechStartMs, let last = lastVoiceMs,
            first <= UInt64(Int.max), last <= UInt64(Int.max) {
@@ -889,7 +895,7 @@ final class LiveTranscriptionModel: ObservableObject {
                                         speakerID: liveSpeaker ?? speakerID, rawText: rawText, text: value)
         segmentCounter += 1
         segments.append(segment)
-        segments.sort(by: TranscriptSegment.spokenBefore)
+        segments = TranscriptSegment.inSpokenOrder(segments)
         rebuildText()
     }
 
@@ -998,15 +1004,16 @@ final class LiveTranscriptionModel: ObservableObject {
         }
         let reply = try await client.diarize(segments: requestSegments, mode: "nemotron",
                                              systemWAV: makeSystemWAV(), systemAudioOffsetMs: 0)
-        guard let turns = reply["turns"] as? [[String: Any]], !turns.isEmpty,
-              let annotated = reply["segments"] as? [[String: Any]],
-              annotated.count == systemIndices.count else {
+        let annotated: [[String: Any]]
+        switch LiveNemotronReply.validate(reply, expectedSegmentCount: systemIndices.count) {
+        case .failure(.noSpeakerTurns):
+            throw LiveNemotronNoSpeakerTurns()
+        case .failure(.invalidTiming):
             throw LiveCaptureError.message(L("live.nemotron.invalidTiming"))
+        case .success(let segments):
+            annotated = segments
         }
         for (position, index) in systemIndices.enumerated() {
-            guard annotated[position]["source"] as? String == "system" else {
-                throw LiveCaptureError.message(L("live.nemotron.invalidTiming"))
-            }
             segments[index].speakerID = annotated[position]["speaker_id"] as? String
         }
         rebuildText()
@@ -1078,6 +1085,26 @@ final class LiveTranscriptionModel: ObservableObject {
     }
 }
 
+enum LiveNemotronReply {
+    enum Issue: Error, Equatable {
+        case noSpeakerTurns
+        case invalidTiming
+    }
+
+    static func validate(_ reply: [String: Any], expectedSegmentCount: Int) -> Result<[[String: Any]], Issue> {
+        guard let turns = reply["turns"] as? [[String: Any]] else { return .failure(.invalidTiming) }
+        guard !turns.isEmpty else { return .failure(.noSpeakerTurns) }
+        guard let annotated = reply["segments"] as? [[String: Any]],
+              annotated.count == expectedSegmentCount,
+              annotated.allSatisfy({ $0["source"] as? String == "system" }) else {
+            return .failure(.invalidTiming)
+        }
+        return .success(annotated)
+    }
+}
+
+struct LiveNemotronNoSpeakerTurns: Error {}
+
 enum LiveCaptureError: LocalizedError {
     case message(String)
     var errorDescription: String? { if case let .message(value) = self { return value }; return nil }
@@ -1110,9 +1137,16 @@ struct TranscriptSegment: Identifiable, Equatable {
     let rawText: String
     var text: String
 
-    static func spokenBefore(_ lhs: TranscriptSegment, _ rhs: TranscriptSegment) -> Bool {
-        let left = lhs.start ?? .infinity, right = rhs.start ?? .infinity
-        return left == right ? lhs.id < rhs.id : left < right
+    static func inSpokenOrder(_ segments: [TranscriptSegment]) -> [TranscriptSegment] {
+        // A missing host timestamp cannot be compared with the other track.
+        // Keep arrival order for the whole session instead of moving every
+        // timed microphone final ahead of an untimed system final.
+        guard segments.allSatisfy({ $0.start != nil }) else {
+            return segments.sorted { $0.id < $1.id }
+        }
+        return segments.sorted {
+            $0.start == $1.start ? $0.id < $1.id : $0.start! < $1.start!
+        }
     }
 }
 
