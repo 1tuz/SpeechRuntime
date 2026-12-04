@@ -45,6 +45,9 @@ final class DictionaryWindowController: NSWindowController, NSWindowDelegate {
         guard model.isDirty else { return true }
         guard !decidingClose else { return false }
         decidingClose = true
+        // A sheet on this transparent vibrancy window dims the whole frame and
+        // can swallow the Save/Discard/Cancel clicks. Application-modal matches
+        // the quit path and leaves the dictionary window itself interactive.
         let alert = NSAlert()
         alert.messageText = L("dictionary.close.title")
         alert.informativeText = L("dictionary.close.message")
@@ -52,21 +55,20 @@ final class DictionaryWindowController: NSWindowController, NSWindowDelegate {
         alert.addButton(withTitle: L("dictionary.discard"))
         alert.addButton(withTitle: L("cancel"))
         alert.buttons.last?.keyEquivalent = "\u{1b}"
-        alert.beginSheetModal(for: sender) { [weak self, weak sender] response in
+        let response = alert.runModal()
+        decidingClose = false
+        switch response {
+        case .alertFirstButtonReturn:
             Task { @MainActor in
-                guard let self, let sender else { return }
-                self.decidingClose = false
-                switch response {
-                case .alertFirstButtonReturn:
-                    if await self.model.save() { self.closeAfterDecision(sender) }
-                case .alertSecondButtonReturn:
-                    self.model.discardChanges()
-                    self.closeAfterDecision(sender)
-                default: break
-                }
+                if await self.model.save() { self.closeAfterDecision(sender) }
             }
+            return false
+        case .alertSecondButtonReturn:
+            model.discardChanges()
+            return true
+        default:
+            return false
         }
-        return false
     }
 
     func windowWillClose(_ notification: Notification) { model.deactivate() }
@@ -105,7 +107,7 @@ private struct DictionaryWindowView: View {
             header
             notices
             HStack(spacing: 0) {
-                sidebar.frame(width: sidebarWidth)
+                sidebar.frame(width: sidebarWidth).frame(maxHeight: .infinity)
                 Rectangle()
                     .fill(.clear)
                     .frame(width: 8)
@@ -129,8 +131,10 @@ private struct DictionaryWindowView: View {
                     .help(L("dictionary.resizeSidebar"))
                 detail.frame(minWidth: 430, maxWidth: .infinity, maxHeight: .infinity)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             footer
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .runtimeWindowBackground()
         .id(languageVersion)
         .onReceive(NotificationCenter.default.publisher(for: .appLanguageChanged)) { _ in languageVersion += 1 }

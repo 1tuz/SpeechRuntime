@@ -42,15 +42,10 @@ private struct RuntimeWindowBackgroundModifier: ViewModifier {
 
     @ViewBuilder
     private var windowGlass: some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            Color.clear.glassEffect(.regular, in: Rectangle())
-        } else {
-            RuntimeWindowMaterial()
-        }
-        #else
+        // Titled NSWindows need a view that fills the content view.
+        // `Color.clear.glassEffect` sizes to an empty clear color, so the
+        // rest of the window stays transparent and reads as a black void.
         RuntimeWindowMaterial()
-        #endif
     }
 }
 
