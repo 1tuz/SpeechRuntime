@@ -287,7 +287,8 @@ private struct LiveTranscriptView: View {
 
     private func correctSelection(_ range: NSRange) {
         let snapshot = model.text
-        guard let selectedRange = Range(range, in: snapshot) else { return }
+        guard let selectedRange = Range(range, in: snapshot),
+              let anchor = model.correctionAnchor(for: range) else { return }
         let selected = String(snapshot[selectedRange])
         let dialog = NSAlert()
         dialog.messageText = L("live.correction.title")
@@ -313,7 +314,7 @@ private struct LiveTranscriptView: View {
             Task { @MainActor in
                 do {
                     try await correction.save()
-                    if !model.applyCorrection(correction) {
+                    if !model.applyCorrection(correction, anchoredTo: anchor) {
                         correctionError = L("live.correction.changed")
                     }
                     if publishPair {

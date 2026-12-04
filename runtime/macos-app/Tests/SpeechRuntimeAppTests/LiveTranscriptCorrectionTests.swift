@@ -4,6 +4,25 @@ import SpeechTextTools
 @testable import SpeechRuntimeApp
 
 final class LiveTranscriptCorrectionTests: XCTestCase {
+    func testCorrectionAnchorSurvivesLateSegmentSorting() throws {
+        let target = TranscriptSegment(id: 10, track: .microphone, start: 2, end: 3,
+                                       streamID: nil, speechStartMs: nil, lastVoiceMs: nil,
+                                       endReason: nil, speakerID: nil, rawText: "😀 Хэльм", text: "😀 Хэльм")
+        let range = NSRange(location: 3, length: 5)
+        let anchor = try XCTUnwrap(LiveTranscriptCorrectionAnchor.resolve(
+            range: range, segments: [target], renderedPieces: [target.text], separators: []))
+        let correction = try LiveTranscriptCorrection(text: target.text, range: range, replacement: "Helm")
+
+        let lateEarlierSegment = TranscriptSegment(id: 11, track: .system, start: 1, end: 1.5,
+                                                   streamID: nil, speechStartMs: nil, lastVoiceMs: nil,
+                                                   endReason: nil, speakerID: nil, rawText: "раньше", text: "раньше")
+        var reordered = TranscriptSegment.inSpokenOrder([target, lateEarlierSegment])
+        XCTAssertEqual(reordered.map(\.id), [11, 10])
+        XCTAssertTrue(LiveTranscriptCorrectionAnchor.apply(correction, anchor: anchor, to: &reordered))
+        XCTAssertEqual(reordered.first(where: { $0.id == 10 })?.text, "😀 Helm")
+        XCTAssertEqual(reordered.first(where: { $0.id == 11 })?.text, "раньше")
+    }
+
     func testReviewedSelectionSavesAliasAndSurvivesAppendedTranscript() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

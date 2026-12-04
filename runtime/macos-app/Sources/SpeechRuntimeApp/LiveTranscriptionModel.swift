@@ -33,41 +33,35 @@ final class LiveTranscriptionModel: ObservableObject {
     /// Applied at once, also in the middle of a session.
     @Published var audioSource: AudioSource { didSet { audioSourceChanged() } }
 
-    /// Applies the reviewed correction to the owning segment. The stored range is
-    /// UTF-16 against the rendered transcript; a selection spanning segments is
-    /// refused because it would mix two ASR answers. The segment text is
-    /// re-checked because a late final may have been inserted meanwhile.
-    func applyCorrection(_ correction: LiveTranscriptCorrection) -> Bool {
+    /// Captures the selected segment and its local UTF-16 range before an async
+    /// dictionary save. Global transcript offsets can change when late finals
+    /// are inserted into spoken order while that save is in flight.
+    func correctionAnchor(for range: NSRange) -> LiveTranscriptCorrectionAnchor? {
         var pieces: [String] = []
-        var offsets: [Int] = []
-        var offset = 0
+        var separators: [String] = []
         for index in segments.indices {
             pieces.append(renderedSegment(at: index))
-            offsets.append(offset)
-            offset += (pieces[index] as NSString).length
-            if index < segments.count - 1 {
-                offset += (separatorBetween(index, index + 1) as NSString).length
-            }
+            if index < segments.count - 1 { separators.append(separatorBetween(index, index + 1)) }
         }
-        for index in segments.indices {
-            let pieceLength = (pieces[index] as NSString).length
-            guard correction.range.location >= offsets[index],
-                  correction.range.location + correction.range.length <= offsets[index] + pieceLength else { continue }
-            // Map the range into the segment's own text, past the optional label.
-            let labelLength = pieceLength - (segments[index].text as NSString).length
-            var local = correction.range
-            local.location = correction.range.location - offsets[index] - labelLength
-            guard local.location >= 0 else { return false }
-            let segmentText = segments[index].text
-            let nsSegment = segmentText as NSString
-            guard Range(local, in: segmentText) != nil,
-                  local.location + local.length <= nsSegment.length,
-                  nsSegment.substring(with: local) == correction.original else { return false }
-            segments[index].text = nsSegment.replacingCharacters(in: local, with: correction.replacement)
-            rebuildText()
-            return true
-        }
-        return false
+        return LiveTranscriptCorrectionAnchor.resolve(range: range, segments: segments,
+                                                      renderedPieces: pieces, separators: separators)
+    }
+
+    /// Applies a reviewed correction to its captured segment, independent of
+    /// later segment insertions or reordering.
+    func applyCorrection(_ correction: LiveTranscriptCorrection,
+                         anchoredTo anchor: LiveTranscriptCorrectionAnchor) -> Bool {
+        guard anchor.original == correction.original,
+              LiveTranscriptCorrectionAnchor.apply(correction, anchor: anchor, to: &segments) else { return false }
+        rebuildText()
+        return true
+    }
+
+    /// Convenience for synchronous callers that have not crossed an async
+    /// boundary. UI correction flows should capture the anchor before saving.
+    func applyCorrection(_ correction: LiveTranscriptCorrection) -> Bool {
+        guard let anchor = correctionAnchor(for: correction.range) else { return false }
+        return applyCorrection(correction, anchoredTo: anchor)
     }
     @Published private(set) var errorMessage: String?
     @Published private(set) var warningMessage: String?
@@ -1153,6 +1147,51 @@ struct TranscriptSegment: Identifiable, Equatable {
 enum AudioTrack: String, CaseIterable, Hashable, Sendable {
     case microphone, system
     var sourceTag: String { self == .microphone ? "mic" : "system" }
+}
+
+/// Stable target for a reviewed correction while the rendered transcript can
+/// shift as late ASR segments arrive. The local range remains UTF-16 for
+/// compatibility with NSTextView selections.
+struct LiveTranscriptCorrectionAnchor {
+    let segmentID: Int
+    let localRange: NSRange
+    let original: String
+
+    static func resolve(range: NSRange, segments: [TranscriptSegment],
+                        renderedPieces: [String], separators: [String]) -> LiveTranscriptCorrectionAnchor? {
+        guard segments.count == renderedPieces.count,
+              separators.count == max(0, segments.count - 1) else { return nil }
+        var offset = 0
+        for index in segments.indices {
+            let piece = renderedPieces[index] as NSString
+            if range.location >= offset,
+               range.location + range.length <= offset + piece.length {
+                var local = range
+                local.location -= offset + piece.length - (segments[index].text as NSString).length
+                let text = segments[index].text as NSString
+                guard local.location >= 0, local.location + local.length <= text.length,
+                      Range(local, in: segments[index].text) != nil else { return nil }
+                return LiveTranscriptCorrectionAnchor(segmentID: segments[index].id,
+                                                      localRange: local,
+                                                      original: text.substring(with: local))
+            }
+            offset += piece.length
+            if index < separators.count { offset += (separators[index] as NSString).length }
+        }
+        return nil
+    }
+
+    static func apply(_ correction: LiveTranscriptCorrection, anchor: LiveTranscriptCorrectionAnchor,
+                      to segments: inout [TranscriptSegment]) -> Bool {
+        guard let index = segments.firstIndex(where: { $0.id == anchor.segmentID }) else { return false }
+        let text = segments[index].text as NSString
+        guard Range(anchor.localRange, in: segments[index].text) != nil,
+              anchor.localRange.location + anchor.localRange.length <= text.length,
+              text.substring(with: anchor.localRange) == anchor.original,
+              anchor.original == correction.original else { return false }
+        segments[index].text = text.replacingCharacters(in: anchor.localRange, with: correction.replacement)
+        return true
+    }
 }
 
 struct LiveAudioPacket: Sendable {
