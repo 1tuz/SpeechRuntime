@@ -412,8 +412,8 @@
 "finder.notification.summaryFailed" = "Transcription finished with problems · failed: %d, complete: %d";
 "finder.normalize.note" = "For dictation and file transcription: replaces terms using the shared dictionary.";
 "live.nemotron.title" = "Separate speakers (Nemotron)";
-"live.nemotron.help" = "Labels speakers in system audio during recording when supported. Otherwise runs after stopping; retains up to 35 minutes in memory.";
-"live.nemotron.streamingUnavailable" = "Live speaker separation is unavailable; the recording will be processed after stopping.";
+"live.nemotron.help" = "Adds speaker labels to system audio after recording stops; keeps up to 35 minutes of audio in memory.";
+"live.nemotron.streamingUnavailable" = "Nemotron speaker labels will appear after recording stops.";
 "live.nemotron.speaker" = "Speaker %@";
 "live.nemotron.unavailable" = "Nemotron diarization failed: %@";
 "live.nemotron.tooLong" = "System audio exceeds the 35-minute Nemotron limit; transcript is preserved.";
@@ -552,6 +552,7 @@
 "live.source.microphone" = "Microphone";
 "live.source.microphoneAndSystem" = "Microphone + System Audio";
 "live.track.microphone" = "Microphone";
+"live.track.me" = "Me";
 "live.track.system" = "System audio";
 "live.source.system" = "System Audio";
 "live.source.help" = "Where the transcribed audio comes from. Applies at once, even while recording.";

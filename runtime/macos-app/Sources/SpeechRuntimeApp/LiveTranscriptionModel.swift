@@ -323,6 +323,12 @@ final class LiveTranscriptionModel: ObservableObject {
                 self.resetSignalDiagnostics()
                 self.isStarting = false
                 self.isRecording = true
+                if self.nemotronSessionEnabled, self.audioSource.usesSystem {
+                    // The current daemon exposes batch diarization only. Keep the
+                    // transcript live, but make clear that speaker labels arrive
+                    // after capture ends rather than implying streaming support.
+                    self.warningMessage = L("live.nemotron.streamingUnavailable")
+                }
                 @MainActor func drain(_ track: AudioTrack, _ wait: Double) async throws -> Bool {
                     guard let id = self.streamIDs[track] else { return true }
                     let cursor = self.streamCursors[track, default: 0]
@@ -928,7 +934,7 @@ final class LiveTranscriptionModel: ObservableObject {
     }
 
     private func label(for track: AudioTrack) -> String {
-        track == .microphone ? L("live.track.microphone") : L("live.track.system")
+        track == .microphone ? L("live.track.me") : L("live.track.system")
     }
 
     private func renderedSegment(at index: Int) -> String {
