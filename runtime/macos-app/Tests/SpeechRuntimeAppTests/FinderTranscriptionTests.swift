@@ -119,12 +119,12 @@ final class FinderTranscriptionTests: XCTestCase {
         let original = Data([0, 1, 2, 3, 255])
         try original.write(to: source)
         let result = try FinderTranscriptionQueue.writeTranscript("Привет, Kubernetes.\n", for: source)
-        XCTAssertEqual(result.lastPathComponent, "Transcribit.txt")
+        XCTAssertEqual(result.lastPathComponent, "meeting recording.txt")
         XCTAssertEqual(try Data(contentsOf: result), Data("Привет, Kubernetes.\n".utf8))
         XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: result.path)[.posixPermissions] as? NSNumber)?.intValue, 0o600)
         XCTAssertEqual(try Data(contentsOf: source), original)
 
-        XCTAssertEqual(try FinderTranscriptionQueue.writeTranscript("replacement\n", for: source).lastPathComponent, "Transcribit 1.txt")
+        XCTAssertEqual(try FinderTranscriptionQueue.writeTranscript("replacement\n", for: source).lastPathComponent, "meeting recording 1.txt")
         XCTAssertEqual(try Data(contentsOf: result), Data("Привет, Kubernetes.\n".utf8))
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: directory.path)
             .filter { $0.hasPrefix(".speech-runtime-") }
@@ -138,10 +138,10 @@ final class FinderTranscriptionTests: XCTestCase {
         let source = directory.appendingPathComponent("recording.wav")
         try Data([1, 2, 3]).write(to: source)
         let target = directory.appendingPathComponent("target.txt")
-        let output = directory.appendingPathComponent("Transcribit.txt")
+        let output = directory.appendingPathComponent("recording.txt")
         try Data("keep".utf8).write(to: target)
         try FileManager.default.createSymbolicLink(at: output, withDestinationURL: target)
-        XCTAssertEqual(try FinderTranscriptionQueue.writeTranscript("replace", for: source).lastPathComponent, "Transcribit 1.txt")
+        XCTAssertEqual(try FinderTranscriptionQueue.writeTranscript("replace", for: source).lastPathComponent, "recording 1.txt")
         XCTAssertEqual(try Data(contentsOf: target), Data("keep".utf8))
         XCTAssertTrue(try FileManager.default.destinationOfSymbolicLink(atPath: output.path).contains("target.txt"))
     }

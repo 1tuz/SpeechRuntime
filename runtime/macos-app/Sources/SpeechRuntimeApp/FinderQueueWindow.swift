@@ -79,7 +79,7 @@ final class FinderQueueWindowController: NSObject {
     private var userHidden = false
     /// Compact capsule by default; the user's choice survives queue updates
     /// and user hiding, and is reset only when the panel is torn down.
-    private var expanded = true
+    private var expanded = false
     /// The pill grows downward from a fixed top edge: captured on first
     /// presentation (upper third of the main screen) or refreshed after the
     /// user drags the pill somewhere else.
@@ -116,7 +116,7 @@ final class FinderQueueWindowController: NSObject {
                                 backing: .buffered, defer: false)
             panel.contentViewController = hosting
             panel.title = L("finder.window.title")
-            panel.contentMinSize = NSSize(width: 420, height: 260)
+            panel.contentMinSize = NSSize(width: 0, height: 0)
             panel.setContentSize(NSSize(width: 460, height: 360))
             panel.center()
             panel.hidesOnDeactivate = false
@@ -140,6 +140,11 @@ final class FinderQueueWindowController: NSObject {
             hostingController?.rootView = view
         }
         subscribeIfNeeded(queue)
+        // The panel starts with a placeholder frame. Size and position it from
+        // the pill's SwiftUI content before showing it; otherwise the first
+        // invocation exposes the large centered placeholder window until the
+        // user toggles the pill and triggers layout().
+        layout()
         present()
     }
 
@@ -149,7 +154,7 @@ final class FinderQueueWindowController: NSObject {
         guard let panel else { return }
         self.panel = nil
         hostingController = nil
-        expanded = true
+        expanded = false
         hiddenForPanel = false
         panel.delegate = nil
         panel.orderOut(nil)
@@ -330,7 +335,13 @@ private struct FinderPillView: View {
     }
 
     var body: some View {
-        ScrollView { expandedContent }
+        Group {
+            if expanded {
+                ScrollView { expandedContent }
+            } else {
+                collapsedContent
+            }
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .runtimeWindowBackground()
         .runtimeMotionScope()
@@ -345,6 +356,15 @@ private struct FinderPillView: View {
     private var collapsedContent: some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
+                if hasActiveJobs {
+                    Button(action: queue.cancelAll) {
+                        Image(systemName: "stop.fill")
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .help(L("finder.hud.cancelAll"))
+                    .accessibilityLabel(L("finder.hud.cancelAll"))
+                }
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                 }

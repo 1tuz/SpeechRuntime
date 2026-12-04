@@ -220,14 +220,17 @@ unsupported audio codecs fail explicitly. The service transcribes only the first
 each file; it does not mix or separately process additional tracks.
 
 Dictionary normalization is enabled by default on a new installation; a previously saved
-choice to turn it off is preserved, and the settings toggle remains available. With
-normalization disabled, the ASR transcript is saved beside its source as UTF-8
-`Transcribit.txt` (or `Transcribit 1.txt`, `Transcribit 2.txt`, etc. if the name exists). With normalization enabled, the app verifies that the endpoint
-returns the matching `raw_text`, then saves only normalized `text` to that same output name. The
-output uses owner-only permissions and atomic no-overwrite creation. The media source is never
-changed. If normalization fails or the output path already exists, the job reports failure and
-saves no transcript. An existing output, including a symlink at that path, is never replaced.
+choice to turn it off is preserved, and the settings toggle remains available. The ASR transcript is
+saved beside its source as UTF-8 `<source-name>.txt` (for example, `meeting.mkv` produces
+`meeting.txt`; collisions get numbered names such as `meeting 1.txt`). With normalization enabled,
+the app verifies that the endpoint returns the matching `raw_text`, then saves only normalized `text`
+to that same output name. The output uses owner-only permissions and atomic no-overwrite creation.
+The media source is never changed. If normalization fails, the job reports failure and saves no
+transcript. An existing output, including a symlink at that path, is never replaced; the transcript
+gets the next numbered name instead.
 File access scopes are released when a queued job ends or is cancelled.
+The Finder progress window opens as a compact pill with a progress bar and a cancel button;
+clicking the pill expands per-file status and any error details.
 If macOS denies access, the pill shows an **Open Files & Folders Settings** action; grant
 access, return to Finder, and invoke the service again. The app also reports completion or failure
 through macOS notifications when notification permission is available.

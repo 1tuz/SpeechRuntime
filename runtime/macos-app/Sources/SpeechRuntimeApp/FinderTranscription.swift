@@ -620,7 +620,9 @@ final class FinderTranscriptionQueue: ObservableObject {
         try Task.checkCancellation()
         var index = 0
         while true {
-            let name = index == 0 ? "Transcribit.txt" : "Transcribit \(index).txt"
+            let stem = source.deletingPathExtension().lastPathComponent
+            let suffix = index == 0 ? "" : " \(index)"
+            let name = "\(stem)\(suffix).txt"
             let destination = source.deletingLastPathComponent().appendingPathComponent(name)
             if renameatx_np(AT_FDCWD, temporary.path, AT_FDCWD, destination.path, UInt32(RENAME_EXCL)) == 0 {
                 keepTemporary = false
