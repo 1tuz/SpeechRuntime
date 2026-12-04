@@ -67,8 +67,30 @@ final class FinderTranscriptionTests: XCTestCase {
                        "every API response, including the final tail, must contribute to the transcript")
     }
 
-    func testLongDiarizationUsesBoundedChunksWithAbsoluteTimeAndScopedSpeakers() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FinderDiarizationFallback-\(UUID())", isDirectory: true)
+    func testOverLimitDiarizationFailsInsteadOfDroppingSpeakers() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FinderDiarizationLimit-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = try Self.makeMarkedAudio(seconds: 2, in: directory)
+        let tokenURL = directory.appendingPathComponent("token")
+        try "test-token".write(to: tokenURL, atomically: true, encoding: .utf8)
+        let api = RuntimeAPI(tokenURL: tokenURL) { request in
+            XCTFail("ASR must not run after the diarization size limit: \(request.url!)")
+            throw URLError(.cancelled)
+        }
+        do {
+            _ = try await FinderTranscriptionQueue.process(
+                job: FinderJob(id: UUID(), source: source, model: "test-model"),
+                api: api, useDiarization: true, diarizationFrameLimit: 16_000
+            ) { _, _ in }
+            XCTFail("expected diarization limit error")
+        } catch let error as AppFailure {
+            XCTAssertEqual(error.message, L("finder.diarization.limit"))
+        }
+    }
+
+    func testDiarizationSendsOneRawPCMRequestForTheWholeFile() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FinderDiarizationOnePass-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let source = try Self.makeMarkedAudio(seconds: 2, in: directory)
@@ -82,16 +104,13 @@ final class FinderTranscriptionTests: XCTestCase {
                         HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
             }
             if path.hasSuffix("/v1/audio/diarization") {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/octet-stream")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Sample-Format"), "s16le")
                 let body = try XCTUnwrap(request.httpBody)
-                let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
-                let base64 = try XCTUnwrap(object["system_audio_base64"] as? String)
-                let wav = try XCTUnwrap(Data(base64Encoded: base64))
-                let segments = try XCTUnwrap(object["segments"] as? [[String: Any]])
-                let duration = try XCTUnwrap(segments.first?["end_ms"] as? Int)
-                let chunkIndex = await recorder.recordDiarization(durationMs: duration, wavBytes: wav.count)
-                let turns: [[String: Any]] = chunkIndex == 1 ? [[
-                    "speaker_id": "remote:1", "start_ms": 0, "end_ms": duration,
-                ]] : []
+                await recorder.recordDiarization(durationMs: 2_000, wavBytes: body.count)
+                let turns: [[String: Any]] = [[
+                    "speaker_id": "remote:1", "start_ms": 0, "end_ms": 2_000,
+                ]]
                 let reply = try JSONSerialization.data(withJSONObject: ["turns": turns])
                 return (reply, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
             }
@@ -100,21 +119,19 @@ final class FinderTranscriptionTests: XCTestCase {
         }
         let text = try await FinderTranscriptionQueue.process(
             job: FinderJob(id: UUID(), source: source, model: "test-model"),
-            api: api, useDiarization: true, diarizationFrameLimit: 16_000
+            api: api, useDiarization: true
         ) { amount, phase in await recorder.recordProgress(amount, phase: phase) }
         let diarizations = await recorder.diarizationRequests
-        XCTAssertEqual(diarizations.map(\.durationMs), [1_000, 1_000])
-        XCTAssertEqual(diarizations.map(\.wavBytes), [32_044, 32_044], "each diarization request must contain at most one second of audio in this injected-limit test")
+        XCTAssertEqual(diarizations.count, 1, "one Wavo request must cover the whole file")
+        XCTAssertEqual(diarizations.first?.wavBytes, 2 * 16_000 * 2)
         let progressUpdates = await recorder.progressUpdates
-        XCTAssertTrue(progressUpdates.contains { $0.phase == .diarizing && $0.fraction > 0 && $0.fraction < 0.99 })
+        XCTAssertTrue(progressUpdates.contains { $0.phase == .decoding })
+        XCTAssertTrue(progressUpdates.contains { $0.phase == .diarizing })
         XCTAssertTrue(progressUpdates.contains { $0.phase == .transcribing })
         XCTAssertEqual(progressUpdates.last?.phase, .transcribing)
         XCTAssertEqual(progressUpdates.last?.fraction, 0.99)
-        let speakerLine = String(format: L("finder.diarization.speaker"), 1, "complete")
-        XCTAssertEqual(text.components(separatedBy: speakerLine).count - 1, 1)
-        XCTAssertTrue(text.contains(String(format: L("finder.diarization.unknownSpeaker"), "complete")))
-        XCTAssertTrue(text.contains(String(format: L("finder.diarization.chunk"), 1, "00:00:00", "00:00:01")))
-        XCTAssertTrue(text.contains(String(format: L("finder.diarization.chunk"), 2, "00:00:01", "00:00:02")))
+        XCTAssertTrue(text.contains(String(format: L("finder.diarization.speaker"), 1, "complete")))
+        XCTAssertFalse(text.contains(String(format: L("finder.diarization.chunk"), 1, "00:00:00", "00:00:02")))
     }
 
     func testDiarizationMergeOnlyJoinsSameSpeakerAcrossAtMostOneSecond() {
@@ -131,10 +148,20 @@ final class FinderTranscriptionTests: XCTestCase {
             FinderDiarizationTurn(speaker: 1, startMs: 3_500, endMs: 4_000),
             FinderDiarizationTurn(speaker: 1, startMs: 5_001, endMs: 6_000),
         ])
+        let tight = FinderTranscriptionQueue.mergeDiarizationTurns([
+            FinderDiarizationTurn(speaker: 1, startMs: 0, endMs: 400),
+            FinderDiarizationTurn(speaker: 1, startMs: 900, endMs: 1_200),
+            FinderDiarizationTurn(speaker: 2, startMs: 1_500, endMs: 1_800),
+        ])
+        XCTAssertEqual(tight, [
+            FinderDiarizationTurn(speaker: 1, startMs: 0, endMs: 1_200),
+            FinderDiarizationTurn(speaker: 2, startMs: 1_500, endMs: 1_800),
+        ])
     }
 
     func testShortUnknownGapsAreSkippedButTwoSecondsRemainTranscribable() {
         XCTAssertFalse(FinderTranscriptionQueue.shouldTranscribeUnknownGap(frames: 31_999))
+        XCTAssertFalse(FinderTranscriptionQueue.shouldTranscribeUnknownGap(frames: 16_000))
         XCTAssertTrue(FinderTranscriptionQueue.shouldTranscribeUnknownGap(frames: 32_000))
     }
 
@@ -153,6 +180,7 @@ final class FinderTranscriptionTests: XCTestCase {
                         HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
             }
             if path.hasSuffix("/v1/audio/diarization") {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Sample-Format"), "s16le")
                 let turns: [[String: Any]] = [
                     ["speaker_id": "remote:1", "start_ms": 500, "end_ms": 1_500],
                     ["speaker_id": "remote:1", "start_ms": 2_200, "end_ms": 3_000],
@@ -261,11 +289,9 @@ final class FinderTranscriptionTests: XCTestCase {
         let elapsed = Date().timeIntervalSince(start)
         XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         let speakerPrefix = L("finder.diarization.speaker").components(separatedBy: "%1$d").first ?? ""
-        let chunkPrefix = L("finder.diarization.chunk").components(separatedBy: "%1$d").first ?? ""
         let speakerLabels = text.components(separatedBy: .newlines).filter { $0.hasPrefix(speakerPrefix) }.count
-        let chunkLabels = text.components(separatedBy: .newlines).filter { $0.hasPrefix(chunkPrefix) }.count
-        XCTAssertGreaterThan(chunkLabels, 0, "diarized output must contain a timed chunk header")
-        print("Finder live diarization elapsed: \(String(format: "%.2f", elapsed))s; transcript characters: \(text.count); speaker labels: \(speakerLabels); chunks: \(chunkLabels)")
+        XCTAssertGreaterThan(speakerLabels, 0, "diarized output must contain speaker labels")
+        print("Finder live diarization elapsed: \(String(format: "%.2f", elapsed))s; transcript characters: \(text.count); speaker labels: \(speakerLabels)")
     }
 
     func testAtomicTranscriptSavePreservesSourceAndNeverOverwritesCollision() throws {

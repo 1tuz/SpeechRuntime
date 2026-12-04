@@ -141,6 +141,22 @@ public enum Audio {
         return wav
     }
 
+    /// Wraps already-encoded 16-bit little-endian mono PCM in a canonical WAV
+    /// header. Finder sends this layout so the daemon does not re-quantize.
+    public static func wav16Container(pcmS16le: Data, sampleRate: Int) -> Data {
+        var wav = Data(capacity: 44 + pcmS16le.count)
+        let total = 36 + pcmS16le.count
+        func append(_ text: String) { wav.append(contentsOf: Array(text.utf8)) }
+        func appendU16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { wav.append(contentsOf: $0) } }
+        func appendU32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { wav.append(contentsOf: $0) } }
+        append("RIFF"); appendU32(UInt32(total)); append("WAVE")
+        append("fmt "); appendU32(16); appendU16(1); appendU16(1)
+        appendU32(UInt32(sampleRate)); appendU32(UInt32(sampleRate * 2)); appendU16(2); appendU16(16)
+        append("data"); appendU32(UInt32(pcmS16le.count))
+        wav.append(pcmS16le)
+        return wav
+    }
+
     static func isWAV(_ data: Data) -> Bool {
         data.count >= 12 && data.prefix(4) == Data("RIFF".utf8) && data[8..<12] == Data("WAVE".utf8)
     }

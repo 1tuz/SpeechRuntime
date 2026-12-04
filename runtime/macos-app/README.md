@@ -141,8 +141,8 @@ transport smoke with two half-second silent streams, not a transcription benchma
 ## Finder Services transcription
 
 When Nemotron diarization is enabled in the live transcription settings, Finder uses the
-installed diarization component to label speaker turns. This mode supports files up to
-30 minutes; unassigned intervals are transcribed as an unknown speaker. The result is
+installed diarization component to label speaker turns. This mode sends 16-bit PCM to one
+Wavo process (about two hours at 16 kHz); unassigned intervals are transcribed as an unknown speaker. The result is
 an estimate, and turn boundaries may affect recognition. If the component is unavailable,
 the request fails explicitly. Finder batch transcription does not supply word timestamps,
 so paragraph breaks based on word or utterance pauses are not guaranteed.
@@ -234,15 +234,16 @@ clicking the pill expands per-file status and any error details.
 For MKV and other containers that AVAudioFile cannot inspect, the bundled decoder probes the
 container duration before processing. Progress follows decoded audio against that duration;
 when duration is unavailable, the app does not show a fabricated percentage.
-When Nemotron is enabled, long Finder files are separated into bounded five-minute diarization
-requests. The output marks each part's absolute time range and scopes speaker numbers to that part;
-speaker identity across parts is not inferred. Batch ASR windows without diarization are separated
-by blank lines for readability; these are processing boundaries, not detected pauses.
+When Nemotron is enabled, Finder sends 16-bit PCM to one Wavo process so speaker numbers
+stay consistent for the whole file. Files over the PCM body limit (about two hours at
+16 kHz) fail explicitly instead of dropping speaker labels. Progress during decode uses
+the container duration; Nemotron itself has no mid-run percentage.
+Batch ASR windows without diarization are separated by blank lines for readability;
+these are processing boundaries, not detected pauses.
 On the local 3,609-second Kubernetes MP4, the opt-in Finder check completed in 44.49 s
-with the updated debug daemon (Metal GPU), producing 13 timed parts and 390 speaker-labeled
-paragraphs. The earlier CPU daemon took 266.24 s on the same MP4. The installed app was
-not replaced for this check; speaker identity across parts and transcript accuracy still
-require human review.
+with the updated debug daemon (Metal GPU) while still using five-minute parts. That
+timing is not a measurement of the later single-process raw-PCM path. The installed app was not
+replaced for this check; transcript accuracy still requires human review.
 If macOS denies access, the pill shows an **Open Files & Folders Settings** action; grant
 access, return to Finder, and invoke the service again. The app also reports completion or failure
 through macOS notifications when notification permission is available.

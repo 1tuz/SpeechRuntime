@@ -573,8 +573,8 @@
 "finder.diarization.unavailable" = "Speaker diarization is enabled, but its model or runtime is unavailable. Install Nemotron diarization in Settings and try again.";
 "finder.diarization.empty" = "No speaker turns were detected in this recording.";
 "finder.diarization.invalid" = "The diarization service returned invalid speaker timings.";
-"finder.diarization.limit" = "Could not determine a valid chunk size for speaker diarization.";
-"finder.diarization.skippedLongFile" = "Long recordings are processed in sequential chunks; speaker numbers apply only within each chunk.";
+"finder.diarization.limit" = "Speaker diarization supports recordings up to about two hours. Split this file into shorter parts.";
+"finder.diarization.skippedLongFile" = "File exceeds the diarization size limit: transcript saved without speaker separation.";
 "finder.diarization.speaker" = "Speaker %1$d: %2$@";
 "finder.diarization.chunk" = "Chunk %1$d [%2$@–%3$@]; speaker numbers apply only within this chunk";
 "finder.diarization.unknownSpeaker" = "Speaker unknown: %@";

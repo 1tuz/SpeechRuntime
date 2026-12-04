@@ -249,6 +249,26 @@ final class DiarizationAPITests: XCTestCase {
         XCTAssertTrue(message.contains("limit"), message)
     }
 
+    func testRawS16leRunsWavoWithoutJSON() async throws {
+        let binary = try stubWavo(turnsJSON:
+            #"{"turns":[{"speaker":1,"start_ms":0,"end_ms":40}]}"#)
+        let router = makeRouter(binary: binary, model: try presentModel())
+        let pcm = Data(repeating: 0, count: 32 * 40)
+        let response = await router.handle(HTTPRequest(
+            method: "POST", path: "/v1/audio/diarization", query: [:],
+            headers: [
+                "authorization": "Bearer test-token",
+                "x-sample-format": "s16le",
+                "x-sample-rate": "16000",
+                "x-channel-count": "1",
+            ],
+            body: pcm))
+        XCTAssertEqual(response.status, 200)
+        let payload = try json(response)
+        XCTAssertEqual((payload["turns"] as? [[String: Any]])?.count, 1)
+        XCTAssertEqual((payload["turns"] as? [[String: Any]])?.first?["speaker_id"] as? String, "remote:1")
+    }
+
     func testConcurrentNemotronRequestsAreSerializedOrRefusedNotCorrupted() async throws {
         let binary = try stubWavo(turnsJSON:
             #"{"turns":[{"speaker":1,"start_ms":400,"end_ms":800}]}"#, delaySeconds: 0.2)
