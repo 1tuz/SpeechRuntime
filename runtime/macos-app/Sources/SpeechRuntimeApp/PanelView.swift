@@ -58,7 +58,7 @@ struct RuntimePanel: View {
         }
         .frame(width: 356)
         .frame(maxHeight: max(300, (NSScreen.main?.visibleFrame.height ?? 800) - 48))
-        .background(reduceTransparency || !liquidGlassEnabled ? Color(nsColor: .windowBackgroundColor) : .clear)
+        .background(menuPopoverBackground)
         .runtimeMotionScope()
         .id(languageVersion)
         .onReceive(NotificationCenter.default.publisher(for: .appLanguageChanged)) { _ in languageVersion += 1 }
@@ -79,6 +79,25 @@ struct RuntimePanel: View {
             } else {
                 syncUpToDateResult()
             }
+        }
+    }
+
+    @ViewBuilder
+    private var menuPopoverBackground: some View {
+        if reduceTransparency || !liquidGlassEnabled {
+            Color(nsColor: .windowBackgroundColor)
+        } else {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .glassEffect(.regular, in: Rectangle())
+            } else {
+                RuntimeWindowMaterial()
+            }
+            #else
+            RuntimeWindowMaterial()
+            #endif
         }
     }
 

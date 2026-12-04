@@ -39,9 +39,9 @@ final class RuntimeSettingsWindowController: NSObject, NSWindowDelegate {
             model.diagnosticsVisibilityChanged(RuntimeSettingsTab.storedShowsMetrics)
             return
         }
-        let hosting = NSHostingController(rootView: RuntimeSettingsView(model: model, liveModel: liveModel) { [weak self] selected in
+        let hosting = NSHostingController(rootView: RuntimeSettingsView(model: model, liveModel: liveModel) { [weak self] showsMetrics in
             guard let self, self.window?.isVisible == true, self.window?.isMiniaturized == false else { return }
-            self.model?.diagnosticsVisibilityChanged(selected.showsMetrics)
+            self.model?.diagnosticsVisibilityChanged(showsMetrics)
         })
         let window = NSWindow(contentViewController: hosting)
         window.title = L("settings")
@@ -80,8 +80,11 @@ final class RuntimeSettingsWindowController: NSObject, NSWindowDelegate {
 @MainActor
 private struct RuntimeSettingsView: View {
     @ObservedObject var model: AppModel
-    @ObservedObject var liveModel: LiveTranscriptionModel
-    let onTabChanged: (RuntimeSettingsTab) -> Void
+    // Observed only inside the recognition tab so live audio meters do not rebuild
+    // every settings pane on each capture frame.
+    let liveModel: LiveTranscriptionModel
+    let onTabChanged: (Bool) -> Void
+    @State private var metricsTabActive = RuntimeSettingsTab.storedShowsMetrics
     @AppStorage(RuntimeSettingsTab.preferenceKey) private var selectedTab = RuntimeSettingsTab.general.rawValue
     @AppStorage("animationsEnabled") private var animationsEnabled = false
     @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = true
@@ -130,13 +133,17 @@ private struct RuntimeSettingsView: View {
         }
         .runtimeWindowBackground()
         .runtimeMotionScope()
+        .animation(nil, value: selectedTab)
         .id(languageVersion)
         .onAppear(perform: loadConnectionSettings)
         .onReceive(NotificationCenter.default.publisher(for: .appLanguageChanged)) { _ in languageVersion += 1 }
         .onChange(of: selectedTab, initial: true) { _, value in
             let tab = RuntimeSettingsTab(rawValue: value) ?? .general
             if value != tab.rawValue { selectedTab = tab.rawValue }
-            onTabChanged(tab)
+            let metrics = tab.showsMetrics
+            guard metrics != metricsTabActive else { return }
+            metricsTabActive = metrics
+            onTabChanged(metrics)
         }
     }
 
@@ -192,32 +199,12 @@ private struct RuntimeSettingsView: View {
     }
 
     private var recognition: some View {
-        Form {
-            Section(L("settings.group.audio")) {
-                Picker(L("live.mic-processing.title"), selection: $liveModel.micProcessing) {
-                    Text(L("live.mic-processing.none")).tag(MicrophoneProcessingMode.none)
-                    Text(L("live.mic-processing.apple")).tag(MicrophoneProcessingMode.appleVoice)
-                }
-                .help(L("live.mic-processing.note"))
-                Toggle(L("live.smart-turn.toggle"), isOn: $liveModel.smartTurnEnabled)
-                    .help(L("live.smart-turn.help"))
-            }.disabled(liveModel.isRecording || liveModel.isStarting || liveModel.isStopping)
-            Section(L("settings.group.text")) {
-                Toggle(L("finder.normalize.title"), isOn: $finderNormalize)
-                Text(L("finder.normalize.note")).font(.caption).foregroundStyle(.secondary)
-                Toggle(L("transcript.cleanup.title"), isOn: $transcriptCleanupEnabled)
-                    .disabled(!finderNormalize)
-                    .help(L("transcript.cleanup.help"))
-                Picker(L("transcript.paragraphPause.title"), selection: $transcriptParagraphPauseThresholdMs) {
-                    ForEach([1_000, 1_500, 2_000, 3_000], id: \.self) { milliseconds in
-                        Text(String(format: L("transcript.paragraphPause.seconds"), Double(milliseconds) / 1_000))
-                            .tag(milliseconds)
-                    }
-                }
-                Text(L("transcript.paragraphPause.note"))
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-        }.formStyle(.grouped)
+        RuntimeRecognitionSettingsView(
+            liveModel: liveModel,
+            finderNormalize: $finderNormalize,
+            transcriptCleanupEnabled: $transcriptCleanupEnabled,
+            transcriptParagraphPauseThresholdMs: $transcriptParagraphPauseThresholdMs
+        )
     }
 
     private var models: some View {
@@ -533,6 +520,43 @@ private struct RuntimeSettingsView: View {
         connectionProfiles = "{}"
         connectionError = nil
         connectionMessage = L("connection.resetReady")
+    }
+}
+
+@MainActor
+private struct RuntimeRecognitionSettingsView: View {
+    @ObservedObject var liveModel: LiveTranscriptionModel
+    @Binding var finderNormalize: Bool
+    @Binding var transcriptCleanupEnabled: Bool
+    @Binding var transcriptParagraphPauseThresholdMs: Int
+
+    var body: some View {
+        Form {
+            Section(L("settings.group.audio")) {
+                Picker(L("live.mic-processing.title"), selection: $liveModel.micProcessing) {
+                    Text(L("live.mic-processing.none")).tag(MicrophoneProcessingMode.none)
+                    Text(L("live.mic-processing.apple")).tag(MicrophoneProcessingMode.appleVoice)
+                }
+                .help(L("live.mic-processing.note"))
+                Toggle(L("live.smart-turn.toggle"), isOn: $liveModel.smartTurnEnabled)
+                    .help(L("live.smart-turn.help"))
+            }.disabled(liveModel.isRecording || liveModel.isStarting || liveModel.isStopping)
+            Section(L("settings.group.text")) {
+                Toggle(L("finder.normalize.title"), isOn: $finderNormalize)
+                Text(L("finder.normalize.note")).font(.caption).foregroundStyle(.secondary)
+                Toggle(L("transcript.cleanup.title"), isOn: $transcriptCleanupEnabled)
+                    .disabled(!finderNormalize)
+                    .help(L("transcript.cleanup.help"))
+                Picker(L("transcript.paragraphPause.title"), selection: $transcriptParagraphPauseThresholdMs) {
+                    ForEach([1_000, 1_500, 2_000, 3_000], id: \.self) { milliseconds in
+                        Text(String(format: L("transcript.paragraphPause.seconds"), Double(milliseconds) / 1_000))
+                            .tag(milliseconds)
+                    }
+                }
+                Text(L("transcript.paragraphPause.note"))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }.formStyle(.grouped)
     }
 }
 

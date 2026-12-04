@@ -349,9 +349,9 @@ final class AppModel: ObservableObject {
         monitor = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                if !self.busy { await self.refresh() }
                 let nanos: UInt64 = self.metricsVisible ? 2_000_000_000 : 10_000_000_000
                 do { try await Task.sleep(nanoseconds: nanos) } catch { return }
+                if !self.busy { await self.refresh() }
             }
         }
     }

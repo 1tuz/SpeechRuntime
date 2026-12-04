@@ -42,10 +42,19 @@ private struct RuntimeWindowBackgroundModifier: ViewModifier {
 
     @ViewBuilder
     private var windowGlass: some View {
-        // Titled NSWindows need a view that fills the content view.
-        // `Color.clear.glassEffect` sizes to an empty clear color, so the
-        // rest of the window stays transparent and reads as a black void.
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            GeometryReader { geometry in
+                Color.clear
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .glassEffect(.regular, in: Rectangle())
+            }
+        } else {
+            RuntimeWindowMaterial()
+        }
+        #else
         RuntimeWindowMaterial()
+        #endif
     }
 }
 
@@ -73,23 +82,14 @@ private struct RuntimePanelBackgroundModifier: ViewModifier {
 
     @ViewBuilder
     private func panelGlass(_ content: Content, shape: RoundedRectangle) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: shape)
-        } else {
-            content.background {
-                RuntimeWindowMaterial()
-                    .ignoresSafeArea()
-                    .clipShape(shape)
-            }
-        }
-        #else
+        // Borderless panels sit on a clear NSWindow. `glassEffect` on the content
+        // leaves rectangular halos in the rounded corners; clipped vibrancy matches
+        // the window mask without outlines (dictation panel, pre-26 Finder pill path).
         content.background {
             RuntimeWindowMaterial()
                 .ignoresSafeArea()
                 .clipShape(shape)
         }
-        #endif
     }
 }
 
