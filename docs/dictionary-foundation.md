@@ -48,6 +48,12 @@ validated before use. File saving does not write recordings, models, or caches.
 Deletion of the dictionary disables its rules until a file is created again.
 The last-valid copy is in memory only; it is not a hidden permanent backup.
 
+On first launch the macOS app copies `BundledDictionary.json` from the app bundle
+into Application Support when `dictionary.json` is missing. Existing files are never
+overwritten. The bundled list is the maintainer IT-term seed (hundreds of entries for
+Russian speech with Latin product names); users can edit or replace it like any other
+dictionary file.
+
 ## Offline command-line access
 
 The `sr dictionary` commands use the same `DictionaryStore` and default JSON file

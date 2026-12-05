@@ -2,6 +2,7 @@
 import AppKit
 import Combine
 import KeyboardShortcuts
+import SpeechTextTools
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -66,6 +67,13 @@ struct SpeechRuntimeApplication {
             exit(1)
         }
         _ = probe
+        guard let bundledDictionary = resources.url(forResource: "BundledDictionary", withExtension: "json"),
+              let bundledData = try? Data(contentsOf: bundledDictionary),
+              let bundledDocument = try? JSONDecoder().decode(DictionaryDocument.self, from: bundledData),
+              (try? bundledDocument.validate()) != nil else {
+            fputs("Packaged default dictionary is invalid or missing.\n", stderr)
+            exit(1)
+        }
         print("Packaged resources OK.")
         exit(0)
     }

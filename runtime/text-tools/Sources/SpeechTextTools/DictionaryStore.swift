@@ -48,7 +48,18 @@ public actor DictionaryStore {
         return try withLock { try write(document, expected: expected) }
     }
 
-    private func write(_ document: DictionaryDocument, expected: Data?) throws -> DictionarySnapshot {
+    /// Writes `document` only when the dictionary file is absent. Returns whether it was installed.
+    /// Unlike `save`, preserves `revision` and does not increment it.
+    public func installIfMissing(_ document: DictionaryDocument) throws -> Bool {
+        try document.validate()
+        return try withLock {
+            guard try readCurrent() == nil else { return false }
+            _ = try write(document, expected: nil, bumpRevision: false)
+            return true
+        }
+    }
+
+    private func write(_ document: DictionaryDocument, expected: Data?, bumpRevision: Bool = true) throws -> DictionarySnapshot {
         let current = try readCurrent()
         guard current == expected else { throw DictionaryError.changed }
         if let current {
@@ -56,9 +67,11 @@ public actor DictionaryStore {
             catch { throw DictionaryError.invalid("refusing to overwrite an invalid dictionary") }
         }
         var saved = document
-        let currentRevision = try current.map { try JSONDecoder().decode(DictionaryDocument.self, from: $0).revision } ?? document.revision
-        guard max(currentRevision, document.revision) < Int.max else { throw DictionaryError.invalid("revision limit reached") }
-        saved.revision = max(currentRevision, document.revision) + 1
+        if bumpRevision {
+            let currentRevision = try current.map { try JSONDecoder().decode(DictionaryDocument.self, from: $0).revision } ?? document.revision
+            guard max(currentRevision, document.revision) < Int.max else { throw DictionaryError.invalid("revision limit reached") }
+            saved.revision = max(currentRevision, document.revision) + 1
+        }
         try saved.validate()
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(saved)

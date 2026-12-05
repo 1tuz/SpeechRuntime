@@ -264,6 +264,22 @@ final class TextToolsTests: XCTestCase {
         }
     }
 
+    func testInstallIfMissingWritesOnceAndPreservesRevision() async throws {
+        let (directory, url) = try temporaryURL()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = DictionaryStore(url: url)
+        let seed = DictionaryDocument(revision: 66, entries: [
+            .init(id: "helm", canonical: "Helm", aliases: ["хельм"]),
+        ])
+        let installed = try await store.installIfMissing(seed)
+        XCTAssertTrue(installed)
+        let snapshot = try await store.load()
+        XCTAssertEqual(snapshot.document.revision, 66)
+        XCTAssertEqual(snapshot.document.entries, seed.entries)
+        let secondInstall = try await store.installIfMissing(seed)
+        XCTAssertFalse(secondInstall)
+    }
+
     func testSaveRefusesSymlinkWithoutOverwritingTarget() async throws {
         let (directory, url) = try temporaryURL()
         defer { try? FileManager.default.removeItem(at: directory) }

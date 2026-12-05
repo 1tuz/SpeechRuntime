@@ -104,8 +104,9 @@ final class AppModel: ObservableObject {
         refreshLogin()
         beginMonitoring()
         autoUpdateCheck()
-        CommunityDictionaryService.shared.start()
         Task {
+            await BundledDictionary.installDefaultIfNeeded()
+            CommunityDictionaryService.shared.start()
             await refresh()
             if desiredEnabled && !running { enable() }
         }

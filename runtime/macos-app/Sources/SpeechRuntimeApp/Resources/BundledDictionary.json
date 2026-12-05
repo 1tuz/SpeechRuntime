@@ -1,0 +1,4354 @@
+{
+  "entries" : [
+    {
+      "aliases" : [
+        "хельм",
+        "хелм"
+      ],
+      "canonical" : "Helm",
+      "enabled" : true,
+      "id" : "helm",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "губернетис",
+        "кубернетис",
+        "кубернетес",
+        "кубер"
+      ],
+      "canonical" : "Kubernetes",
+      "enabled" : true,
+      "id" : "kubernetes",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "кубектл",
+        "куб контрол"
+      ],
+      "canonical" : "kubectl",
+      "enabled" : true,
+      "id" : "kubectl",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Тираформ",
+        "терраформ"
+      ],
+      "canonical" : "Terraform",
+      "enabled" : true,
+      "id" : "48E2C839-0DC0-4FBE-B127-6E90DC60BD25",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Ансибл"
+      ],
+      "canonical" : "Ansible",
+      "enabled" : true,
+      "id" : "14247F6F-6832-4D3C-ABE3-E1706CC7A4EF",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Селфхостед"
+      ],
+      "canonical" : "Self-hosted",
+      "enabled" : true,
+      "id" : "7DE4D26F-3D2D-4C96-AC95-7B684F260351",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Кавка",
+        "кафка"
+      ],
+      "canonical" : "Kafka",
+      "enabled" : true,
+      "id" : "1F23FEA7-7EE9-4DD9-9C37-24504B5EB279",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Ридонли"
+      ],
+      "canonical" : "Read-only",
+      "enabled" : true,
+      "id" : "0F4842E7-5CAD-48A0-9993-6423A584827B",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Докер"
+      ],
+      "canonical" : "Docker",
+      "enabled" : true,
+      "id" : "7648E6F8-1137-4948-A591-C7558F1DF47D",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Анти Айдол",
+        "Анти Айдл"
+      ],
+      "canonical" : "anti-idle",
+      "enabled" : true,
+      "id" : "DF5F2FF4-BA99-417D-B8B0-1A22602BA1A0",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Айдл",
+        "Айдол"
+      ],
+      "canonical" : "idle",
+      "enabled" : true,
+      "id" : "507FBE61-5D72-45B1-B562-68671B4DDF81",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Демонсет",
+        "Де мансет",
+        "Демансет",
+        "Демон Сет"
+      ],
+      "canonical" : "DaemonSet",
+      "enabled" : true,
+      "id" : "03948F5E-64DD-4511-926E-EA3CEA6531D9",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Ингресс",
+        "Ингрес"
+      ],
+      "canonical" : "Ingress",
+      "enabled" : true,
+      "id" : "B99DAC91-96B8-4E76-A931-99B180876DC9",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Энджинс",
+        "Энджинкс",
+        "нжинкс"
+      ],
+      "canonical" : "Nginx",
+      "enabled" : true,
+      "id" : "B52BB2F5-15D5-40E7-B21B-B2F54E213DD2",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Ха-прокси",
+        "Хапрокси",
+        "ха прокси"
+      ],
+      "canonical" : "HAProxy",
+      "enabled" : true,
+      "id" : "24702661-A2CD-4063-80A1-12389A7869B1",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Stat fool set",
+        "Statfolset",
+        "Statful set",
+        "Statfool set",
+        "Stat fullset",
+        "Stat ful-set",
+        "StatfullSet",
+        "стейт фулсет"
+      ],
+      "canonical" : "StatefulSet",
+      "enabled" : true,
+      "id" : "97D644C8-3906-434D-96A0-A721EBD6B9E8",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Qublet"
+      ],
+      "canonical" : "Kubelet",
+      "enabled" : true,
+      "id" : "37F93CD4-C01B-44A5-A0F3-C16029A74632",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Qube Proxy"
+      ],
+      "canonical" : "kube-proxy",
+      "enabled" : true,
+      "id" : "D2234CF1-6C5C-45F8-AEB9-E2CB079BA991",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Лотансер",
+        "Load Balancer",
+        "Лод Балансер",
+        "Лот баллансер",
+        "Лорт Balancer"
+      ],
+      "canonical" : "LoadBalancer",
+      "enabled" : true,
+      "id" : "EBD6F478-C758-4368-960C-3D5DB8EC2A2E",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Корт ДНС",
+        "Корден",
+        "Орт-ДНС",
+        "Кор ДНС",
+        "кордиэнэс"
+      ],
+      "canonical" : "CoreDNS",
+      "enabled" : true,
+      "id" : "A3662C3C-4523-4851-B85F-E5C045CC310F",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Постгресс QL",
+        "постгрес",
+        "постгресс",
+        "постгрес кью эл",
+        "постгрескьюэль"
+      ],
+      "canonical" : "PostgreSQL",
+      "enabled" : true,
+      "id" : "FF7B4F7C-7A6E-424F-8C13-9E92D5BF6098",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Прометеус",
+        "Прометеос",
+        "Прометраус",
+        "пометеус",
+        "пометтеос",
+        "прометей"
+      ],
+      "canonical" : "Prometheus",
+      "enabled" : true,
+      "id" : "prometheus",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Виктория Метрикс",
+        "Victoria Metrix",
+        "VictoryMetrix",
+        "Vectoria Metrics",
+        "викторияметрикс"
+      ],
+      "canonical" : "VictoriaMetrics",
+      "enabled" : true,
+      "id" : "victoriametrics",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "кликхаус",
+        "клик хаус",
+        "Click House"
+      ],
+      "canonical" : "ClickHouse",
+      "enabled" : true,
+      "id" : "clickhouse",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Эластик Серч",
+        "эластик",
+        "эластиксерч"
+      ],
+      "canonical" : "Elasticsearch",
+      "enabled" : true,
+      "id" : "elasticsearch",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "дэкхаус",
+        "декхаус",
+        "дек хаос"
+      ],
+      "canonical" : "Deckhouse",
+      "enabled" : true,
+      "id" : "deckhouse",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Латен Крипт",
+        "Let Encrypt",
+        "LethenCrypt"
+      ],
+      "canonical" : "Let's Encrypt",
+      "enabled" : true,
+      "id" : "lets-encrypt",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Ping-экспортер",
+        "Пинга-экспартер"
+      ],
+      "canonical" : "ping_exporter",
+      "enabled" : true,
+      "id" : "ping-exporter",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "деплоймент"
+      ],
+      "canonical" : "Deployment",
+      "enabled" : true,
+      "id" : "deployment",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "kubectl гет подс"
+      ],
+      "canonical" : "kubectl get pods",
+      "enabled" : true,
+      "id" : "kubectl-get-pods",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "подман"
+      ],
+      "canonical" : "Podman",
+      "enabled" : true,
+      "id" : "seed-podman",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "истио"
+      ],
+      "canonical" : "Istio",
+      "enabled" : true,
+      "id" : "seed-istio",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "линкерд"
+      ],
+      "canonical" : "Linkerd",
+      "enabled" : true,
+      "id" : "seed-linkerd",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "энвой"
+      ],
+      "canonical" : "Envoy",
+      "enabled" : true,
+      "id" : "seed-envoy",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "трафик"
+      ],
+      "canonical" : "Traefik",
+      "enabled" : true,
+      "id" : "seed-traefik",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "майэскьюэль",
+        "мускул",
+        "май эс кью эл"
+      ],
+      "canonical" : "MySQL",
+      "enabled" : true,
+      "id" : "seed-mysql",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "мариадиби",
+        "мария дб"
+      ],
+      "canonical" : "MariaDB",
+      "enabled" : true,
+      "id" : "seed-mariadb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "монгодиби",
+        "монга",
+        "монго дб"
+      ],
+      "canonical" : "MongoDB",
+      "enabled" : true,
+      "id" : "seed-mongodb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "редис",
+        "рэйдис"
+      ],
+      "canonical" : "Redis",
+      "enabled" : true,
+      "id" : "seed-redis",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "мемкешт"
+      ],
+      "canonical" : "Memcached",
+      "enabled" : true,
+      "id" : "seed-memcached",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "рэббит",
+        "рэббит эм кью"
+      ],
+      "canonical" : "RabbitMQ",
+      "enabled" : true,
+      "id" : "seed-rabbitmq",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "кассандра"
+      ],
+      "canonical" : "Cassandra",
+      "enabled" : true,
+      "id" : "seed-cassandra",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "опенсерч",
+        "оупен серч"
+      ],
+      "canonical" : "OpenSearch",
+      "enabled" : true,
+      "id" : "seed-opensearch",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "графана"
+      ],
+      "canonical" : "Grafana",
+      "enabled" : true,
+      "id" : "seed-grafana",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "локи"
+      ],
+      "canonical" : "Loki",
+      "enabled" : true,
+      "id" : "seed-loki",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "темпо"
+      ],
+      "canonical" : "Tempo",
+      "enabled" : true,
+      "id" : "seed-tempo",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "егер",
+        "йегер"
+      ],
+      "canonical" : "Jaeger",
+      "enabled" : true,
+      "id" : "seed-jaeger",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "зипкин"
+      ],
+      "canonical" : "Zipkin",
+      "enabled" : true,
+      "id" : "seed-zipkin",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "дженкинс"
+      ],
+      "canonical" : "Jenkins",
+      "enabled" : true,
+      "id" : "seed-jenkins",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "гитлаб"
+      ],
+      "canonical" : "GitLab",
+      "enabled" : true,
+      "id" : "seed-gitlab",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "гитхаб"
+      ],
+      "canonical" : "GitHub",
+      "enabled" : true,
+      "id" : "seed-github",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пулуми"
+      ],
+      "canonical" : "Pulumi",
+      "enabled" : true,
+      "id" : "seed-pulumi",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "волт"
+      ],
+      "canonical" : "Vault",
+      "enabled" : true,
+      "id" : "seed-vault",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "консул"
+      ],
+      "canonical" : "Consul",
+      "enabled" : true,
+      "id" : "seed-consul",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "етсиди",
+        "этсиди",
+        "эт си ди"
+      ],
+      "canonical" : "etcd",
+      "enabled" : true,
+      "id" : "seed-etcd",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "минио"
+      ],
+      "canonical" : "MinIO",
+      "enabled" : true,
+      "id" : "seed-minio",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Ceph",
+      "enabled" : true,
+      "id" : "seed-ceph",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "NFS",
+      "enabled" : true,
+      "id" : "seed-nfs",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эс три"
+      ],
+      "canonical" : "S3",
+      "enabled" : true,
+      "id" : "seed-s3",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джи ар пи си"
+      ],
+      "canonical" : "gRPC",
+      "enabled" : true,
+      "id" : "seed-grpc",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "рест"
+      ],
+      "canonical" : "REST",
+      "enabled" : true,
+      "id" : "seed-rest",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "графкьюэль"
+      ],
+      "canonical" : "GraphQL",
+      "enabled" : true,
+      "id" : "seed-graphql",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "вебсокет"
+      ],
+      "canonical" : "WebSocket",
+      "enabled" : true,
+      "id" : "seed-websocket",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "о аут",
+        "оаут"
+      ],
+      "canonical" : "OAuth",
+      "enabled" : true,
+      "id" : "seed-oauth",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ойдиси"
+      ],
+      "canonical" : "OIDC",
+      "enabled" : true,
+      "id" : "seed-oidc",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джот",
+        "джей даблъю ти"
+      ],
+      "canonical" : "JWT",
+      "enabled" : true,
+      "id" : "seed-jwt",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эм ти эл эс"
+      ],
+      "canonical" : "mTLS",
+      "enabled" : true,
+      "id" : "seed-mtls",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эйрфлоу"
+      ],
+      "canonical" : "Airflow",
+      "enabled" : true,
+      "id" : "seed-airflow",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "спарк"
+      ],
+      "canonical" : "Spark",
+      "enabled" : true,
+      "id" : "seed-spark",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "флинк"
+      ],
+      "canonical" : "Flink",
+      "enabled" : true,
+      "id" : "seed-flink",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "дибити"
+      ],
+      "canonical" : "dbt",
+      "enabled" : true,
+      "id" : "seed-dbt",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "суперсет"
+      ],
+      "canonical" : "Superset",
+      "enabled" : true,
+      "id" : "seed-superset",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "кейклок"
+      ],
+      "canonical" : "Keycloak",
+      "enabled" : true,
+      "id" : "seed-keycloak",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "харбор"
+      ],
+      "canonical" : "Harbor",
+      "enabled" : true,
+      "id" : "seed-harbor",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "нексус"
+      ],
+      "canonical" : "Nexus",
+      "enabled" : true,
+      "id" : "seed-nexus",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "артифактори"
+      ],
+      "canonical" : "Artifactory",
+      "enabled" : true,
+      "id" : "seed-artifactory",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "сонаркуб"
+      ],
+      "canonical" : "SonarQube",
+      "enabled" : true,
+      "id" : "seed-sonarqube",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "сентри"
+      ],
+      "canonical" : "Sentry",
+      "enabled" : true,
+      "id" : "seed-sentry",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "кибана"
+      ],
+      "canonical" : "Kibana",
+      "enabled" : true,
+      "id" : "seed-kibana",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "логстэш"
+      ],
+      "canonical" : "Logstash",
+      "enabled" : true,
+      "id" : "seed-logstash",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "флюентди"
+      ],
+      "canonical" : "Fluentd",
+      "enabled" : true,
+      "id" : "seed-fluentd",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "флюент бит"
+      ],
+      "canonical" : "Fluent Bit",
+      "enabled" : true,
+      "id" : "seed-fluent-bit",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "вектор"
+      ],
+      "canonical" : "Vector",
+      "enabled" : true,
+      "id" : "seed-vector",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "телеграф"
+      ],
+      "canonical" : "Telegraf",
+      "enabled" : true,
+      "id" : "seed-telegraf",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "заббикс"
+      ],
+      "canonical" : "Zabbix",
+      "enabled" : true,
+      "id" : "seed-zabbix",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "наджиос"
+      ],
+      "canonical" : "Nagios",
+      "enabled" : true,
+      "id" : "seed-nagios",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пейджердьюти"
+      ],
+      "canonical" : "PagerDuty",
+      "enabled" : true,
+      "id" : "seed-pagerduty",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "опсджини"
+      ],
+      "canonical" : "Opsgenie",
+      "enabled" : true,
+      "id" : "seed-opsgenie",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "арго си ди",
+        "аргосиди"
+      ],
+      "canonical" : "Argo CD",
+      "enabled" : true,
+      "id" : "seed-argo-cd",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "арго воркфлоуз"
+      ],
+      "canonical" : "Argo Workflows",
+      "enabled" : true,
+      "id" : "seed-argo-workflows",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "флакс"
+      ],
+      "canonical" : "Flux",
+      "enabled" : true,
+      "id" : "seed-flux",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "кастомайз"
+      ],
+      "canonical" : "Kustomize",
+      "enabled" : true,
+      "id" : "seed-kustomize",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "хелмфайл"
+      ],
+      "canonical" : "Helmfile",
+      "enabled" : true,
+      "id" : "seed-helmfile",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "кейнайнс"
+      ],
+      "canonical" : "k9s",
+      "enabled" : true,
+      "id" : "seed-k9s",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ленс"
+      ],
+      "canonical" : "Lens",
+      "enabled" : true,
+      "id" : "seed-lens",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ранчер"
+      ],
+      "canonical" : "Rancher",
+      "enabled" : true,
+      "id" : "seed-rancher",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "опеншифт",
+        "оупен шифт"
+      ],
+      "canonical" : "OpenShift",
+      "enabled" : true,
+      "id" : "seed-openshift",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "номад"
+      ],
+      "canonical" : "Nomad",
+      "enabled" : true,
+      "id" : "seed-nomad",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "вагрант"
+      ],
+      "canonical" : "Vagrant",
+      "enabled" : true,
+      "id" : "seed-vagrant",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пакер"
+      ],
+      "canonical" : "Packer",
+      "enabled" : true,
+      "id" : "seed-packer",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "билда"
+      ],
+      "canonical" : "Buildah",
+      "enabled" : true,
+      "id" : "seed-buildah",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "скопео"
+      ],
+      "canonical" : "Skopeo",
+      "enabled" : true,
+      "id" : "seed-skopeo",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "контейнерди",
+        "контейнерд"
+      ],
+      "canonical" : "containerd",
+      "enabled" : true,
+      "id" : "seed-containerd",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "си ар ай о"
+      ],
+      "canonical" : "CRI-O",
+      "enabled" : true,
+      "id" : "seed-cri-o",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ранси"
+      ],
+      "canonical" : "runc",
+      "enabled" : true,
+      "id" : "seed-runc",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "калико"
+      ],
+      "canonical" : "Calico",
+      "enabled" : true,
+      "id" : "seed-calico",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "силиум"
+      ],
+      "canonical" : "Cilium",
+      "enabled" : true,
+      "id" : "seed-cilium",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "фланел"
+      ],
+      "canonical" : "Flannel",
+      "enabled" : true,
+      "id" : "seed-flannel",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "метал эл би"
+      ],
+      "canonical" : "MetalLB",
+      "enabled" : true,
+      "id" : "seed-metallb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "серт менеджер"
+      ],
+      "canonical" : "cert-manager",
+      "enabled" : true,
+      "id" : "seed-cert-manager",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "экстернал диэнэс"
+      ],
+      "canonical" : "external-dns",
+      "enabled" : true,
+      "id" : "seed-external-dns",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "кеда"
+      ],
+      "canonical" : "KEDA",
+      "enabled" : true,
+      "id" : "seed-keda",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "кейнатив"
+      ],
+      "canonical" : "Knative",
+      "enabled" : true,
+      "id" : "seed-knative",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "тектон"
+      ],
+      "canonical" : "Tekton",
+      "enabled" : true,
+      "id" : "seed-tekton",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "кроссплейн"
+      ],
+      "canonical" : "Crossplane",
+      "enabled" : true,
+      "id" : "seed-crossplane",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "велеро"
+      ],
+      "canonical" : "Velero",
+      "enabled" : true,
+      "id" : "seed-velero",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "танос"
+      ],
+      "canonical" : "Thanos",
+      "enabled" : true,
+      "id" : "seed-thanos",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "мимир"
+      ],
+      "canonical" : "Mimir",
+      "enabled" : true,
+      "id" : "seed-mimir",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пайроскоп"
+      ],
+      "canonical" : "Pyroscope",
+      "enabled" : true,
+      "id" : "seed-pyroscope",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "опентелеметри",
+        "оупен телеметри"
+      ],
+      "canonical" : "OpenTelemetry",
+      "enabled" : true,
+      "id" : "seed-opentelemetry",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "датадог"
+      ],
+      "canonical" : "Datadog",
+      "enabled" : true,
+      "id" : "seed-datadog",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ньюрелик"
+      ],
+      "canonical" : "New Relic",
+      "enabled" : true,
+      "id" : "seed-new-relic",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "спланк"
+      ],
+      "canonical" : "Splunk",
+      "enabled" : true,
+      "id" : "seed-splunk",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "клаудвотч"
+      ],
+      "canonical" : "CloudWatch",
+      "enabled" : true,
+      "id" : "seed-cloudwatch",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "клаудфронт"
+      ],
+      "canonical" : "CloudFront",
+      "enabled" : true,
+      "id" : "seed-cloudfront",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "лямбда"
+      ],
+      "canonical" : "Lambda",
+      "enabled" : true,
+      "id" : "seed-lambda",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "иси ту"
+      ],
+      "canonical" : "EC2",
+      "enabled" : true,
+      "id" : "seed-ec2",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "икейэс"
+      ],
+      "canonical" : "EKS",
+      "enabled" : true,
+      "id" : "seed-eks",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джикейи"
+      ],
+      "canonical" : "GKE",
+      "enabled" : true,
+      "id" : "seed-gke",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эйкейэс"
+      ],
+      "canonical" : "AKS",
+      "enabled" : true,
+      "id" : "seed-aks",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "роут пятьдесят три"
+      ],
+      "canonical" : "Route 53",
+      "enabled" : true,
+      "id" : "seed-route-53",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "айэм"
+      ],
+      "canonical" : "IAM",
+      "enabled" : true,
+      "id" : "seed-iam",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "кейэмэс"
+      ],
+      "canonical" : "KMS",
+      "enabled" : true,
+      "id" : "seed-kms",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "клаудфлер"
+      ],
+      "canonical" : "Cloudflare",
+      "enabled" : true,
+      "id" : "seed-cloudflare",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "акамай"
+      ],
+      "canonical" : "Akamai",
+      "enabled" : true,
+      "id" : "seed-akamai",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "варниш"
+      ],
+      "canonical" : "Varnish",
+      "enabled" : true,
+      "id" : "seed-varnish",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пайтон",
+        "питон"
+      ],
+      "canonical" : "Python",
+      "enabled" : true,
+      "id" : "seed-python",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "голанг"
+      ],
+      "canonical" : "Go",
+      "enabled" : true,
+      "id" : "seed-go",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "раст"
+      ],
+      "canonical" : "Rust",
+      "enabled" : true,
+      "id" : "seed-rust",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джава"
+      ],
+      "canonical" : "Java",
+      "enabled" : true,
+      "id" : "seed-java",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "котлин"
+      ],
+      "canonical" : "Kotlin",
+      "enabled" : true,
+      "id" : "seed-kotlin",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "свифт"
+      ],
+      "canonical" : "Swift",
+      "enabled" : true,
+      "id" : "seed-swift",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "тайпскрипт"
+      ],
+      "canonical" : "TypeScript",
+      "enabled" : true,
+      "id" : "seed-typescript",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джаваскрипт",
+        "джавоскрипт"
+      ],
+      "canonical" : "JavaScript",
+      "enabled" : true,
+      "id" : "seed-javascript",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ноуджейэс",
+        "нода",
+        "нод джей эс",
+        "ноуд джей эс"
+      ],
+      "canonical" : "Node.js",
+      "enabled" : true,
+      "id" : "seed-node-js",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "энпиэм",
+        "эн пи эм"
+      ],
+      "canonical" : "npm",
+      "enabled" : true,
+      "id" : "seed-npm",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "yarn",
+      "enabled" : true,
+      "id" : "seed-yarn",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пиэнпиэм",
+        "пи эн пи эм"
+      ],
+      "canonical" : "pnpm",
+      "enabled" : true,
+      "id" : "seed-pnpm",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "поэтри"
+      ],
+      "canonical" : "poetry",
+      "enabled" : true,
+      "id" : "seed-poetry",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ю ви"
+      ],
+      "canonical" : "uv",
+      "enabled" : true,
+      "id" : "seed-uv",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "карго"
+      ],
+      "canonical" : "cargo",
+      "enabled" : true,
+      "id" : "seed-cargo",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "грейдл",
+        "грэдл"
+      ],
+      "canonical" : "Gradle",
+      "enabled" : true,
+      "id" : "seed-gradle",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "мейвен",
+        "мавен"
+      ],
+      "canonical" : "Maven",
+      "enabled" : true,
+      "id" : "seed-maven",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "базел"
+      ],
+      "canonical" : "Bazel",
+      "enabled" : true,
+      "id" : "seed-bazel",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "симейк"
+      ],
+      "canonical" : "CMake",
+      "enabled" : true,
+      "id" : "seed-cmake",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ниндзя"
+      ],
+      "canonical" : "Ninja",
+      "enabled" : true,
+      "id" : "seed-ninja",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "вебпак"
+      ],
+      "canonical" : "Webpack",
+      "enabled" : true,
+      "id" : "seed-webpack",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Vite",
+      "enabled" : true,
+      "id" : "seed-vite",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эсбилд"
+      ],
+      "canonical" : "esbuild",
+      "enabled" : true,
+      "id" : "seed-esbuild",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "бабел",
+        "бабель"
+      ],
+      "canonical" : "Babel",
+      "enabled" : true,
+      "id" : "seed-babel",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эслинт",
+        "эс линт"
+      ],
+      "canonical" : "ESLint",
+      "enabled" : true,
+      "id" : "seed-eslint",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "преттиер"
+      ],
+      "canonical" : "Prettier",
+      "enabled" : true,
+      "id" : "seed-prettier",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Ruff",
+      "enabled" : true,
+      "id" : "seed-ruff",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пайтест"
+      ],
+      "canonical" : "pytest",
+      "enabled" : true,
+      "id" : "seed-pytest",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "юнит",
+        "джей юнит"
+      ],
+      "canonical" : "JUnit",
+      "enabled" : true,
+      "id" : "seed-junit",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "тестконтейнерс"
+      ],
+      "canonical" : "Testcontainers",
+      "enabled" : true,
+      "id" : "seed-testcontainers",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "селениум"
+      ],
+      "canonical" : "Selenium",
+      "enabled" : true,
+      "id" : "seed-selenium",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "плейрайт"
+      ],
+      "canonical" : "Playwright",
+      "enabled" : true,
+      "id" : "seed-playwright",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "сайпресс"
+      ],
+      "canonical" : "Cypress",
+      "enabled" : true,
+      "id" : "seed-cypress",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джейметр"
+      ],
+      "canonical" : "JMeter",
+      "enabled" : true,
+      "id" : "seed-jmeter",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "локуст"
+      ],
+      "canonical" : "Locust",
+      "enabled" : true,
+      "id" : "seed-locust",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "гатлинг"
+      ],
+      "canonical" : "Gatling",
+      "enabled" : true,
+      "id" : "seed-gatling",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ка восемь эс",
+        "кубс"
+      ],
+      "canonical" : "k8s",
+      "enabled" : true,
+      "id" : "seed-k8s",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "си ай"
+      ],
+      "canonical" : "CI",
+      "enabled" : true,
+      "id" : "seed-ci",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "си ди"
+      ],
+      "canonical" : "CD",
+      "enabled" : true,
+      "id" : "seed-cd",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "си ай си ди"
+      ],
+      "canonical" : "CI\/CD",
+      "enabled" : true,
+      "id" : "seed-ci-cd",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эс ар и"
+      ],
+      "canonical" : "SRE",
+      "enabled" : true,
+      "id" : "seed-sre",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эс эл эй"
+      ],
+      "canonical" : "SLA",
+      "enabled" : true,
+      "id" : "seed-sla",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эс эл о"
+      ],
+      "canonical" : "SLO",
+      "enabled" : true,
+      "id" : "seed-slo",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эс эл ай"
+      ],
+      "canonical" : "SLI",
+      "enabled" : true,
+      "id" : "seed-sli",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эр пи эс"
+      ],
+      "canonical" : "RPS",
+      "enabled" : true,
+      "id" : "seed-rps",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "кью пи эс"
+      ],
+      "canonical" : "QPS",
+      "enabled" : true,
+      "id" : "seed-qps",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пи пятьдесят"
+      ],
+      "canonical" : "p50",
+      "enabled" : true,
+      "id" : "seed-p50",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пи девяносто пять"
+      ],
+      "canonical" : "p95",
+      "enabled" : true,
+      "id" : "seed-p95",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пи девяносто девять"
+      ],
+      "canonical" : "p99",
+      "enabled" : true,
+      "id" : "seed-p99",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "аут оф мемори"
+      ],
+      "canonical" : "OOM",
+      "enabled" : true,
+      "id" : "seed-oom",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пи ви си"
+      ],
+      "canonical" : "PVC",
+      "enabled" : true,
+      "id" : "seed-pvc",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пи ви"
+      ],
+      "canonical" : "PV",
+      "enabled" : true,
+      "id" : "seed-pv",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "си ар ди"
+      ],
+      "canonical" : "CRD",
+      "enabled" : true,
+      "id" : "seed-crd",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ар бак",
+        "эрбак"
+      ],
+      "canonical" : "RBAC",
+      "enabled" : true,
+      "id" : "seed-rbac",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эйч пи эй"
+      ],
+      "canonical" : "HPA",
+      "enabled" : true,
+      "id" : "seed-hpa",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ви пи эй"
+      ],
+      "canonical" : "VPA",
+      "enabled" : true,
+      "id" : "seed-vpa",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "дэ эн эс"
+      ],
+      "canonical" : "DNS",
+      "enabled" : true,
+      "id" : "seed-dns",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ти эл эс"
+      ],
+      "canonical" : "TLS",
+      "enabled" : true,
+      "id" : "seed-tls",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "SSL",
+      "enabled" : true,
+      "id" : "seed-ssl",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эйчтитипи"
+      ],
+      "canonical" : "HTTP",
+      "enabled" : true,
+      "id" : "seed-http",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эйчтитипис"
+      ],
+      "canonical" : "HTTPS",
+      "enabled" : true,
+      "id" : "seed-https",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ти си пи"
+      ],
+      "canonical" : "TCP",
+      "enabled" : true,
+      "id" : "seed-tcp",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "юдипи"
+      ],
+      "canonical" : "UDP",
+      "enabled" : true,
+      "id" : "seed-udp",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "сайдер",
+        "сида"
+      ],
+      "canonical" : "CIDR",
+      "enabled" : true,
+      "id" : "seed-cidr",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ви пи эн"
+      ],
+      "canonical" : "VPN",
+      "enabled" : true,
+      "id" : "seed-vpn",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "си пи ю"
+      ],
+      "canonical" : "CPU",
+      "enabled" : true,
+      "id" : "seed-cpu",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джи пи ю"
+      ],
+      "canonical" : "GPU",
+      "enabled" : true,
+      "id" : "seed-gpu",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "RAM",
+      "enabled" : true,
+      "id" : "seed-ram",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "SSD",
+      "enabled" : true,
+      "id" : "seed-ssd",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "HDD",
+      "enabled" : true,
+      "id" : "seed-hdd",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эсдикей"
+      ],
+      "canonical" : "SDK",
+      "enabled" : true,
+      "id" : "seed-sdk",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "сиэлай"
+      ],
+      "canonical" : "CLI",
+      "enabled" : true,
+      "id" : "seed-cli",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "UI",
+      "enabled" : true,
+      "id" : "seed-ui",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "юикс"
+      ],
+      "canonical" : "UX",
+      "enabled" : true,
+      "id" : "seed-ux",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "итэл"
+      ],
+      "canonical" : "ETL",
+      "enabled" : true,
+      "id" : "seed-etl",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "илти"
+      ],
+      "canonical" : "ELT",
+      "enabled" : true,
+      "id" : "seed-elt",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "дидаблъюэйч"
+      ],
+      "canonical" : "DWH",
+      "enabled" : true,
+      "id" : "seed-dwh",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "оэлтипи"
+      ],
+      "canonical" : "OLTP",
+      "enabled" : true,
+      "id" : "seed-oltp",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "оулап"
+      ],
+      "canonical" : "OLAP",
+      "enabled" : true,
+      "id" : "seed-olap",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "асид"
+      ],
+      "canonical" : "ACID",
+      "enabled" : true,
+      "id" : "seed-acid",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "CAP",
+      "enabled" : true,
+      "id" : "seed-cap",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эмтитиар"
+      ],
+      "canonical" : "MTTR",
+      "enabled" : true,
+      "id" : "seed-mttr",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эмтибиэф"
+      ],
+      "canonical" : "MTBF",
+      "enabled" : true,
+      "id" : "seed-mtbf",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эртио"
+      ],
+      "canonical" : "RTO",
+      "enabled" : true,
+      "id" : "seed-rto",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эрпио"
+      ],
+      "canonical" : "RPO",
+      "enabled" : true,
+      "id" : "seed-rpo",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эйчэй"
+      ],
+      "canonical" : "HA",
+      "enabled" : true,
+      "id" : "seed-ha",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "элби"
+      ],
+      "canonical" : "LB",
+      "enabled" : true,
+      "id" : "seed-lb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "сидиэн"
+      ],
+      "canonical" : "CDN",
+      "enabled" : true,
+      "id" : "seed-cdn",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "WAF",
+      "enabled" : true,
+      "id" : "seed-waf",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "дидос"
+      ],
+      "canonical" : "DDoS",
+      "enabled" : true,
+      "id" : "seed-ddos",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "айдиэс"
+      ],
+      "canonical" : "IDS",
+      "enabled" : true,
+      "id" : "seed-ids",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "айпиэс"
+      ],
+      "canonical" : "IPS",
+      "enabled" : true,
+      "id" : "seed-ips",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "сием"
+      ],
+      "canonical" : "SIEM",
+      "enabled" : true,
+      "id" : "seed-siem",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "соар"
+      ],
+      "canonical" : "SOAR",
+      "enabled" : true,
+      "id" : "seed-soar",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "саст"
+      ],
+      "canonical" : "SAST",
+      "enabled" : true,
+      "id" : "seed-sast",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "даст"
+      ],
+      "canonical" : "DAST",
+      "enabled" : true,
+      "id" : "seed-dast",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "сивии"
+      ],
+      "canonical" : "CVE",
+      "enabled" : true,
+      "id" : "seed-cve",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пиоуси"
+      ],
+      "canonical" : "PoC",
+      "enabled" : true,
+      "id" : "seed-poc",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эмвипи"
+      ],
+      "canonical" : "MVP",
+      "enabled" : true,
+      "id" : "seed-mvp",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эрэфси"
+      ],
+      "canonical" : "RFC",
+      "enabled" : true,
+      "id" : "seed-rfc",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эйдиар"
+      ],
+      "canonical" : "ADR",
+      "enabled" : true,
+      "id" : "seed-adr",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пиар"
+      ],
+      "canonical" : "PR",
+      "enabled" : true,
+      "id" : "seed-pr",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эма р"
+      ],
+      "canonical" : "MR",
+      "enabled" : true,
+      "id" : "seed-mr",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "элджитим"
+      ],
+      "canonical" : "LGTM",
+      "enabled" : true,
+      "id" : "seed-lgtm",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "випи"
+      ],
+      "canonical" : "WIP",
+      "enabled" : true,
+      "id" : "seed-wip",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "энэс"
+      ],
+      "canonical" : "NS",
+      "enabled" : true,
+      "id" : "seed-ns",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джей ви эм",
+        "дживиэм"
+      ],
+      "canonical" : "JVM",
+      "enabled" : true,
+      "id" : "seed-jvm",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джиси"
+      ],
+      "canonical" : "GC",
+      "enabled" : true,
+      "id" : "seed-gc",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "TTL",
+      "enabled" : true,
+      "id" : "seed-ttl",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "элэрю"
+      ],
+      "canonical" : "LRU",
+      "enabled" : true,
+      "id" : "seed-lru",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "крад"
+      ],
+      "canonical" : "CRUD",
+      "enabled" : true,
+      "id" : "seed-crud",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "соуп"
+      ],
+      "canonical" : "SOAP",
+      "enabled" : true,
+      "id" : "seed-soap",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "иксэмэл"
+      ],
+      "canonical" : "XML",
+      "enabled" : true,
+      "id" : "seed-xml",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "томл"
+      ],
+      "canonical" : "TOML",
+      "enabled" : true,
+      "id" : "seed-toml",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "сиэсви"
+      ],
+      "canonical" : "CSV",
+      "enabled" : true,
+      "id" : "seed-csv",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ююайди"
+      ],
+      "canonical" : "UUID",
+      "enabled" : true,
+      "id" : "seed-uuid",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "SHA",
+      "enabled" : true,
+      "id" : "seed-sha",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "AES",
+      "enabled" : true,
+      "id" : "seed-aes",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эрэса"
+      ],
+      "canonical" : "RSA",
+      "enabled" : true,
+      "id" : "seed-rsa",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эйчмак"
+      ],
+      "canonical" : "HMAC",
+      "enabled" : true,
+      "id" : "seed-hmac",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "сиэрэф"
+      ],
+      "canonical" : "CSRF",
+      "enabled" : true,
+      "id" : "seed-csrf",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "иксэсэс"
+      ],
+      "canonical" : "XSS",
+      "enabled" : true,
+      "id" : "seed-xss",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эскьюэлай"
+      ],
+      "canonical" : "SQLi",
+      "enabled" : true,
+      "id" : "seed-sqli",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "самл"
+      ],
+      "canonical" : "SAML",
+      "enabled" : true,
+      "id" : "seed-saml",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "элдап"
+      ],
+      "canonical" : "LDAP",
+      "enabled" : true,
+      "id" : "seed-ldap",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эсэсо"
+      ],
+      "canonical" : "SSO",
+      "enabled" : true,
+      "id" : "seed-sso",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эмэфэй"
+      ],
+      "canonical" : "MFA",
+      "enabled" : true,
+      "id" : "seed-mfa",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "два эф эй"
+      ],
+      "canonical" : "2FA",
+      "enabled" : true,
+      "id" : "seed-2fa",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "тотп"
+      ],
+      "canonical" : "TOTP",
+      "enabled" : true,
+      "id" : "seed-totp",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "типиэм"
+      ],
+      "canonical" : "TPM",
+      "enabled" : true,
+      "id" : "seed-tpm",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эйчэсэм"
+      ],
+      "canonical" : "HSM",
+      "enabled" : true,
+      "id" : "seed-hsm",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "kubectl describe pod",
+      "enabled" : true,
+      "id" : "seed-kubectl-describe-pod",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "kubectl top nodes",
+      "enabled" : true,
+      "id" : "seed-kubectl-top-nodes",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "kubectl scale deployment",
+      "enabled" : true,
+      "id" : "seed-kubectl-scale-deployment",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "helm list",
+      "enabled" : true,
+      "id" : "seed-helm-list",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "helm rollback",
+      "enabled" : true,
+      "id" : "seed-helm-rollback",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "docker push",
+      "enabled" : true,
+      "id" : "seed-docker-push",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "docker ps",
+      "enabled" : true,
+      "id" : "seed-docker-ps",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "git push origin",
+      "enabled" : true,
+      "id" : "seed-git-push-origin",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "systemctl restart nginx",
+      "enabled" : true,
+      "id" : "seed-systemctl-restart-nginx",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "ps aux",
+      "enabled" : true,
+      "id" : "seed-ps-aux",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "make build",
+      "enabled" : true,
+      "id" : "seed-make-build",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "npm run dev",
+      "enabled" : true,
+      "id" : "seed-npm-run-dev",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Abstraction",
+      "enabled" : true,
+      "id" : "seed-abstraction",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Agile Software Development",
+      "enabled" : true,
+      "id" : "seed-agile-software-development",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "API Gateway",
+      "enabled" : true,
+      "id" : "seed-api-gateway",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Application Programming Interface",
+      "enabled" : true,
+      "id" : "seed-application-programming-interface",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Autoscaling",
+      "enabled" : true,
+      "id" : "seed-autoscaling",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Bare Metal Machine",
+      "enabled" : true,
+      "id" : "seed-bare-metal-machine",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Blue Green Deployment",
+      "enabled" : true,
+      "id" : "seed-blue-green-deployment",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Canary Deployment",
+      "enabled" : true,
+      "id" : "seed-canary-deployment",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Chaos Engineering",
+      "enabled" : true,
+      "id" : "seed-chaos-engineering",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Client-Server Architecture",
+      "enabled" : true,
+      "id" : "seed-client-server-architecture",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Cloud Computing",
+      "enabled" : true,
+      "id" : "seed-cloud-computing",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Cloud Native Apps",
+      "enabled" : true,
+      "id" : "seed-cloud-native-apps",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Cloud Native Security",
+      "enabled" : true,
+      "id" : "seed-cloud-native-security",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Cloud Native Technology",
+      "enabled" : true,
+      "id" : "seed-cloud-native-technology",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Cluster",
+      "enabled" : true,
+      "id" : "seed-cluster",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Containerization",
+      "enabled" : true,
+      "id" : "seed-containerization",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Container Orchestration",
+      "enabled" : true,
+      "id" : "seed-container-orchestration",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Containers",
+      "enabled" : true,
+      "id" : "seed-containers",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Continuous Delivery",
+      "enabled" : true,
+      "id" : "seed-continuous-delivery",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Continuous Deployment",
+      "enabled" : true,
+      "id" : "seed-continuous-deployment",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Continuous integration",
+      "enabled" : true,
+      "id" : "seed-continuous-integration",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Datacenter",
+      "enabled" : true,
+      "id" : "seed-datacenter",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "девопс"
+      ],
+      "canonical" : "DevOps",
+      "enabled" : true,
+      "id" : "seed-devops",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "DevSecOps",
+      "enabled" : true,
+      "id" : "seed-devsecops",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Digital Certificate",
+      "enabled" : true,
+      "id" : "seed-digital-certificate",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Distributed Apps",
+      "enabled" : true,
+      "id" : "seed-distributed-apps",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Distributed System",
+      "enabled" : true,
+      "id" : "seed-distributed-system",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Edge Computing",
+      "enabled" : true,
+      "id" : "seed-edge-computing",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Event Streaming",
+      "enabled" : true,
+      "id" : "seed-event-streaming",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Function as a Service",
+      "enabled" : true,
+      "id" : "seed-function-as-a-service",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Horizontal Scaling",
+      "enabled" : true,
+      "id" : "seed-horizontal-scaling",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Idempotence",
+      "enabled" : true,
+      "id" : "seed-idempotence",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Immutable Infrastructure",
+      "enabled" : true,
+      "id" : "seed-immutable-infrastructure",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Infrastructure as a Service",
+      "enabled" : true,
+      "id" : "seed-infrastructure-as-a-service",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Infrastructure as Code",
+      "enabled" : true,
+      "id" : "seed-infrastructure-as-code",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Microservices Architecture",
+      "enabled" : true,
+      "id" : "seed-microservices-architecture",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Monolithic Apps",
+      "enabled" : true,
+      "id" : "seed-monolithic-apps",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Multitenancy",
+      "enabled" : true,
+      "id" : "seed-multitenancy",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Mutual Transport Layer Security",
+      "enabled" : true,
+      "id" : "seed-mutual-transport-layer-security",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Observability",
+      "enabled" : true,
+      "id" : "seed-observability",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "API-initiated eviction",
+      "enabled" : true,
+      "id" : "seed-api-initiated-eviction",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "API server",
+      "enabled" : true,
+      "id" : "seed-api-server",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Cloud Controller Manager",
+      "enabled" : true,
+      "id" : "seed-cloud-controller-manager",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Cloud Provider",
+      "enabled" : true,
+      "id" : "seed-cloud-provider",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Container Runtime",
+      "enabled" : true,
+      "id" : "seed-container-runtime",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Container Runtime Interface",
+      "enabled" : true,
+      "id" : "seed-container-runtime-interface",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Controller",
+      "enabled" : true,
+      "id" : "seed-controller",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Control Plane",
+      "enabled" : true,
+      "id" : "seed-control-plane",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Finalizer",
+      "enabled" : true,
+      "id" : "seed-finalizer",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Garbage Collection",
+      "enabled" : true,
+      "id" : "seed-garbage-collection",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Namespace",
+      "enabled" : true,
+      "id" : "seed-namespace",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Object",
+      "enabled" : true,
+      "id" : "seed-object",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Pod Disruption",
+      "enabled" : true,
+      "id" : "seed-pod-disruption",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Secret",
+      "enabled" : true,
+      "id" : "seed-secret",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Selector",
+      "enabled" : true,
+      "id" : "seed-selector",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Service",
+      "enabled" : true,
+      "id" : "seed-service",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "ServiceAccount",
+      "enabled" : true,
+      "id" : "seed-serviceaccount",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Workload",
+      "enabled" : true,
+      "id" : "seed-workload",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джей ди кей"
+      ],
+      "canonical" : "JDK",
+      "enabled" : true,
+      "id" : "seed-jdk",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джей ар и"
+      ],
+      "canonical" : "JRE",
+      "enabled" : true,
+      "id" : "seed-jre",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "оупен джей ди кей"
+      ],
+      "canonical" : "OpenJDK",
+      "enabled" : true,
+      "id" : "seed-openjdk",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "спринг бут"
+      ],
+      "canonical" : "Spring Boot",
+      "enabled" : true,
+      "id" : "seed-spring-boot",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "спринг фреймворк"
+      ],
+      "canonical" : "Spring Framework",
+      "enabled" : true,
+      "id" : "seed-spring-framework",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "спринг дата"
+      ],
+      "canonical" : "Spring Data",
+      "enabled" : true,
+      "id" : "seed-spring-data",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "спринг секьюрити"
+      ],
+      "canonical" : "Spring Security",
+      "enabled" : true,
+      "id" : "seed-spring-security",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "хайбернейт"
+      ],
+      "canonical" : "Hibernate",
+      "enabled" : true,
+      "id" : "seed-hibernate",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джей пи эй"
+      ],
+      "canonical" : "JPA",
+      "enabled" : true,
+      "id" : "seed-jpa",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джей ди би си"
+      ],
+      "canonical" : "JDBC",
+      "enabled" : true,
+      "id" : "seed-jdbc",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "мокито"
+      ],
+      "canonical" : "Mockito",
+      "enabled" : true,
+      "id" : "seed-mockito",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "томкэт"
+      ],
+      "canonical" : "Tomcat",
+      "enabled" : true,
+      "id" : "seed-tomcat",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джетти"
+      ],
+      "canonical" : "Jetty",
+      "enabled" : true,
+      "id" : "seed-jetty",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "нетти"
+      ],
+      "canonical" : "Netty",
+      "enabled" : true,
+      "id" : "seed-netty",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "кваркус"
+      ],
+      "canonical" : "Quarkus",
+      "enabled" : true,
+      "id" : "seed-quarkus",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "микронавт"
+      ],
+      "canonical" : "Micronaut",
+      "enabled" : true,
+      "id" : "seed-micronaut",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "грааль ви эм"
+      ],
+      "canonical" : "GraalVM",
+      "enabled" : true,
+      "id" : "seed-graalvm",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джава эф икс"
+      ],
+      "canonical" : "JavaFX",
+      "enabled" : true,
+      "id" : "seed-javafx",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "скала"
+      ],
+      "canonical" : "Scala",
+      "enabled" : true,
+      "id" : "seed-scala",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "груви"
+      ],
+      "canonical" : "Groovy",
+      "enabled" : true,
+      "id" : "seed-groovy",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "си пайтон",
+        "си питон"
+      ],
+      "canonical" : "CPython",
+      "enabled" : true,
+      "id" : "seed-cpython",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пай пай"
+      ],
+      "canonical" : "PyPy",
+      "enabled" : true,
+      "id" : "seed-pypy",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пай пи ай"
+      ],
+      "canonical" : "PyPI",
+      "enabled" : true,
+      "id" : "seed-pypi",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "pip",
+      "enabled" : true,
+      "id" : "seed-pip",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пип икс"
+      ],
+      "canonical" : "pipx",
+      "enabled" : true,
+      "id" : "seed-pipx",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "венв"
+      ],
+      "canonical" : "venv",
+      "enabled" : true,
+      "id" : "seed-venv",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "виртуаленв"
+      ],
+      "canonical" : "virtualenv",
+      "enabled" : true,
+      "id" : "seed-virtualenv",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "конда"
+      ],
+      "canonical" : "Conda",
+      "enabled" : true,
+      "id" : "seed-conda",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "анаконда"
+      ],
+      "canonical" : "Anaconda",
+      "enabled" : true,
+      "id" : "seed-anaconda",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пайдантик"
+      ],
+      "canonical" : "Pydantic",
+      "enabled" : true,
+      "id" : "seed-pydantic",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "фаст апи"
+      ],
+      "canonical" : "FastAPI",
+      "enabled" : true,
+      "id" : "seed-fastapi",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джанго"
+      ],
+      "canonical" : "Django",
+      "enabled" : true,
+      "id" : "seed-django",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "фласк"
+      ],
+      "canonical" : "Flask",
+      "enabled" : true,
+      "id" : "seed-flask",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "селери"
+      ],
+      "canonical" : "Celery",
+      "enabled" : true,
+      "id" : "seed-celery",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эс кью эл алхеми"
+      ],
+      "canonical" : "SQLAlchemy",
+      "enabled" : true,
+      "id" : "seed-sqlalchemy",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "алембик"
+      ],
+      "canonical" : "Alembic",
+      "enabled" : true,
+      "id" : "seed-alembic",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "юнит тест"
+      ],
+      "canonical" : "unittest",
+      "enabled" : true,
+      "id" : "seed-unittest",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "асинкио"
+      ],
+      "canonical" : "asyncio",
+      "enabled" : true,
+      "id" : "seed-asyncio",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "нампай"
+      ],
+      "canonical" : "NumPy",
+      "enabled" : true,
+      "id" : "seed-numpy",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пандас"
+      ],
+      "canonical" : "Pandas",
+      "enabled" : true,
+      "id" : "seed-pandas",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "сайпай"
+      ],
+      "canonical" : "SciPy",
+      "enabled" : true,
+      "id" : "seed-scipy",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "поларс"
+      ],
+      "canonical" : "Polars",
+      "enabled" : true,
+      "id" : "seed-polars",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "юпитер"
+      ],
+      "canonical" : "Jupyter",
+      "enabled" : true,
+      "id" : "seed-jupyter",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ай пайтон",
+        "ай питон"
+      ],
+      "canonical" : "IPython",
+      "enabled" : true,
+      "id" : "seed-ipython",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пайторч"
+      ],
+      "canonical" : "PyTorch",
+      "enabled" : true,
+      "id" : "seed-pytorch",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "тензорфлоу"
+      ],
+      "canonical" : "TensorFlow",
+      "enabled" : true,
+      "id" : "seed-tensorflow",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "он икс",
+        "онн икс"
+      ],
+      "canonical" : "ONNX",
+      "enabled" : true,
+      "id" : "seed-onnx",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пэ аш пэ",
+        "пи эйч пи"
+      ],
+      "canonical" : "PHP",
+      "enabled" : true,
+      "id" : "seed-php",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "композер"
+      ],
+      "canonical" : "Composer",
+      "enabled" : true,
+      "id" : "seed-composer",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ларавел"
+      ],
+      "canonical" : "Laravel",
+      "enabled" : true,
+      "id" : "seed-laravel",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "симфони"
+      ],
+      "canonical" : "Symfony",
+      "enabled" : true,
+      "id" : "seed-symfony",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пэ аш пэ эф пэ эм"
+      ],
+      "canonical" : "PHP-FPM",
+      "enabled" : true,
+      "id" : "seed-php-fpm",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "опкеш"
+      ],
+      "canonical" : "OPcache",
+      "enabled" : true,
+      "id" : "seed-opcache",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пэ аш пэ юнит"
+      ],
+      "canonical" : "PHPUnit",
+      "enabled" : true,
+      "id" : "seed-phpunit",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пи ди о"
+      ],
+      "canonical" : "PDO",
+      "enabled" : true,
+      "id" : "seed-pdo",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "вордпресс"
+      ],
+      "canonical" : "WordPress",
+      "enabled" : true,
+      "id" : "seed-wordpress",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "друпал"
+      ],
+      "canonical" : "Drupal",
+      "enabled" : true,
+      "id" : "seed-drupal",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "мадженто"
+      ],
+      "canonical" : "Magento",
+      "enabled" : true,
+      "id" : "seed-magento",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "раст си"
+      ],
+      "canonical" : "rustc",
+      "enabled" : true,
+      "id" : "seed-rustc",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "раст формат"
+      ],
+      "canonical" : "rustfmt",
+      "enabled" : true,
+      "id" : "seed-rustfmt",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "клиппи"
+      ],
+      "canonical" : "Clippy",
+      "enabled" : true,
+      "id" : "seed-clippy",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "токио"
+      ],
+      "canonical" : "Tokio",
+      "enabled" : true,
+      "id" : "seed-tokio",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "серде"
+      ],
+      "canonical" : "Serde",
+      "enabled" : true,
+      "id" : "seed-serde",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "актикс"
+      ],
+      "canonical" : "Actix",
+      "enabled" : true,
+      "id" : "seed-actix",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "аксум"
+      ],
+      "canonical" : "Axum",
+      "enabled" : true,
+      "id" : "seed-axum",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "таури"
+      ],
+      "canonical" : "Tauri",
+      "enabled" : true,
+      "id" : "seed-tauri",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "горутина"
+      ],
+      "canonical" : "goroutine",
+      "enabled" : true,
+      "id" : "seed-goroutine",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "го формат"
+      ],
+      "canonical" : "gofmt",
+      "enabled" : true,
+      "id" : "seed-gofmt",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "го пи эл эс"
+      ],
+      "canonical" : "gopls",
+      "enabled" : true,
+      "id" : "seed-gopls",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "го орм"
+      ],
+      "canonical" : "GORM",
+      "enabled" : true,
+      "id" : "seed-gorm",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "дено"
+      ],
+      "canonical" : "Deno",
+      "enabled" : true,
+      "id" : "seed-deno",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Bun",
+      "enabled" : true,
+      "id" : "seed-bun",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "реакт"
+      ],
+      "canonical" : "React",
+      "enabled" : true,
+      "id" : "seed-react",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "некст джей эс"
+      ],
+      "canonical" : "Next.js",
+      "enabled" : true,
+      "id" : "seed-next-js",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+
+      ],
+      "canonical" : "Vue",
+      "enabled" : true,
+      "id" : "seed-vue",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "накст"
+      ],
+      "canonical" : "Nuxt",
+      "enabled" : true,
+      "id" : "seed-nuxt",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ангуляр"
+      ],
+      "canonical" : "Angular",
+      "enabled" : true,
+      "id" : "seed-angular",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "свелт"
+      ],
+      "canonical" : "Svelte",
+      "enabled" : true,
+      "id" : "seed-svelte",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "джест"
+      ],
+      "canonical" : "Jest",
+      "enabled" : true,
+      "id" : "seed-jest",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "витест"
+      ],
+      "canonical" : "Vitest",
+      "enabled" : true,
+      "id" : "seed-vitest",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эс кью лайт"
+      ],
+      "canonical" : "SQLite",
+      "enabled" : true,
+      "id" : "seed-sqlite",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "кокроуч дб"
+      ],
+      "canonical" : "CockroachDB",
+      "enabled" : true,
+      "id" : "seed-cockroachdb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "таймскейл дб"
+      ],
+      "canonical" : "TimescaleDB",
+      "enabled" : true,
+      "id" : "seed-timescaledb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "инфлюкс дб"
+      ],
+      "canonical" : "InfluxDB",
+      "enabled" : true,
+      "id" : "seed-influxdb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "квест дб"
+      ],
+      "canonical" : "QuestDB",
+      "enabled" : true,
+      "id" : "seed-questdb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "дак дб"
+      ],
+      "canonical" : "DuckDB",
+      "enabled" : true,
+      "id" : "seed-duckdb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "нео фор джей"
+      ],
+      "canonical" : "Neo4j",
+      "enabled" : true,
+      "id" : "seed-neo4j",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "оракл датабейс"
+      ],
+      "canonical" : "Oracle Database",
+      "enabled" : true,
+      "id" : "seed-oracle-database",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "майкрософт эс кью эл сервер"
+      ],
+      "canonical" : "Microsoft SQL Server",
+      "enabled" : true,
+      "id" : "seed-microsoft-sql-server",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "файрберд"
+      ],
+      "canonical" : "Firebird",
+      "enabled" : true,
+      "id" : "seed-firebird",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "скилла дб"
+      ],
+      "canonical" : "ScyllaDB",
+      "enabled" : true,
+      "id" : "seed-scylladb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "рокс дб"
+      ],
+      "canonical" : "RocksDB",
+      "enabled" : true,
+      "id" : "seed-rocksdb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "левел дб"
+      ],
+      "canonical" : "LevelDB",
+      "enabled" : true,
+      "id" : "seed-leveldb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "фаундейшн дб"
+      ],
+      "canonical" : "FoundationDB",
+      "enabled" : true,
+      "id" : "seed-foundationdb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "сноуфлейк"
+      ],
+      "canonical" : "Snowflake",
+      "enabled" : true,
+      "id" : "seed-snowflake",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "биг квери"
+      ],
+      "canonical" : "BigQuery",
+      "enabled" : true,
+      "id" : "seed-bigquery",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "редшифт"
+      ],
+      "canonical" : "Redshift",
+      "enabled" : true,
+      "id" : "seed-redshift",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "динамо дб"
+      ],
+      "canonical" : "DynamoDB",
+      "enabled" : true,
+      "id" : "seed-dynamodb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "кауч дб"
+      ],
+      "canonical" : "CouchDB",
+      "enabled" : true,
+      "id" : "seed-couchdb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ти дб"
+      ],
+      "canonical" : "TiDB",
+      "enabled" : true,
+      "id" : "seed-tidb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "югабайт дб"
+      ],
+      "canonical" : "YugabyteDB",
+      "enabled" : true,
+      "id" : "seed-yugabytedb",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "гринплам"
+      ],
+      "canonical" : "Greenplum",
+      "enabled" : true,
+      "id" : "seed-greenplum",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "вертика"
+      ],
+      "canonical" : "Vertica",
+      "enabled" : true,
+      "id" : "seed-vertica",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "трино"
+      ],
+      "canonical" : "Trino",
+      "enabled" : true,
+      "id" : "seed-trino",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "престо"
+      ],
+      "canonical" : "Presto",
+      "enabled" : true,
+      "id" : "seed-presto",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "апач хайв"
+      ],
+      "canonical" : "Apache Hive",
+      "enabled" : true,
+      "id" : "seed-apache-hive",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "апач эйч бейс"
+      ],
+      "canonical" : "Apache HBase",
+      "enabled" : true,
+      "id" : "seed-apache-hbase",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "дельта лейк"
+      ],
+      "canonical" : "Delta Lake",
+      "enabled" : true,
+      "id" : "seed-delta-lake",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "апач айсберг"
+      ],
+      "canonical" : "Apache Iceberg",
+      "enabled" : true,
+      "id" : "seed-apache-iceberg",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "супабейс"
+      ],
+      "canonical" : "Supabase",
+      "enabled" : true,
+      "id" : "seed-supabase",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "файрбейс"
+      ],
+      "canonical" : "Firebase",
+      "enabled" : true,
+      "id" : "seed-firebase",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "призма"
+      ],
+      "canonical" : "Prisma",
+      "enabled" : true,
+      "id" : "seed-prisma",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "флайвей"
+      ],
+      "canonical" : "Flyway",
+      "enabled" : true,
+      "id" : "seed-flyway",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "ликвибейс"
+      ],
+      "canonical" : "Liquibase",
+      "enabled" : true,
+      "id" : "seed-liquibase",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пи джи баунсер"
+      ],
+      "canonical" : "pgBouncer",
+      "enabled" : true,
+      "id" : "seed-pgbouncer",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пи джи админ"
+      ],
+      "canonical" : "pgAdmin",
+      "enabled" : true,
+      "id" : "seed-pgadmin",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пост джис"
+      ],
+      "canonical" : "PostGIS",
+      "enabled" : true,
+      "id" : "seed-postgis",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "докер композ"
+      ],
+      "canonical" : "Docker Compose",
+      "enabled" : true,
+      "id" : "seed-docker-compose",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "флакс си ди"
+      ],
+      "canonical" : "FluxCD",
+      "enabled" : true,
+      "id" : "seed-fluxcd",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "гит опс"
+      ],
+      "canonical" : "GitOps",
+      "enabled" : true,
+      "id" : "seed-gitops",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "гитхаб экшнс"
+      ],
+      "canonical" : "GitHub Actions",
+      "enabled" : true,
+      "id" : "seed-github-actions",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "гитлаб си ай"
+      ],
+      "canonical" : "GitLab CI",
+      "enabled" : true,
+      "id" : "seed-gitlab-ci",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "редпанда"
+      ],
+      "canonical" : "Redpanda",
+      "enabled" : true,
+      "id" : "seed-redpanda",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "натс"
+      ],
+      "canonical" : "NATS",
+      "enabled" : true,
+      "id" : "seed-nats",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "пульсар"
+      ],
+      "canonical" : "Pulsar",
+      "enabled" : true,
+      "id" : "seed-pulsar",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "оупен стек"
+      ],
+      "canonical" : "OpenStack",
+      "enabled" : true,
+      "id" : "seed-openstack",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "эй дабл ю эс"
+      ],
+      "canonical" : "AWS",
+      "enabled" : true,
+      "id" : "seed-aws",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "азур"
+      ],
+      "canonical" : "Azure",
+      "enabled" : true,
+      "id" : "seed-azure",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "гугл клауд"
+      ],
+      "canonical" : "Google Cloud",
+      "enabled" : true,
+      "id" : "seed-google-cloud",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "диджитал оушен"
+      ],
+      "canonical" : "DigitalOcean",
+      "enabled" : true,
+      "id" : "seed-digitalocean",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "яндекс клауд"
+      ],
+      "canonical" : "Yandex Cloud",
+      "enabled" : true,
+      "id" : "seed-yandex-cloud",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "вк клауд"
+      ],
+      "canonical" : "VK Cloud",
+      "enabled" : true,
+      "id" : "seed-vk-cloud",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "литест"
+      ],
+      "canonical" : "retest",
+      "enabled" : true,
+      "id" : "2E62FD0C-827C-454C-90B7-033A5560B05B",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "Мейна"
+      ],
+      "canonical" : "nain",
+      "enabled" : true,
+      "id" : "6B87D6D4-97D6-4D67-B965-DA430786ED73",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "А ёсики"
+      ],
+      "canonical" : "IOS",
+      "enabled" : true,
+      "id" : "DFBE34E9-E1B1-443A-BDB9-99727E14599D",
+      "suggestSimilar" : false
+    },
+    {
+      "aliases" : [
+        "инпрогресс"
+      ],
+      "canonical" : "in progress",
+      "enabled" : true,
+      "id" : "B74E46EE-9A24-457A-9991-18CDEB04F33B",
+      "suggestSimilar" : false
+    }
+  ],
+  "revision" : 66,
+  "version" : 1
+}
