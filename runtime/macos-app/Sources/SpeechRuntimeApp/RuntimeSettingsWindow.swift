@@ -1,11 +1,12 @@
 #if os(macOS)
 import AppKit
+import KeyboardShortcuts
 import SwiftUI
 import RuntimeUIModel
 import SpeechRuntimeCore
 
 enum RuntimeSettingsTab: String, CaseIterable {
-    case general, recognition, models, connection, diagnostics, advanced
+    case general, shortcuts, recognition, models, connection, diagnostics, advanced
     static let preferenceKey = "runtimeSettingsTab"
     var title: String { L("settings.tab." + rawValue) }
     var showsMetrics: Bool { self == .diagnostics || self == .advanced }
@@ -16,6 +17,7 @@ enum RuntimeSettingsTab: String, CaseIterable {
     var symbol: String {
         switch self {
         case .general: "gearshape"
+        case .shortcuts: "keyboard"
         case .recognition: "waveform"
         case .models: "cpu"
         case .connection: "network"
@@ -155,6 +157,7 @@ private struct RuntimeSettingsView: View {
     private var selectedContent: some View {
         switch currentTab {
         case .general: general
+        case .shortcuts: shortcuts
         case .recognition: recognition
         case .models: models
         case .connection: connection
@@ -169,6 +172,31 @@ private struct RuntimeSettingsView: View {
                 .listRowBackground(Color.clear)
             ModelComparisonView(model: model)
                 .listRowBackground(Color.clear)
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+    }
+
+    private var shortcuts: some View {
+        Form {
+            Section {
+                ForEach(AppKeyboardShortcutName.all, id: \.rawValue) { name in
+                    KeyboardShortcuts.Recorder(for: name) {
+                        Text(AppKeyboardShortcutName.label(for: name))
+                    }
+                }
+            } header: {
+                Text(L("settings.group.shortcuts.global"))
+            } footer: {
+                Text(L("settings.shortcuts.footer"))
+            }
+            .listRowBackground(Color.clear)
+            Section {
+                Button(L("settings.shortcuts.restoreDefaults")) {
+                    KeyboardShortcuts.reset(AppKeyboardShortcutName.all)
+                }
+            }
+            .listRowBackground(Color.clear)
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)

@@ -64,7 +64,8 @@ struct SpeechRuntimeApplication {
 }
 
 @MainActor
-final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSMenuDelegate,
+    AppKeyboardShortcutTarget {
     private let model = AppModel()
     // Created in applicationDidFinishLaunching: the readiness probe closure needs
     // the model, and the Finder service provider needs the finished queue.
@@ -156,6 +157,7 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         NSApp.mainMenu = menu
         // First run: present setup once; later runs keep the plain panel.
         if UserDefaults.standard.object(forKey: "setupCompleted") == nil { runSetup() }
+        AppKeyboardShortcutController.install(target: self)
         model.launch()
     }
     @objc private func runSetup() {
@@ -177,28 +179,34 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
 
     private func statusMenu(for button: NSView?) -> NSMenu {
         let menu = NSMenu()
+        menu.delegate = self
         let open = NSMenuItem(title: L("menu.openPanel"), action: #selector(togglePanel), keyEquivalent: "")
         open.target = self
+        AppKeyboardShortcutController.applyShortcut(to: open, name: AppKeyboardShortcutName.togglePanel)
         menu.addItem(open)
         let live = NSMenuItem(title: L("live.open"), action: #selector(openLiveTranscription), keyEquivalent: "")
         live.target = self
+        AppKeyboardShortcutController.applyShortcut(to: live, name: AppKeyboardShortcutName.openLiveTranscription)
         menu.addItem(live)
         let dictionary = NSMenuItem(title: L("dictionary.title"), action: #selector(openDictionary), keyEquivalent: "")
         dictionary.target = self
+        AppKeyboardShortcutController.applyShortcut(to: dictionary, name: AppKeyboardShortcutName.openDictionary)
         menu.addItem(dictionary)
         menu.addItem(.separator())
         let onOff = NSMenuItem(
             title: model.running ? L("power.off") : L("power.on"),
-            action: #selector(powerToggled),
+            action: #selector(toggleServicePower),
             keyEquivalent: ""
         )
         onOff.target = self
+        AppKeyboardShortcutController.applyShortcut(to: onOff, name: AppKeyboardShortcutName.toggleService)
         menu.addItem(onOff)
         let setup = NSMenuItem(title: L("menu.setup"), action: #selector(runSetup), keyEquivalent: "")
         setup.target = self
         menu.addItem(setup)
-        let settings = NSMenuItem(title: L("settings.open"), action: #selector(openSettings), keyEquivalent: ",")
+        let settings = NSMenuItem(title: L("settings.open"), action: #selector(openSettings), keyEquivalent: "")
         settings.target = self
+        AppKeyboardShortcutController.applyShortcut(to: settings, name: AppKeyboardShortcutName.openSettings)
         menu.addItem(settings)
         let log = NSMenuItem(title: L("log"), action: #selector(openLog), keyEquivalent: "")
         log.target = self
@@ -213,8 +221,8 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         menu.addItem(quit)
         return menu
     }
-    @objc private func powerToggled() { model.togglePower() }
-    @objc private func openLiveTranscription() {
+    @objc func toggleServicePower() { model.togglePower() }
+    @objc func openLiveTranscription() {
         popover.performClose(nil)
         let start = { [weak self] in
             guard let self else { return }
@@ -240,11 +248,11 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
             start()
         }
     }
-    @objc private func openDictionary() {
+    @objc func openDictionary() {
         popover.performClose(nil)
         DictionaryWindowController.shared.show()
     }
-    @objc private func openSettings() { presentSettings(nil) }
+    @objc func openSettings() { presentSettings(nil) }
     private func presentSettings(_ tab: RuntimeSettingsTab?) {
         popover.performClose(nil)
         DispatchQueue.main.async { [weak self] in
@@ -255,7 +263,7 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
     @objc private func openLog() { model.showLog() }
     @objc private func checkForUpdates() { model.checkForUpdates(manual: true) }
 
-    @objc private func togglePanel() {
+    @objc func togglePanel() {
         if popover.isShown { popover.performClose(nil) }
         else if let button = item.button {
             NSApp.activate(ignoringOtherApps: true)
@@ -290,6 +298,14 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
         item.button?.image = image
         item.button?.toolTip = "Speech Runtime \u{2014} " + model.statusText
     }
+    func menuWillOpen(_ menu: NSMenu) {
+        AppKeyboardShortcutController.shortcutsPausedWhileMenuOpen()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        AppKeyboardShortcutController.shortcutsResumedAfterMenuClose()
+    }
+
     func popoverDidShow(_ notification: Notification) { model.visibilityChanged(true) }
     func popoverDidClose(_ notification: Notification) {
         model.visibilityChanged(false)

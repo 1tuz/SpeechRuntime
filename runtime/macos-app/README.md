@@ -10,6 +10,7 @@ The existing Swift daemon, Rust worker, endpoints and inference implementation r
 - A large **Turn on / Turn off** button, explicit progress and error states.
 - Native Liquid Glass for the main control on **macOS 26+**, with system material on macOS 15.
 - System light/dark appearance, Reduce Transparency/Reduce Motion, English and Russian strings.
+- Settings → Shortcuts: configurable global hotkeys (menu, dictation, dictionary, settings, service on/off) via KeyboardShortcuts.
 - CPU and summed physical footprint for UI + daemon + worker and reported TTS sidecar; RSS and the ANE ledger live in Settings → Diagnostics. Model size on disk is read from the installed artifact, not from pinned metadata.
 - Active **sessions**, not an invented count of unique applications; interactive queue and model state.
 - Two-second resource updates while visible; ten-second state checks while hidden. No continuous animation.

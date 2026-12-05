@@ -168,7 +168,16 @@
 "asr.quick.manage" = "Manage models…";
 "settings.open" = "Settings…";
 "settings.tab.general" = "General";
+"settings.tab.shortcuts" = "Shortcuts";
 "settings.tab.recognition" = "Recognition";
+"settings.group.shortcuts.global" = "Global shortcuts";
+"settings.shortcuts.footer" = "Shortcuts work while Speech Runtime is running, even when another app is active. Click a field and press the key combination you want. Conflicts with system or menu shortcuts are rejected.";
+"settings.shortcuts.restoreDefaults" = "Restore Default Shortcuts";
+"shortcut.togglePanel" = "Show Menu";
+"shortcut.openLiveTranscription" = "Open Dictation";
+"shortcut.openDictionary" = "Open Dictionary";
+"shortcut.openSettings" = "Open Settings";
+"shortcut.toggleService" = "Toggle Service";
 "settings.tab.models" = "Models";
 "settings.tab.connection" = "Connection";
 "settings.group.connection" = "Listener";

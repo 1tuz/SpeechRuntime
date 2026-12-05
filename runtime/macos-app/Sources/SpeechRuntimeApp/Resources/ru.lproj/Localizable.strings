@@ -168,7 +168,16 @@
 "asr.quick.manage" = "Управление моделями…";
 "settings.open" = "Настройки…";
 "settings.tab.general" = "Общие";
+"settings.tab.shortcuts" = "Сочетания клавиш";
 "settings.tab.recognition" = "Распознавание";
+"settings.group.shortcuts.global" = "Глобальные сочетания";
+"settings.shortcuts.footer" = "Сочетания работают, пока запущен Speech Runtime, даже когда активно другое приложение. Щёлкните поле и нажмите нужное сочетание. Конфликты с системой или меню отклоняются.";
+"settings.shortcuts.restoreDefaults" = "Восстановить сочетания по умолчанию";
+"shortcut.togglePanel" = "Показать меню";
+"shortcut.openLiveTranscription" = "Открыть диктовку";
+"shortcut.openDictionary" = "Открыть словарь";
+"shortcut.openSettings" = "Открыть настройки";
+"shortcut.toggleService" = "Включить или выключить службу";
 "settings.tab.models" = "Модели";
 "settings.tab.connection" = "Подключение";
 "settings.group.connection" = "Слушатель";
