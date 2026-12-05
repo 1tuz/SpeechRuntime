@@ -39,6 +39,13 @@ fi
 RESOURCE="$UIBIN/SpeechRuntimeMenu_SpeechRuntimeApp.bundle"
 [[ -d "$RESOURCE" ]] || { echo "Missing SwiftPM resource bundle: $RESOURCE" >&2; exit 1; }
 ditto "$RESOURCE" "$APP/Contents/Resources/SpeechRuntimeMenu_SpeechRuntimeApp.bundle"
+# KeyboardShortcuts uses Bundle.module for Recorder UI strings; link the SPM
+# resource bundle into the app or opening Settings → Shortcuts traps at init.
+KEYBOARD_SHORTCUTS_BUNDLE="$UIBIN/KeyboardShortcuts_KeyboardShortcuts.bundle"
+[[ -d "$KEYBOARD_SHORTCUTS_BUNDLE" ]] || {
+  echo "Missing KeyboardShortcuts resource bundle: $KEYBOARD_SHORTCUTS_BUNDLE" >&2; exit 1;
+}
+ditto "$KEYBOARD_SHORTCUTS_BUNDLE" "$APP/Contents/Resources/KeyboardShortcuts_KeyboardShortcuts.bundle"
 for LOCALE in en ru; do
   mkdir -p "$APP/Contents/Resources/$LOCALE.lproj"
   cp "$UI/Resources/$LOCALE.lproj/ServicesMenu.strings" "$APP/Contents/Resources/$LOCALE.lproj/"

@@ -58,6 +58,14 @@ struct SpeechRuntimeApplication {
                 exit(1)
             }
         }
+        guard let shortcutBundleURL = Bundle.main.resourceURL?
+            .appendingPathComponent("KeyboardShortcuts_KeyboardShortcuts.bundle", isDirectory: true),
+              let shortcutBundle = Bundle(url: shortcutBundleURL),
+              shortcutBundle.localizedString(forKey: "record_shortcut", value: nil, table: nil) != "record_shortcut"
+        else {
+            fputs("Packaged KeyboardShortcuts resources are unavailable.\n", stderr)
+            exit(1)
+        }
         print("Packaged resources OK.")
         exit(0)
     }
