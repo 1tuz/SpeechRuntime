@@ -1,0 +1,150 @@
+{
+  "environment": {
+    "device": "Mac mini Mac16,10, Apple M4, 16 GB",
+    "macos": "27.2 (26B123)",
+    "swift": "6.4",
+    "python_for_compute_plan": "3.12.15",
+    "coremltools": "9.0"
+  },
+  "versions": {
+    "whisperkit_repository": "https://github.com/argmaxinc/argmax-oss-swift",
+    "whisperkit_commit": "9f99b5cb6a907730543823ad271b82532782a899",
+    "model_repository": "https://huggingface.co/argmaxinc/whisperkit-coreml",
+    "model_revision": "0f63a7800b00dd0226abd051b906c246e1907482",
+    "model_variant": "openai_whisper-tiny (multilingual)",
+    "tokenizer_repository": "https://huggingface.co/openai/whisper-tiny",
+    "tokenizer_revision": "169d4a4341b33bc18d8881c4b69c2e104e1cc0af"
+  },
+  "dev_forced_ru": {
+    "dataset": "local prepared Veche-bench data_simple dev",
+    "utterances": 321,
+    "reference_words": 2851,
+    "wer": 0.5359522974394949,
+    "cer": 0.2210033358994098,
+    "substitutions": 1142,
+    "deletions": 209,
+    "insertions": 177,
+    "term_occurrences": 40,
+    "term_recall_exact": 0.025,
+    "term_recall_any": 0.025,
+    "runtime": {
+      "reports": 321,
+      "audio_seconds": 1128.957,
+      "pipeline_seconds": 25.195,
+      "rtf": 0.022317,
+      "languages": {
+        "en": 16,
+        "ru": 305
+      },
+      "empty_hypotheses": 16,
+      "wall_seconds": 25.84,
+      "max_rss_bytes": 199163904,
+      "max_rss_mib": 189.9
+    }
+  },
+  "dev_auto_language": {
+    "dataset": "same local prepared Veche-bench dev",
+    "utterances": 321,
+    "reference_words": 2851,
+    "wer": 0.9515959312521922,
+    "cer": 0.6671798819604824,
+    "substitutions": 1919,
+    "deletions": 258,
+    "insertions": 536,
+    "term_occurrences": 40,
+    "term_recall_exact": 0.025,
+    "term_recall_any": 0.025,
+    "runtime": {
+      "reports": 321,
+      "audio_seconds": 1128.957,
+      "pipeline_seconds": 52.671,
+      "rtf": 0.046654,
+      "languages": {
+        "be": 2,
+        "bg": 1,
+        "en": 18,
+        "ja": 1,
+        "la": 1,
+        "pl": 1,
+        "pt": 1,
+        "ru": 291,
+        "tr": 2,
+        "uk": 3
+      },
+      "empty_hypotheses": 21,
+      "wall_seconds": 53.28,
+      "max_rss_bytes": 203751424,
+      "max_rss_mib": 194.3
+    }
+  },
+  "same_dev_existing_models": {
+    "Parakeet Ultra": {
+      "wer": 0.11364433532094002,
+      "cer": 0.04330254041570439,
+      "utterances": 321,
+      "words": 2851
+    },
+    "GigaAM v3": {
+      "wer": 0.1146965976850228,
+      "cer": 0.04522709776751347,
+      "utterances": 321,
+      "words": 2851
+    },
+    "wavo Parakeet Ultra ANE": {
+      "wer": 0.10873377762188706,
+      "cer": 0.038042083654092895,
+      "utterances": 321,
+      "words": 2851
+    },
+    "Parakeet Ultra no-language": {
+      "wer": 0.10417397404419503,
+      "cer": 0.03643828586091866,
+      "utterances": 321,
+      "words": 2851
+    }
+  },
+  "user_mkv_ru": {
+    "input": "60-minute user-provided MKV converted to mono 16 kHz PCM WAV",
+    "audio_seconds": 3609.542,
+    "pipeline_seconds": 50.802,
+    "rtf": 0.014074,
+    "wall_seconds": 51.42,
+    "max_rss_bytes": 890372096,
+    "max_rss_mib": 849.1,
+    "segments": 167,
+    "model_load_seconds": 0.348,
+    "wer": null
+  },
+  "compute_plan": {
+    "compute_unit": "CPU_AND_NE",
+    "components": {
+      "AudioEncoder": {
+        "operations": 343,
+        "preferred_compute_device_operations": {
+          "MLNeuralEngineComputeDevice": 91
+        },
+        "unspecified_operations": 252
+      },
+      "TextDecoder": {
+        "operations": 694,
+        "preferred_compute_device_operations": {
+          "MLCPUComputeDevice": 2,
+          "MLNeuralEngineComputeDevice": 203
+        },
+        "unspecified_operations": 489
+      },
+      "MelSpectrogram": {
+        "status": "unavailable: model.mil only; no model.mlmodel or Manifest.json"
+      }
+    }
+  },
+  "limitations": [
+    "Only the three Veche dev meetings are present locally; the six test meetings are absent.",
+    "Veche scenario-text references were not audited by listening; these WER values are development indicators, not verified quality claims.",
+    "User MKV has no verified reference; no WER is available.",
+    "Core ML compute plan reports preferred placement for subsets of encoder/decoder operations only; MelSpectrogram has no model.mlmodel in the downloaded tree. No Instruments trace was recorded, so full-pipeline ANE execution is unverified."
+  ],
+  "downloaded_model_asset_files": 19,
+  "downloaded_model_asset_bytes": 76635397,
+  "downloaded_tokenizer_bytes": 2480466
+}

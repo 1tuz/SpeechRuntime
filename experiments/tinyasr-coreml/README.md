@@ -67,3 +67,57 @@ OPENBLAS_NUM_THREADS=1 /tmp/sr-tiny-coreml/venv/bin/python "$TINY_EXPERIMENT/ff-
 ```
 
 Следующий полезный шаг — проверить аппаратное размещение трассировкой, разобрать, какие операции расширенного графа мешают планированию ANE, и сравнить целый encoder на нескольких длительностях. До проверки точности и скорости всей ASR включать новый backend в продукт преждевременно.
+
+## Проверка на Mac mini M4, 2026-12-04
+
+Машина: Mac mini Mac16,10, Apple M4, 16 GB, macOS 27.2 (26B123), Core ML Tools 9.0, Python 3.12.13. Локальный `model.tzf` SHA-256 `78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69`. Вход — локальный MKV `Метрики Kubernetes — Deckhouse Observability — Владимир Гурьянов [gneXsBpJGFQ].mkv`, SHA-256 `cde05841fd6bb4367ed7c7450c9a22376152669e381213b79abf6100eb908cc5`. Использован фрагмент 60–62 с, преобразованный в mono 16 kHz. Аудио, веса и промежуточные состояния остаются вне репозитория.
+
+Закреплённая исходная реализация tinyASR bcf0eb1 захватила настоящий вход первого слоя `(96, 192)` и уже рассчитанное attention `(4, 96, 96)`. На этом входе последовательно проверены FF1 → nonlin attention → self attention 1. На выходе трёх модулей Core ML FP16 относительно Rust: max abs `0,005803`, RMSE `0,001169`. Один прогон серии Rust (50 измерений после 5 разогревов внутри временного capture-патча) дал `0,3603 / 0,3894 мс` median/p95. Core ML (10 разогревов, 100 вызовов Python `predict`) показал:
+
+| Режим | План: CPU операции | Median / p95, мс |
+|---|---:|---:|
+| CPU_ONLY | 37/37 | 0,1126 / 0,1197 |
+| CPU_AND_NE | 37/37 | 0,1172 / 0,1220 |
+| ALL | 37/37 | 0,1148 / 0,1192 |
+
+Это измерение трёх модулей encoder, а не ASR или полного encoder. Вычисление attention, frontend, остальные модули, VAD и декодирование не входят. Сравнение с Rust ориентировочное: замер однократный, не изолирован от фоновой нагрузки, и только Core ML содержит межъязыковой Python вызов. В этом узком участке Core ML CPU быстрее в данном замере, но `cpuAndNeuralEngine` и `all` не дали выигрыша над `cpuOnly`; план все операции назначил CPU.
+
+Отдельно `ff-ane-real.py` проверен на том же входе: 96 кадров расширяются нулями до 256. На M4 ML Program FP16 дал median/p95 `0,1516/0,1685 мс` CPU_ONLY, `0,1530/0,1680 мс` CPU_AND_NE и `0,1562/0,1698 мс` ALL; план выбрал CPU для всех 16 операций. Отклонение от выхода Rust: max abs `0,005345`, RMSE `0,000839`. FP32 также исполнялся на CPU и был медленнее. Таким образом, даже padded FF1, который в прежнем M5 эксперименте планировался на ANE, на этом M4 тесте ANE не получил.
+
+### 8-bit palettization доступного графа
+
+`palettize-real.py` применяет Core ML Tools 9.0 uniform 8-bit palettization к ML Program тех же трёх модулей, затем сверяет выход с тем же Rust reference. Это не полный encoder. Результат на M4:
+
+| Палитра | План CPU | Max abs / RMSE от Rust | Median CPU_ONLY / CPU_AND_NE, мс | Размер пакета CPU_ONLY |
+|---|---:|---:|---:|---:|
+| 8-bit, per-tensor | 37/37 | 0,05762 / 0,00885 | 0,1164 / 0,1159 | 301 245 B |
+| 8-bit, per-grouped-channel, group 32 | 37/37 | 0,01339 / 0,00304 | 0,1149 / 0,1166 | 405 252 B |
+
+Grouped-вариант пропустил две convolution-матрицы с числом каналов 432 и 48: оно не делится на group size 32. Оба режима остались на CPU, не ускорили трёхмодульный граф и внесли большее отклонение, чем FP16. 8-bit palettization здесь не является подтверждённым путём к ANE или ускорению.
+
+### Граница текущей конверсии
+
+Файл TZF содержит именованные, размерно описанные и иногда блочно-квантованные веса плюс конфигурацию модели; он не содержит ONNX graph. Парсер `extract.py`/`extract-layer.py` умеет декодировать только выбранные матрицы. Чтобы получить полный ONNX/Core ML encoder, нужно перенести семантику Rust вручную или найти исходный exporter: embedding frontend, 6 Zipformer stack с различной шириной, downsampling, 15 layers, относительным позиционным attention, тройным FFN, non-linear attention, двумя self-attention и двумя causal convolution ветками в каждом слое, bias-norm, bypass и склейкой выходов stack. Для streaming варианта ещё нужны независимые key/value/nonlinear/convolution caches каждой layer; состояния нельзя заменить фиксированным одним attention-тензором. Полный контекст можно реализовать stateless, но это отдельный большой граф.
+
+Затем decoder/joiner потребуют ещё embedding, context convolution, языковые векторы, joiner, опциональный LSTM-гибрид и динамический greedy/beam loop с обновлением контекста и остановкой по blank/duration. Установленный TZF достаточен для чтения весов, но проверенная публичная ревизия не дала checkpoint в исходном framework или готовый ONNX/exporter, а в текущем эксперименте нет полного Rust↔ONNX reference. Поэтому на данный момент получены только три последовательных модуля; утверждать наличие ONNX encoder, decoder или joiner нельзя. `coreml-native` — Rust API к выполнению готовых Core ML моделей; он не восстанавливает отсутствующий граф и не меняет решение compute planner, потому интеграция в runtime сейчас не обоснована.
+
+### Аппаратная трасса
+
+Попытка `xcrun xctrace record --template 'Core AI' --instrument 'Neural Engine' ...` остановила короткий Python-запуск: дочерний процесс оставался без CPU-прогресса около 90 секунд. После остановки остался только `/tmp/tiny-m4-coreai.trace/Trace1.run/RunIssues.storedata` (40 KB); `xcrun xctrace export --input /tmp/tiny-m4-coreai.trace --toc` вернул `Document Missing Template Error`. Это неполный trace, он не подтверждает и не опровергает исполнение на ANE. Следовательно, в этом опыте нет Instruments доказательства ANE; compute plan всё равно показывал CPU для каждого проверенного графа.
+
+### Повторение M4-эксперимента
+
+Запись и модель должны быть доступны локально; модель не скачивается. Временный capture checkout из предыдущего раздела создаёт `/tmp/tiny-ref-*.f32`. Для этого результата вместо WAV подайте выбранный 2-секундный диапазон MKV:
+
+```sh
+TINY_AUDIO="$HOME/Downloads/Метрики Kubernetes — Deckhouse Observability — Владимир Гурьянов [gneXsBpJGFQ].mkv"
+TINY_MODEL="$HOME/Library/Application Support/SpeechRuntime/Models/tinyasr-en-ru-uk/model.tzf"
+ffmpeg -v error -ss 60 -t 2 -i "$TINY_AUDIO" -f f32le -acodec pcm_f32le -ac 1 -ar 16000 - | TINY_CAPTURE=1 /tmp/tiny-ref-upstream/target/release/capture "$TINY_MODEL"
+/tmp/sr-tiny-coreml/venv/bin/python experiments/tinyasr-coreml/extract.py
+/tmp/sr-tiny-coreml/venv/bin/python experiments/tinyasr-coreml/extract-layer.py
+OPENBLAS_NUM_THREADS=1 /tmp/sr-tiny-coreml/venv/bin/python experiments/tinyasr-coreml/layer-real.py 96
+OPENBLAS_NUM_THREADS=1 /tmp/sr-tiny-coreml/venv/bin/python experiments/tinyasr-coreml/ff-ane-real.py
+OPENBLAS_NUM_THREADS=1 /tmp/sr-tiny-coreml/venv/bin/python experiments/tinyasr-coreml/palettize-real.py
+```
+
+Не запускайте серии параллельно: capture-патч, Core ML пакеты и временные файлы используют фиксированные пути `/tmp/tiny-ref-*` и `/tmp/sr-tiny-coreml`.

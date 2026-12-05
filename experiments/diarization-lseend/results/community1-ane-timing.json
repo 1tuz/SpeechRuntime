@@ -1,0 +1,26 @@
+[
+  {
+    "meeting": "2-one-to-one",
+    "duration_s": 172.218,
+    "inference_s": 0.9277279376983643,
+    "process_real_s": 0.99,
+    "peak_rss_bytes": 605536256,
+    "speakers": 2
+  },
+  {
+    "meeting": "5-it-product",
+    "duration_s": 415.52,
+    "inference_s": 2.0831249952316284,
+    "process_real_s": 2.12,
+    "peak_rss_bytes": 532758528,
+    "speakers": 3
+  },
+  {
+    "meeting": "7-bi-platform",
+    "duration_s": 710.2,
+    "inference_s": 3.616650938987732,
+    "process_real_s": 3.66,
+    "peak_rss_bytes": 549339136,
+    "speakers": 5
+  }
+]
