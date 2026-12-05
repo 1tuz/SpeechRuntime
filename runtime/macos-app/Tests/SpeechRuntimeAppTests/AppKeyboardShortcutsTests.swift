@@ -18,6 +18,11 @@ final class AppKeyboardShortcutsTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testShortcutRecorderFieldInitializesWithoutKeyboardShortcutsBundleModule() {
+        _ = AppShortcutRecorderField(for: AppKeyboardShortcutName.togglePanel)
+    }
+
     private func signature(_ shortcut: KeyboardShortcuts.Shortcut) -> String {
         "\(shortcut.carbonKeyCode)-\(shortcut.carbonModifiers)"
     }

@@ -105,6 +105,7 @@ private struct RuntimeSettingsView: View {
     @State private var connectionError: String?
     @State private var connectionTesting = false
     @State private var connectionPending = false
+    @State private var shortcutsRevision = 0
 
     var body: some View {
         NavigationSplitView {
@@ -181,9 +182,9 @@ private struct RuntimeSettingsView: View {
         Form {
             Section {
                 ForEach(AppKeyboardShortcutName.all, id: \.rawValue) { name in
-                    KeyboardShortcuts.Recorder(for: name) {
-                        Text(AppKeyboardShortcutName.label(for: name))
-                    }
+                    AppShortcutRecorderRow(
+                        name: name,
+                        label: AppKeyboardShortcutName.label(for: name))
                 }
             } header: {
                 Text(L("settings.group.shortcuts.global"))
@@ -194,10 +195,12 @@ private struct RuntimeSettingsView: View {
             Section {
                 Button(L("settings.shortcuts.restoreDefaults")) {
                     KeyboardShortcuts.reset(AppKeyboardShortcutName.all)
+                    shortcutsRevision += 1
                 }
             }
             .listRowBackground(Color.clear)
         }
+        .id(shortcutsRevision)
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
     }

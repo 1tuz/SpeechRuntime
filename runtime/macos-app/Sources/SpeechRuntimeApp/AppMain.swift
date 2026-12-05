@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import Combine
+import KeyboardShortcuts
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -58,14 +59,13 @@ struct SpeechRuntimeApplication {
                 exit(1)
             }
         }
-        guard let shortcutBundleURL = Bundle.main.resourceURL?
-            .appendingPathComponent("KeyboardShortcuts_KeyboardShortcuts.bundle", isDirectory: true),
-              let shortcutBundle = Bundle(url: shortcutBundleURL),
-              shortcutBundle.localizedString(forKey: "record_shortcut", value: nil, table: nil) != "record_shortcut"
-        else {
-            fputs("Packaged KeyboardShortcuts resources are unavailable.\n", stderr)
+        _ = NSApplication.shared
+        let probe = AppShortcutRecorderField(for: AppKeyboardShortcutName.togglePanel)
+        guard KeyboardShortcuts.getShortcut(for: AppKeyboardShortcutName.togglePanel) != nil else {
+            fputs("Default keyboard shortcut failed to register.\n", stderr)
             exit(1)
         }
+        _ = probe
         print("Packaged resources OK.")
         exit(0)
     }

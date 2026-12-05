@@ -178,6 +178,14 @@
 "shortcut.openDictionary" = "Open Dictionary";
 "shortcut.openSettings" = "Open Settings";
 "shortcut.toggleService" = "Toggle Service";
+"settings.shortcuts.record" = "Record Shortcut";
+"settings.shortcuts.press" = "Press Shortcut";
+"settings.shortcuts.ok" = "OK";
+"settings.shortcuts.useAnyway" = "Use Anyway";
+"settings.shortcuts.conflictMenu" = "“%@” already uses this shortcut.";
+"settings.shortcuts.conflictSystem" = "This shortcut is reserved by macOS.";
+"settings.shortcuts.conflictSystemNote" = "You can change reserved shortcuts in System Settings → Keyboard.";
+"settings.shortcuts.conflictDisallowed" = "This shortcut is not allowed for sandboxed apps on this macOS version. Add Command or Control, or choose another shortcut.";
 "settings.tab.models" = "Models";
 "settings.tab.connection" = "Connection";
 "settings.group.connection" = "Listener";

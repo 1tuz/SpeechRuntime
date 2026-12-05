@@ -178,6 +178,14 @@
 "shortcut.openDictionary" = "Открыть словарь";
 "shortcut.openSettings" = "Открыть настройки";
 "shortcut.toggleService" = "Включить или выключить службу";
+"settings.shortcuts.record" = "Записать сочетание";
+"settings.shortcuts.press" = "Нажмите сочетание";
+"settings.shortcuts.ok" = "OK";
+"settings.shortcuts.useAnyway" = "Всё равно использовать";
+"settings.shortcuts.conflictMenu" = "«%@» уже использует это сочетание.";
+"settings.shortcuts.conflictSystem" = "Это сочетание зарезервировано macOS.";
+"settings.shortcuts.conflictSystemNote" = "Зарезервированные сочетания можно изменить в Системные настройки → Клавиатура.";
+"settings.shortcuts.conflictDisallowed" = "Для приложений в песочнице на этой версии macOS такое сочетание недопустимо. Добавьте Command или Control либо выберите другое сочетание.";
 "settings.tab.models" = "Модели";
 "settings.tab.connection" = "Подключение";
 "settings.group.connection" = "Слушатель";
