@@ -94,9 +94,14 @@ if [[ -n "$DR_FILE" ]]; then
   fi
 fi
 
-# Fingerprint via security (optional when cert is in keychain)
-if security find-certificate -c "$IDENTITY" -Z 2>/dev/null | grep -qi "$SHA256"; then
-  echo "certificate fingerprint OK"
+# Pin the leaf of the actual signature, including on machines without its private key.
+CERT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/sr-cert.XXXXXX")"
+trap 'rm -rf "$CERT_DIR"' EXIT
+codesign -d --extract-certificates="$CERT_DIR/leaf" "$APP"
+ACTUAL_SHA256="$(shasum -a 256 "$CERT_DIR/leaf0" | awk '{print toupper($1)}')"
+if [[ "$ACTUAL_SHA256" != "$(printf '%s' "$SHA256" | tr '[:lower:]' '[:upper:]')" ]]; then
+  echo "::error::unexpected signing certificate SHA-256 for $BUNDLE_ID" >&2
+  exit 1
 fi
 
 echo "macos-signing-verify-bundle: OK ($BUNDLE_ID)"

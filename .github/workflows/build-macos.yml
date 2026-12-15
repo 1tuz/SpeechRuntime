@@ -228,7 +228,7 @@ jobs:
           MACOS_SIGNING_POLICY: Config/macos-signing-policy.json
         run: |
           set -euo pipefail
-          bash scripts/macos-signing-verify-bundle.sh dist/Speech\ Runtime.app --bundle-id com.speechruntime.app --require-dr
+          bash scripts/verify-release-dmg.sh dist/SpeechRuntime-macos-arm64.dmg "${GITHUB_REF_NAME#v}"
 
       - name: Remove ephemeral keychain
         if: always() && startsWith(github.ref, 'refs/tags/v')
