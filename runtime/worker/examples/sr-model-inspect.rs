@@ -53,5 +53,6 @@ mod tests {
             "gigaam-v4-rnnt"
         );
         assert!(model_id_for_architecture("parakeet").is_err());
+        assert!(model_id_for_architecture("gigaam_zapformer").is_err());
     }
 }

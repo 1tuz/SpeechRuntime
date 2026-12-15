@@ -573,6 +573,8 @@ mod tests {
         assert!(check_model_identity("parakeet-ultra", "parakeet").is_ok());
         assert!(check_model_identity("gigaam", "gigaam").is_ok());
         assert!(check_model_identity("gigaam", "gigaam_v4").is_err());
+        assert!(check_model_identity("gigaam", "gigaam_zapformer").is_err());
+        assert!(check_model_identity("gigaam-v4-rnnt", "gigaam_zapformer").is_err());
     }
 
     #[test]

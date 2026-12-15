@@ -117,7 +117,7 @@ jobs:
 
       - name: Checkout pinned Wavo fork
         env:
-          WAVO_FORK_SHA: 4f98318b2d6ea0b8dc2ffda07e3c4e8a5ad8ff19
+          WAVO_FORK_SHA: f667c16b018447b7611055920b8d2c5771a69f25
         run: |
           mkdir -p ../wavo
           curl --fail --location --retry 3 "https://codeload.github.com/1tuz/wavo/tar.gz/$WAVO_FORK_SHA" -o "$RUNNER_TEMP/wavo.tar.gz"

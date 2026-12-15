@@ -1,14 +1,15 @@
 # GigaAM-v4 companion integration
 
-Patch base: `1tuz/SpeechRuntime` commit
-`5c116530c5f20834ba0b915a1fe633d9f5eb11d7`.
+The worker pins [1tuz/wavo](https://github.com/1tuz/wavo/commit/f667c16b018447b7611055920b8d2c5771a69f25)
+at `f667c16b018447b7611055920b8d2c5771a69f25`. It incorporates upstream Wavo 0.9.0 through
+`e162760ed29417e9aa09c65479a3fe8c1941e94b` and preserves the fork's
+`Model::align_words` for `POST /v1/audio/align`.
 
-The worker depends on the pinned `1tuz/wavo` fork at commit
-`4f98318b2d6ea0b8dc2ffda07e3c4e8a5ad8ff19` (branch `codex/gigaam-v4`). This fork
-commit is based on upstream Wavo v0.6.0, commit
-`085e861993c5a143577c2772517f941f43f3b13e`, and contains the GigaAM-v4 patch
-plus `Model::align_words`, the CTC Viterbi word alignment behind
-`POST /v1/audio/align`. The earlier pin `9d7a02c9…` carries only GigaAM-v4.
+The app's v4 weights use the fork's `gigaam_v4` format. Upstream Zapformer
+weights share their GGUF architecture with older GigaAM files. The fork
+identifies those imports as `gigaam_zapformer` so they cannot silently replace
+either managed model. The packaged v4 converter and artifact remain unchanged.
+
 GitHub Actions fetches the pinned commit into the sibling `../wavo` before
 building. The build does not depend on an uncommitted local patch or a moving
 branch name.
@@ -18,12 +19,12 @@ For a clean local checkout, prepare the sibling Wavo directory:
 ```sh
 git init ../wavo
 git -C ../wavo remote add origin https://github.com/1tuz/wavo.git
-git -C ../wavo fetch --depth=1 origin 4f98318b2d6ea0b8dc2ffda07e3c4e8a5ad8ff19
+git -C ../wavo fetch --depth=1 origin f667c16b018447b7611055920b8d2c5771a69f25
 git -C ../wavo checkout --detach FETCH_HEAD
-test "$(git -C ../wavo rev-parse HEAD)" = 4f98318b2d6ea0b8dc2ffda07e3c4e8a5ad8ff19
+test "$(git -C ../wavo rev-parse HEAD)" = f667c16b018447b7611055920b8d2c5771a69f25
 ```
 
-`runtime/worker/Cargo.toml` uses that exact relative path with version `0.6.0`;
+`runtime/worker/Cargo.toml` uses that exact relative path with version `0.9.0`;
 there is no unpublished Git revision or silent crates.io fallback.
 The repository's `install.sh` and in-app updater still point at upstream released
 DMGs. They do not install this unpublished local patch. Build this fork locally;
@@ -105,8 +106,25 @@ Unknown values fail rather than selecting Auto. The reserved model ID
 
 The existing optional Nemotron diarization CLI, its pins and its post-transcription
 API are unchanged. Parakeet Ultra keeps its existing model revision and downloader.
-The worker's Wavo library moves from 0.4 to the forked 0.6 API; verify the existing
-Parakeet transcription suite on the target Mac before releasing the application.
+Verify the Parakeet transcription suite on the target Mac before release.
+
+## December 2026 sync checks
+
+On Apple Silicon, 60 worker and example tests passed with `cargo test --locked
+--all-targets --manifest-path runtime/worker/Cargo.toml`. In the sibling checkout,
+`cargo test --locked --no-default-features --features hub --lib` passed 129 tests.
+With the original reference WAVs in `3rd/samples`, run the legacy regression suite
+from that checkout using the installed Q8 file.
+
+```sh
+export WAVO_GIGAAM_V4_GGUF="$HOME/Library/Application Support/SpeechRuntime/Models/gigaam-v4-rnnt-e2e-q8.gguf"
+cargo test --locked --no-default-features --test gigaam4 -- --ignored --test-threads=1
+```
+
+CPU and Metal passed the original text, token and timing checks. Applying the upstream
+mid-phrase blank penalty to the legacy model moved a punctuation token by 120 ms
+on the Russian sample, beyond the 40 ms tolerance. The legacy path keeps that penalty
+at zero. This check does not measure recognition quality on IT speech.
 
 ## Validation boundary
 

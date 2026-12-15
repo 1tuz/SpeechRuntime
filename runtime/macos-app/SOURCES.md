@@ -60,7 +60,7 @@ does not determine the weight license.
 
 ## GigaAM model provenance
 
-The ASR worker links to the patched Wavo v0.6.0 checkout next to this repository.
+The ASR worker links to the patched Wavo v0.9.0 checkout next to this repository.
 `scripts/check-wavo-fork.sh` checks the local Cargo binding. The optional diarization
 CLI keeps its existing separate pinned distribution.
 
