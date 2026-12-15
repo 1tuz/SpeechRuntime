@@ -35,12 +35,12 @@ IDENTITY="$(jq -r --arg id "$BUNDLE_ID" '.bundle_registry[$id].identity_override
 SHA1="$(jq -r --arg id "$BUNDLE_ID" '.bundle_registry[$id].certificate_sha1_override // .certificate_sha1' "$POLICY")"
 SHA256="$(jq -r --arg id "$BUNDLE_ID" '.bundle_registry[$id].certificate_sha256_override // .certificate_sha256' "$POLICY")"
 
-if codesign -dv --verbose=4 "$APP" 2>&1 | grep -q 'Signature=adhoc'; then
+AUTH="$(codesign -dv --verbose=4 "$APP" 2>&1)"
+if [[ "$AUTH" == *"Signature=adhoc"* ]]; then
   echo "::error::adhoc signature on $APP — release forbidden" >&2
   exit 1
 fi
 
-AUTH="$(codesign -dv --verbose=4 "$APP" 2>&1 || true)"
 echo "$AUTH"
 if ! echo "$AUTH" | grep -qi "Authority=${IDENTITY}"; then
   if ! echo "$AUTH" | grep -qi "${SHA1}"; then
@@ -56,7 +56,8 @@ fi
 
 while IFS= read -r -d '' MACHO; do
   file -b "$MACHO" | grep -q 'Mach-O' || continue
-  if codesign -dv "$MACHO" 2>&1 | grep -q 'Signature=adhoc'; then
+  NESTED_AUTH="$(codesign -dv --verbose=4 "$MACHO" 2>&1)"
+  if [[ "$NESTED_AUTH" == *"Signature=adhoc"* ]]; then
     echo "::error::nested adhoc: ${MACHO#"$APP"/}" >&2
     exit 1
   fi
