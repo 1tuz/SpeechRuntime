@@ -82,10 +82,18 @@ MACOS_SIGNING_POLICY=Config/macos-signing-policy.json \
 }
 ```
 
+Для сборки воркера нужен Rust 1.95 или новее (Earshot 2) и [закреплённый форк Wavo](../docs/gigaam-v4-fork.md).
+Проверка из корня проекта — `cargo test --locked --all-targets --manifest-path runtime/worker/Cargo.toml`.
+
+Отдельный процесс TinyASR использует ревизию `b73ffea21edba35461d3d651cb6f12960325fe7a`.
+Она сохраняет автоматический выбор между русским и английским для каждого фрагмента.
+Следующая ревизия требует заранее указать один язык. Файлы распознавателя и VAD
+остались побайтно прежними, поэтому для них сохранена исходная ревизия в `TinyASRSpec`.
+
 Запуск:
 
 ```bash
-cd runtime/worker && cargo build --release
+cd runtime/worker && cargo build --release --locked
 cd ../daemon && swift build
 cp ../worker/target/release/sr-worker .build/debug/sr-worker
 .build/debug/speech-runtime --config ../models.json --port 8477 \

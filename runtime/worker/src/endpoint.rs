@@ -2,7 +2,7 @@
 
 use crate::protocol::SessionConfig;
 
-pub const FRAME: usize = 256; // 16 ms at 16 kHz, what earshot scores
+pub const FRAME: usize = earshot::FRAME_SIZE; // 16 ms at 16 kHz, what earshot scores
 const SR: i64 = 16_000;
 
 #[derive(Debug)]

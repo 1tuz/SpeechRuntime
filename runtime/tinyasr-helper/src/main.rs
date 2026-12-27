@@ -45,7 +45,10 @@ fn load(asr: &Path, vad: &Path) -> Result<Models, String> {
 
 fn transcript(models: &Models, pcm: &[f32], language: &str) -> (String, Vec<Word>) {
     let allowed: Vec<&str> = if language.is_empty() { vec!["ru", "en"] } else { vec![language] };
-    let words: Vec<Word> = Transcription::new(models, pcm, &allowed, DEFAULT_BEAM).flatten().collect();
+    let mut transcription = Transcription::new(models, &allowed, DEFAULT_BEAM);
+    transcription.push(pcm);
+    transcription.finish();
+    let words: Vec<Word> = transcription.flatten().collect();
     let mut text = String::new();
     for word in &words {
         if !text.is_empty() && !word.join { text.push(' '); }

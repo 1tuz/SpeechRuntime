@@ -144,3 +144,10 @@ words (WER 6.11% and 6.31%). The source texts are unverified scenarios and
 the sample was not random; this does not establish a quality ranking. Both
 were loaded and transcribed using the installed v0.4.12 CPU worker. Metal and
 ANE remain unverified.
+
+## WGPU compatibility
+
+Keep WGPU 30.0.2 with this fork. With 31.0.1 and the optional submission
+index handled, the GigaAM v4 Q8 regression above passed on CPU but failed
+on Metal at `CommandEncoder::finish` with `missing byte ranges: 24..28`
+for immediate data. Both tests passed again with 30.0.2 on the same Mac.

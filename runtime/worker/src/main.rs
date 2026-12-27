@@ -463,7 +463,7 @@ impl Worker {
             let started = (profile && frames > 0).then(std::time::Instant::now);
             for index in 0..frames {
                 let frame = &buf[index * FRAME..(index + 1) * FRAME];
-                let score = session.detector.predict_f32(frame);
+                let score = session.detector.predict(frame).as_f32();
                 if let Some(event) = session.endpointer.feed(frame, score) {
                     events.push(event);
                 }
@@ -568,7 +568,7 @@ impl Worker {
         if !carry.is_empty() {
             let mut frame = vec![0.0f32; FRAME];
             frame[..carry.len()].copy_from_slice(&carry);
-            let score = entry.detector.predict_f32(&frame);
+            let score = entry.detector.predict(&frame).as_f32();
             if let Some(event) = entry.endpointer.feed_tail(&carry, score) {
                 events.push(event);
             }

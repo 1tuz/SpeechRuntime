@@ -11,20 +11,23 @@
 
 | Файл | Что делает |
 |---|---|
-| `fluid-asr/` | Swift-пакет поверх FluidAudio v0.17.7: `asr` (Parakeet v3/ultra), `nemotron` (батч + hotwords), `stream-nemotron` (подача 20-мс порциями по часам), `diarize` (offline VBx + RTTM) |
+| `fluid-asr/` | Swift-пакет поверх FluidAudio v0.18.8: `asr` (Parakeet v3/ultra), `nemotron` (батч + hotwords), `stream-nemotron` (подача 20-мс порциями по часам), `diarize` (offline VBx + RTTM) |
 | `gigaam_batch.py` | GigaAM v3 / Multilingual через пакет `gigaam` 0.2.0, torch CPU |
 | `qwen3_asr_batch.py` | Qwen3-ASR-0.6B через `mlx-qwen3-asr`, с `--context` |
 
 Сборка Swift-раннера:
 
 ```bash
+mkdir -p experiments/corpus/local/tools
 cd experiments/corpus/local/tools
-git clone --depth 1 --branch v0.17.7 https://github.com/FluidInference/FluidAudio.git
-cd "../../runners/fluid-asr" && swift build -c release
+git clone --depth 1 --branch v0.18.8 https://github.com/FluidInference/FluidAudio.git
+cd "../../../runners/fluid-asr" && swift build -c release
 ```
 
 FluidAudio подключается как локальная зависимость по пути
-`../../corpus/local/tools/FluidAudio`; в Git попадает только обёртка.
+`../../corpus/local/tools/FluidAudio`; в Git попадает только обёртка. Для существующей копии проверьте
+`git -C experiments/corpus/local/tools/FluidAudio rev-parse HEAD` из корня проекта.
+Тег v0.18.8 соответствует `7e73ea3099706a21cf06e478c4440d1e9cdd0830`.
 
 ## Метрики
 

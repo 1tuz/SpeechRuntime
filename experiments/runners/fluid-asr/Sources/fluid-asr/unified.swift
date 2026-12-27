@@ -4,7 +4,7 @@ import FluidAudio
 import Foundation
 
 // Unified FastConformer-RNNT (FluidInference/parakeet-unified-en-0.6b-coreml):
-// офлайн-батч и стриминг в одном чекпойнте. В FluidAudio v0.17.7 у чекпойнта
+// офлайн-батч и стриминг в одном чекпойнте. У этого чекпойнта
 // нет языковых промптов, модель английская — для русского не применять.
 //
 // fluid-asr unified --files list.txt --out-dir DIR [--int8] [--streaming]
@@ -144,8 +144,8 @@ func runUnified(_ args: Args) async {
     let meta: [String: Any] = [
         "status": "unverified_hypotheses_not_benchmark",
         "model": "parakeet-unified-en-0.6b",
-        "language": "en (языковых промптов в v0.17.7 нет)",
-        "engine": "FluidAudio v0.17.7 CoreML",
+        "language": "en",
+        "engine": "FluidAudio CoreML (локальная копия)",
         "precision": isInt8 ? "int8" : "fp16",
         "mode": streaming ? "streaming" : "offline-15s",
         "window": "\(config.leftFrames)_\(config.chunkFrames)_\(config.rightFrames)",

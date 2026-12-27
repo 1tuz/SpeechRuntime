@@ -45,7 +45,11 @@ pub fn split_batch_pcm(pcm: &[f32], max_chunk_ms: u32) -> Vec<Chunk> {
     let mut scores = Vec::with_capacity(frames);
     for index in 0..frames {
         let frame = &pcm[index * FRAME..(index + 1) * FRAME];
-        scores.push((index, detector.predict_f32(frame)));
+        // Advance the state even through digital silence. The detector's
+        // context can otherwise rank zero-filled pauses above nearby noise.
+        let score = detector.predict(frame).as_f32();
+        let score = if frame.iter().all(|&x| x == 0.0) { 0.0 } else { score };
+        scores.push((index, score));
     }
 
     let mut cuts = Vec::new();
@@ -92,11 +96,11 @@ fn best_cut(scores: &[(usize, f32)], target: usize, len: usize) -> usize {
             // Strictly quieter, or equally quiet and centred nearer the target.
             None => true,
             Some((best_mean, best_start)) => {
-                let mid = (start + MIN_SILENCE_FRAMES / 2) as i64;
-                let best_mid = (best_start + MIN_SILENCE_FRAMES / 2) as i64;
+                let mid = (start + MIN_SILENCE_FRAMES / 2) * FRAME;
+                let best_mid = (best_start + MIN_SILENCE_FRAMES / 2) * FRAME;
                 mean + 1e-12 < best_mean
                     || ((mean - best_mean).abs() < 1e-12
-                        && (mid - target as i64).abs() < (best_mid - target as i64).abs())
+                        && mid.abs_diff(target) < best_mid.abs_diff(target))
             }
         };
         if take {
@@ -150,8 +154,15 @@ mod tests {
     }
 
     #[test]
+    fn equal_scores_choose_the_nearest_frame_to_the_target() {
+        let scores: Vec<_> = (0..1000).map(|i| (i, 0.0)).collect();
+        let target = 500 * FRAME + 1;
+        assert_eq!(best_cut(&scores, target, 1000 * FRAME), 500 * FRAME);
+    }
+
+    #[test]
     fn cut_prefers_silence() {
-        // 10 s speech, 1 s silence, 10 s speech: the cut must land in the pause.
+        // 10 s DC offset, 1 s digital silence, 10 s DC offset: the cut must land in the pause.
         let mut pcm = seconds(10);
         pcm.extend(vec![0.0; 16_000]);
         pcm.extend(seconds(10));

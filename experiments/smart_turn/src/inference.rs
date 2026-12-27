@@ -25,7 +25,7 @@ impl Detector {
     pub fn load(path: &Path) -> Result<Self, String> {
         let bytes =
             fs::read(path).map_err(|error| format!("read model {}: {error}", path.display()))?;
-        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let digest = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
         if digest != MODEL_SHA256 {
             return Err(format!(
                 "model SHA-256 mismatch: expected {MODEL_SHA256}, got {digest}"

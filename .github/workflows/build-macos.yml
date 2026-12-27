@@ -19,17 +19,17 @@ jobs:
   # downloaded archive to the GitHub Release together with the DMG, so a tag
   # release always ships a matching helper (the app resolves it by tag).
   tinyasr-helper:
+    env:
+      TINYASR_REVISION: b73ffea21edba35461d3d651cb6f12960325fe7a
     runs-on: macos-26
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       # The helper crate declares `tinyasr = { path = "../upstream" }`, so the
       # pinned upstream checkout must sit at runtime/upstream. Shallow codeload
       # tarball, same pattern as the Wavo checkout in the build job.
       - name: Checkout pinned tinyasr upstream
-        env:
-          TINYASR_REVISION: bcf0eb100590d737f07952736d9391fa18d88c49
         run: |
           mkdir -p runtime/upstream
           curl --fail --location --retry 3 "https://codeload.github.com/dkaraush/tinyasr/tar.gz/${TINYASR_REVISION}" -o "$RUNNER_TEMP/tinyasr.tar.gz"
@@ -41,8 +41,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: runtime/tinyasr-helper/target
-          key: cargo-helper-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtime/tinyasr-helper/Cargo.toml') }}
-          restore-keys: cargo-helper-${{ runner.os }}-${{ runner.arch }}-
+          key: cargo-helper-${{ runner.os }}-${{ runner.arch }}-${{ env.TINYASR_REVISION }}-${{ hashFiles('runtime/tinyasr-helper/Cargo.toml') }}
 
       # tinyasr has zero third-party dependencies: no registry access needed.
       - name: Build tinyasr helper (release)
@@ -50,8 +49,6 @@ jobs:
         run: cargo build --offline --release
 
       - name: Package helper archive
-        env:
-          TINYASR_REVISION: bcf0eb100590d737f07952736d9391fa18d88c49
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -85,7 +82,7 @@ jobs:
           ls -l dist
 
       - name: Upload helper archive artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: sr-tinyasr-arm64
           path: |
@@ -101,7 +98,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Verify release tag matches app version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -241,7 +238,7 @@ jobs:
           ls -l ./*.dmg ./*.sha256
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: speech-runtime-macos
           path: |
