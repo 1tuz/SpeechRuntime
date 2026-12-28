@@ -4,6 +4,14 @@ import XCTest
 @testable import SpeechRuntimeApp
 
 final class FinderNormalizationTests: XCTestCase {
+    func testRecoverySaveRefusesAnExistingFile() throws {
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent("finder-recovery-\(UUID()).txt")
+        defer { try? FileManager.default.removeItem(at: destination) }
+        try FinderTranscriptionQueue.writeRecoveredTranscript("first", to: destination)
+        XCTAssertThrowsError(try FinderTranscriptionQueue.writeRecoveredTranscript("replacement", to: destination))
+        XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "first")
+    }
+
     func testNormalizationOptionsAreOptInAndSnapshottedForQueuedJob() throws {
         XCTAssertEqual(FinderNormalizationOptions(enabled: false), .disabled)
         let selected = FinderNormalizationOptions(enabled: true)

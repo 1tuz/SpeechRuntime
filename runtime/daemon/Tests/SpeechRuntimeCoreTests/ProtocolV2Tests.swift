@@ -41,6 +41,7 @@ final class ProtocolV2Tests: XCTestCase {
         for _ in 0..<total { buffer.append(WorkerClient.SessionEvent(name: "final", data: ["text": filler])) }
         XCTAssertGreaterThan(buffer.droppedCount, 0, "byte cap must force drops")
         XCTAssertLessThanOrEqual(buffer.bufferedBytes, SessionEventBuffer.byteCap)
+        XCTAssertEqual(buffer.bufferedBytes, perEvent * buffer.events.count)
         XCTAssertEqual(buffer.totalCount, total, "total count still advances cursors")
         XCTAssertEqual(buffer.events.count + buffer.droppedCount, total)
         let (events, next) = buffer.slice(since: buffer.droppedCount)

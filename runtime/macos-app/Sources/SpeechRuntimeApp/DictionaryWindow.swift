@@ -441,6 +441,10 @@ private struct DictionaryEntryEditor: View {
                             }
                         }
                     }
+                    Toggle(L("review59.confirm"), isOn: Binding(
+                        get: { entry.reviewOnly == true },
+                        set: { model.updateEntry(entry.id, \.reviewOnly, to: $0) }))
+                        .toggleStyle(.switch).controlSize(.small)
                     Toggle(L("dictionary.enabled"), isOn: binding(\.enabled))
                         .toggleStyle(.switch).controlSize(.small)
                     DisclosureGroup(L("dictionary.advanced"), isExpanded: $advanced) {
@@ -451,6 +455,7 @@ private struct DictionaryEntryEditor: View {
                     }.font(.callout)
                 }
                 .disabled(!model.canEdit)
+                PhraseChecksView(model: model)
                 DictionaryPhrasePreview(model: model, addVariant: addVariant)
                 Text(L("dictionary.clientNote")).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -521,11 +526,11 @@ private struct DictionaryPhrasePreview: View {
                     HStack(alignment: .top, spacing: 8) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("\(proposal.observed) → \(proposal.replacement)").font(.callout).textSelection(.enabled)
-                            Text(L(proposal.entryID == nil ? "dictionary.preview.repairNote" : "dictionary.preview.similarNote"))
+                            Text(L(proposal.confirmation ? "review59.confirm" : proposal.entryID == nil ? "dictionary.preview.repairNote" : "dictionary.preview.similarNote"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 4)
-                        if proposal.entryID != nil {
+                        if proposal.entryID != nil && !proposal.confirmation {
                             Button(L("dictionary.preview.addVariant")) { addVariant(proposal) }
                                 .controlSize(.small).disabled(!model.canEdit)
                         }

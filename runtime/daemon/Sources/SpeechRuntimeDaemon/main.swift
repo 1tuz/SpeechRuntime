@@ -112,7 +112,8 @@ struct Daemon {
             }
             let monitor = Task {
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 30 * 1_000_000_000)
+                    do { try await Task.sleep(nanoseconds: 30 * 1_000_000_000) } catch { break }
+                    await router.sweepSessions()
                     let generation = await worker.generation
                     let busy = await idle.busyModels(generation: generation)
                     await worker.unloadIdleModels(after: idleSeconds, keeping: busy)

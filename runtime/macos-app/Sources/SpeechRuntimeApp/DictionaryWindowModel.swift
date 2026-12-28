@@ -50,7 +50,7 @@ final class DictionaryWindowModel: ObservableObject {
         }
     }
 
-    private var baseline = DictionaryDocument()
+    private(set) var baseline = DictionaryDocument()
     private var sourceData: Data?
     private var active = false
     private var editGeneration = 0
@@ -369,6 +369,7 @@ final class DictionaryWindowModel: ObservableObject {
 
 struct DictionaryPreviewSuggestion: Identifiable {
     let id: String
+    let confirmation: Bool
     let observed: String
     let replacement: String
     let entryID: String?
@@ -376,6 +377,7 @@ struct DictionaryPreviewSuggestion: Identifiable {
 
     init(_ value: TextSuggestion, generation: Int) {
         id = "\(value.start):\(value.length):\(value.entryID ?? "repair"):\(value.replacement)"
+        confirmation = value.reason == "dictionary confirmation"
         observed = value.observed
         replacement = value.replacement
         entryID = value.entryID

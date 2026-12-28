@@ -1,5 +1,6 @@
 #if os(macOS)
 import AVFoundation
+import AppKit
 import Combine
 import Foundation
 import Darwin
@@ -30,6 +31,46 @@ final class LiveTranscriptionModel: ObservableObject {
     /// replacements it has made so far.
     @Published private(set) var dictionaryEnabled = false
     @Published private(set) var replacementCount = 0
+    @Published private(set) var reviewedEdits: [LiveDictionaryEdit] = []
+    @Published private(set) var latencySamples = [FinalLatency]()
+    @Published private(set) var untimedFinals = 0
+    @Published private(set) var missedEvents = false
+
+    func undoEdit(_ id: UUID) -> Bool {
+        guard let edit = reviewedEdits.first(where: { $0.id == id }),
+              let index = segments.firstIndex(where: { $0.id == edit.segmentID }),
+              let updated = edit.applying(to: segments[index].text) else { return false }
+        segments[index].text = updated
+        let delta = (edit.from as NSString).length - edit.range.length
+        reviewedEdits = reviewedEdits.compactMap { item in
+            guard item.id != id else { return nil }
+            guard item.segmentID == edit.segmentID else { return item }
+            guard item.expectedText == edit.expectedText else { return item }
+            var next = item
+            if item.range.location >= NSMaxRange(edit.range) { next.range.location += delta }
+            else if NSMaxRange(item.range) > edit.range.location { return nil }
+            next.expectedText = updated
+            return next
+        }
+        rebuildText()
+        return true
+    }
+
+    private func rememberEdits(_ edits: [TextEdit], formatted: String, segmentID: Int) {
+        var delta = 0
+        var previousEnd = 0
+        for edit in edits.sorted(by: { $0.start < $1.start }) {
+            guard edit.start >= previousEnd, edit.start >= 0, edit.length >= 0 else { continue }
+            let range = NSRange(location: edit.start + delta, length: (edit.to as NSString).length)
+            if edit.reason == "dictionary alias", Range(range, in: formatted) != nil,
+               (formatted as NSString).substring(with: range) == edit.to {
+                reviewedEdits.append(LiveDictionaryEdit(segmentID: segmentID, range: range,
+                                                from: edit.from, to: edit.to, expectedText: formatted))
+            }
+            previousEnd = edit.start + edit.length
+            delta += (edit.to as NSString).length - edit.length
+        }
+    }
     /// Applied at once, also in the middle of a session.
     @Published var audioSource: AudioSource { didSet { audioSourceChanged() } }
 
@@ -53,6 +94,7 @@ final class LiveTranscriptionModel: ObservableObject {
                          anchoredTo anchor: LiveTranscriptCorrectionAnchor) -> Bool {
         guard anchor.original == correction.original,
               LiveTranscriptCorrectionAnchor.apply(correction, anchor: anchor, to: &segments) else { return false }
+        reviewedEdits.removeAll { $0.segmentID == anchor.segmentID }
         rebuildText()
         return true
     }
@@ -160,6 +202,35 @@ final class LiveTranscriptionModel: ObservableObject {
     /// The last source whose inputs started; a failed switch returns to it.
     private var appliedSource: AudioSource?
     private var task: Task<Void, Never>?
+    @Published var previewEnabled = false
+    @Published private(set) var draftText: String?
+    private var draftWindow = DraftWindow()
+    private var draftTask: Task<Void, Never>?
+
+    private func clearDraft() {
+        draftTask?.cancel()
+        draftTask = nil
+        draftText = nil
+        draftWindow = DraftWindow()
+    }
+
+    private func preview(_ pcm: [Float], model: String, api: RuntimeClient) {
+        guard previewEnabled, isRecording, audioSource == .microphone,
+              let samples = draftWindow.append(pcm, busy: draftTask != nil) else { return }
+        // A separate batch request cannot change the live decoder or its event cursor.
+        draftTask = Task { [weak self] in
+            do {
+                let response = try await api.transcribe(wav: Audio.wav16(samples: samples, sampleRate: 16_000), model: model)
+                guard !Task.isCancelled else { return }
+                self?.draftText = response["text"] as? String
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.draftText = L("review59.unavailable")
+            }
+            self?.draftTask = nil
+        }
+    }
+
     private var generation = 0
     private var awaitingPermission = false
     private var sourceSwitchError = false
@@ -248,10 +319,15 @@ final class LiveTranscriptionModel: ObservableObject {
 
     func start(model: String, normalize: Bool, cleanup: Bool = true, paragraphPauseMs: UInt64 = 2_000) {
         guard !isStarting, !isRecording, !isStopping else { return }
+        if !text.isEmpty && !LiveTranscriptFiles.confirmNewSession(text: text) { return }
         isStarting = true
         audioLevel = 0
         capturedAudio = false
         lastFinalLatencyMs = nil
+        latencySamples = []
+        untimedFinals = 0
+        reviewedEdits = []
+        missedEvents = false
         captureWarning = nil
         signalDiagnosticsStartedAt = ProcessInfo.processInfo.systemUptime
         signalWarningShown = false
@@ -330,10 +406,15 @@ final class LiveTranscriptionModel: ObservableObject {
                     let cursor = self.streamCursors[track, default: 0]
                     let response = try await api.events(stream: id, since: cursor, wait: wait)
                     guard self.generation == currentGeneration else { throw CancellationError() }
-                    guard let next = response["next"] as? Int, next >= cursor,
+                    let missed = response["missed_events"] as? Bool ?? false
+                    let first = response["first_available"] as? Int ?? cursor
+                    guard !missed || first > cursor else { throw LiveCaptureError.message(L("live.error.events")) }
+                    let effectiveCursor = missed ? first : cursor
+                    if missed { self.missedEvents = true }
+                    guard let next = response["next"] as? Int, next >= effectiveCursor,
                           let events = response["events"] as? [[String: Any]],
                           let ended = response["ended"] as? Bool,
-                          next - cursor == events.count else {
+                          next - effectiveCursor == events.count else {
                         throw LiveCaptureError.message(L("live.error.events"))
                     }
                     for event in events {
@@ -370,6 +451,7 @@ final class LiveTranscriptionModel: ObservableObject {
                             captureLog.info("Recognition event track=\(track.rawValue, privacy: .public) type=\(name, privacy: .public)")
                         }
                         guard name == "final" else { continue }
+                        if track == .microphone { self.clearDraft() }
                         guard let raw = data["text"] as? String else {
                             throw LiveCaptureError.message(L("live.error.events"))
                         }
@@ -416,6 +498,7 @@ final class LiveTranscriptionModel: ObservableObject {
                                    let index = self.segments.firstIndex(where: { $0.id == segmentID }),
                                    self.segments[index].text == raw {
                                     self.segments[index].text = formatting.formattedText
+                                    self.rememberEdits(formatting.edits, formatted: formatting.formattedText, segmentID: segmentID)
                                     self.rebuildText()
                                     self.replacementCount += formatting.edits.filter { $0.reason == "dictionary alias" }.count
                                 }
@@ -475,6 +558,7 @@ final class LiveTranscriptionModel: ObservableObject {
                     }
                 }
                 defer { poller.cancel() }
+                var sequences: [String: Int] = [:]
                 var pauseDetector = SmartTurnPauseDetector()
                 do {
                 for await packet in capture.samples {
@@ -489,7 +573,20 @@ final class LiveTranscriptionModel: ObservableObject {
                         self.trackTimelines[packet.track, default: AudioTimelineMap()].append(
                             startSample: self.sentSamples[packet.track, default: 0],
                             count: packet.samples.count, captureTime: packet.captureTime)
-                        let acknowledgement = try await api.streamAudio(stream: id, pcm: packet.samples)
+                        let number = sequences[id, default: 0]
+                        let acknowledgement: [String: Any]
+                        do {
+                            acknowledgement = try await api.streamAudio(stream: id, pcm: packet.samples, sequence: number)
+                        } catch RuntimeClient.Failure.transport(_) where number > 0 {
+                            // Only retry once the daemon has explicitly acknowledged sequence support.
+                            try Task.checkCancellation()
+                            acknowledgement = try await api.streamAudio(stream: id, pcm: packet.samples, sequence: number)
+                        }
+                        if let ack = acknowledgement["ack"] as? Int {
+                            guard ack == number else { throw LiveCaptureError.message(L("live.error.events")) }
+                            sequences[id] = number + 1
+                        } else if number > 0 { throw LiveCaptureError.message(L("live.error.events")) }
+                        if packet.track == .microphone { self.preview(packet.samples, model: model, api: api) }
                         guard acknowledgement["stream"] as? String == id,
                               let total = acknowledgement["samples"] as? Int,
                               total >= self.sentSamples[packet.track, default: 0] else {
@@ -640,6 +737,7 @@ final class LiveTranscriptionModel: ObservableObject {
             self.sourceSwitchInFlight = false
             self.isStarting = false
             self.awaitingPermission = false
+            self.clearDraft()
             self.isRecording = false
             self.isStopping = false
             self.task = nil
@@ -647,6 +745,7 @@ final class LiveTranscriptionModel: ObservableObject {
     }
 
     func stop() {
+        clearDraft()
         if isStarting {
             task?.cancel()
             if awaitingPermission {
@@ -809,6 +908,7 @@ final class LiveTranscriptionModel: ObservableObject {
     }
 
     private func audioSourceChanged() {
+        clearDraft()
         UserDefaults.standard.set(audioSource.rawValue, forKey: "liveAudioSource")
         smartTurnAudioGeneration += 1
         guard !restoringAudioSource else { return }
@@ -910,10 +1010,10 @@ final class LiveTranscriptionModel: ObservableObject {
 
     private func recordFinalLatency(track: AudioTrack, event: [String: Any]) {
         guard let lastVoiceMs = event["last_voice_ms"] as? UInt64,
-              let voiceTime = trackTimelines[track]?.time(atMilliseconds: lastVoiceMs) else { return }
+              let voiceTime = trackTimelines[track]?.time(atMilliseconds: lastVoiceMs) else { untimedFinals += 1; return }
         let displayedAt = AVAudioTime.seconds(forHostTime: mach_absolute_time())
         let elapsed = (displayedAt - voiceTime) * 1_000
-        guard elapsed.isFinite, elapsed >= 0, elapsed < 120_000 else { return }
+        guard elapsed.isFinite, elapsed >= 0, elapsed < 120_000 else { untimedFinals += 1; return }
         let totalMs = Int(elapsed.rounded())
         let endpointMs: Int
         if let detectedMs = event["detected_ms"] as? UInt64,
@@ -926,6 +1026,8 @@ final class LiveTranscriptionModel: ObservableObject {
         let asrMs = event["asr_ms"] as? Int ?? 0
         let deliveryMs = totalMs - endpointMs - queueMs - asrMs
         lastFinalLatencyMs = totalMs
+        latencySamples.append(FinalLatency(total: totalMs, endpoint: event["detected_ms"] == nil ? nil : endpointMs,
+                                          queue: event["queue_ms"] as? Int, asr: event["asr_ms"] as? Int))
         let diagnostics = PerformanceStore(directory: AppPaths.support.appendingPathComponent("Diagnostics"))
         if diagnostics.control().enabled {
             captureLog.notice("Dictation final latency track=\(track.rawValue, privacy: .public) total_ms=\(totalMs, privacy: .public) endpoint_ms=\(endpointMs, privacy: .public) queue_ms=\(queueMs, privacy: .public) asr_ms=\(asrMs, privacy: .public) delivery_ms=\(deliveryMs, privacy: .public)")
@@ -1232,6 +1334,44 @@ private extension Data {
     mutating func appendLittleEndian<T: FixedWidthInteger>(_ value: T) {
         var littleEndian = value.littleEndian
         Swift.withUnsafeBytes(of: &littleEndian) { append(contentsOf: $0) }
+    }
+}
+
+struct FinalLatency {
+    let total: Int
+    let endpoint: Int?
+    let queue: Int?
+    let asr: Int?
+
+    static func summary(_ samples: [Self], untimed: Int) -> String {
+        let sorted = samples.map(\.total).sorted()
+        let count = sorted.count
+        let missing = String(format: L("live59.untimed"), untimed)
+        guard let maximum = sorted.last else { return missing }
+        let median = (sorted[(count - 1) / 2] + sorted[count / 2]) / 2
+        let p95 = sorted[Int(ceil(Double(count) * 0.95)) - 1]
+        func mean(_ path: KeyPath<Self, Int?>) -> String {
+            let values = samples.compactMap { $0[keyPath: path] }
+            return values.isEmpty ? "—" : String(values.reduce(0, +) / values.count)
+        }
+        return [String(format: L("live59.latency.summary"), count, median, p95),
+                String(format: L("live59.detail"), maximum, mean(\.endpoint), mean(\.queue), mean(\.asr)),
+                missing].joined(separator: "\n")
+    }
+}
+
+struct LiveDictionaryEdit: Identifiable {
+    let id = UUID()
+    let segmentID: Int
+    var range: NSRange
+    let from: String
+    let to: String
+    var expectedText: String
+
+    func applying(to text: String) -> String? {
+        guard text == expectedText, Range(range, in: text) != nil,
+              (text as NSString).substring(with: range) == to else { return nil }
+        return (text as NSString).replacingCharacters(in: range, with: from)
     }
 }
 

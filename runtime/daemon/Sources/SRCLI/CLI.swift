@@ -19,7 +19,8 @@ struct CLI {
             case "load": try await load(arguments)
             case "unload": try await unload(arguments)
             case "transcribe": try await transcribe(arguments)
-            case "enhance": try await enhance(arguments)
+            case "enhance": throw RuntimeError.message("speech enhancement was removed; sr enhance is no longer available")
+            case "doctor": try await doctor(arguments)
             case "features": try await features()
             case "stream": try await stream(arguments)
             case "sessions": try await sessions()
@@ -50,8 +51,8 @@ struct CLI {
           load <model> [--backend auto|gpu|ane]
           unload <model>
           transcribe <audio-file> --model <name> [--language ru] [--window-ms N] [--priority batch|interactive]
-          enhance <in.wav> [--reference <far-end.wav>] [--out <out.wav>]
-                                         speech enhancement; writes <in>.enhanced.wav by default
+          doctor [--model ID] [--require CAPABILITY]
+                                         check daemon, worker and declared model capabilities
           features                       availability of the optional audio features
           stream <file.wav> --model <name> [--realtime N] [--language ru] [--config k=v]... [--json]
                                          feed a file as a live stream; prints finals with latencies
@@ -290,31 +291,63 @@ struct CLI {
         print(transcript.joined(separator: " "))
     }
 
-    /// One-shot speech enhancement: writes the enhanced WAV and prints the latency summary.
-    static func enhance(_ arguments: [String]) async throws {
-        guard let path = arguments.first, !path.hasPrefix("--") else {
-            throw RuntimeError.message("usage: sr enhance <in.wav> [--reference <far-end.wav>] [--out <out.wav>]")
-        }
-        let out = option("--out", in: arguments) ?? path + ".enhanced.wav"
-        let wav = try Data(contentsOf: URL(fileURLWithPath: path))
-        let reference = try option("--reference", in: arguments)
-            .map { try Data(contentsOf: URL(fileURLWithPath: $0)) }
-        let started = Date()
-        let result = try await client().enhance(mic: wav, reference: reference, sampleFormat: "wav")
-        let wall = Int(Date().timeIntervalSince(started) * 1000)
-        guard let base64 = result["audio_base64"] as? String, let enhanced = Data(base64Encoded: base64) else {
-            throw RuntimeError.message("daemon returned no audio")
-        }
-        try enhanced.write(to: URL(fileURLWithPath: out))
-        print("audio \(result["audio_ms"] ?? 0) ms, inference \(result["inference_ms"] ?? "?") ms, wall \(wall) ms, wrote \(out)")
-    }
-
     static func features() async throws {
         printJSON(try await client().features())
     }
 
     /// Feeds the file at `--realtime` speed (default 1.0) in 100 ms chunks, polling events between
     /// chunks. This is the same path a microphone client uses, so the printed latency is real.
+    static func streamSpeed(_ arguments: [String]) throws -> Double {
+        guard arguments.contains("--realtime") else { return 1 }
+        guard let raw = option("--realtime", in: arguments), let speed = Double(raw), speed.isFinite, speed >= 1e-9 else {
+            throw RuntimeError.message("--realtime must be a finite number of at least 1e-9")
+        }
+        return speed
+    }
+
+    /// Read-only diagnostic: no model load or audio is sent.
+    static func doctor(_ arguments: [String]) async throws {
+        let model = option("--model", in: arguments)
+        let capability = option("--require", in: arguments)
+        guard !arguments.contains("--model") || model != nil,
+              !arguments.contains("--require") || capability != nil else {
+            throw RuntimeError.message("doctor requires values for --model and --require")
+        }
+        guard capability == nil || model != nil else {
+            throw RuntimeError.message("--require needs --model")
+        }
+        let health: [String: Any]
+        let catalog: [String: Any]
+        do {
+            let runtime = try client()
+            health = try await runtime.health()
+            catalog = try await runtime.models()
+        } catch { throw RuntimeError.message("doctor cannot reach or authenticate with the runtime") }
+        let worker = health["worker"] as? [String: Any] ?? [:]
+        guard (worker["pid"] as? Int ?? -1) > 0, worker["error"] == nil else {
+            throw RuntimeError.message("doctor: worker is unavailable")
+        }
+        let rows = catalog["models"] as? [[String: Any]] ?? []
+        let report = try doctorReport(rows: rows, model: model, capability: capability)
+        printJSON(report)
+    }
+
+    static func doctorReport(rows: [[String: Any]], model: String?, capability: String?) throws -> [String: Any] {
+        var report: [String: Any] = ["ok": true, "worker": "available", "model_checked": model != nil,
+                                      "capability_checked": capability != nil, "model_count": rows.count]
+        if let model {
+            guard let row = rows.first(where: { ($0["model"] as? String) == model }) else {
+                throw RuntimeError.message("doctor: requested model is not declared")
+            }
+            if let capability, (row["capabilities"] as? [String: Any])?[capability] as? Bool != true {
+                throw RuntimeError.message("doctor: requested capability is not available")
+            }
+            report["model_state"] = (row["loaded"] as? Bool) == true ? "loaded" :
+                ((row["loading"] as? Bool) == true ? "loading" : "declared")
+        }
+        return report
+    }
+
     static func stream(_ arguments: [String]) async throws {
         guard let path = arguments.first, !path.hasPrefix("--") else {
             throw RuntimeError.message("usage: sr stream <file.wav> --model <name> [--realtime N]")
@@ -323,7 +356,7 @@ struct CLI {
             throw RuntimeError.message("--model is required")
         }
         let json = arguments.contains("--json")
-        let speed = Double(option("--realtime", in: arguments) ?? "1") ?? 1
+        let speed = try streamSpeed(arguments)
         let overrides = configOverrides(in: arguments)
         let wav = try Data(contentsOf: URL(fileURLWithPath: path))
         let (samples, rate) = try LocalPCM.decodeWAV(wav)
@@ -411,8 +444,11 @@ struct CLI {
             // Pace the feed so the model sees roughly real time; polling stays responsive.
             let target = Double(offset) / 16_000 / speed
             let elapsed = Date().timeIntervalSince(started)
-            if target > elapsed {
-                try await Task.sleep(nanoseconds: UInt64((target - elapsed) * 1_000_000_000))
+            var remaining = target - elapsed
+            guard remaining.isFinite else { throw RuntimeError.message("--realtime is too small for this audio") }
+            while remaining > 0 {
+                try await Task.sleep(nanoseconds: UInt64(min(remaining, 60) * 1_000_000_000))
+                remaining = target - Date().timeIntervalSince(started)
             }
         }
         _ = try await client.endStream(stream)

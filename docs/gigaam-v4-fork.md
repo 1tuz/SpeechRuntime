@@ -3,7 +3,7 @@
 The worker pins [1tuz/wavo](https://github.com/1tuz/wavo/commit/f667c16b018447b7611055920b8d2c5771a69f25)
 at `f667c16b018447b7611055920b8d2c5771a69f25`. It incorporates upstream Wavo 0.9.0 through
 `e162760ed29417e9aa09c65479a3fe8c1941e94b` and preserves the fork's
-`Model::align_words` for `POST /v1/audio/align`.
+`Model::align_words` in the library. Speech Runtime 5.9 does not expose `POST /v1/audio/align`.
 
 The app's v4 weights use the fork's `gigaam_v4` format. Upstream Zapformer
 weights share their GGUF architecture with older GigaAM files. The fork

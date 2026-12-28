@@ -52,7 +52,7 @@ public struct NormalizationResult: Codable, Sendable {
 ///    entries claim the same form.
 public enum TranscriptNormalizer {
     private struct Token { let value: String; let start: Int; let end: Int }
-    private struct Rule { let canonical: String; let entryID: String }
+    private struct Rule { let canonical: String; let entryID: String; let reviewOnly: Bool }
     private struct FuzzyTarget { let canonical: String; let entryID: String }
     private struct RepairCandidate { let range: Range<Int>; let replacement: String; let reason: String }
 
@@ -75,7 +75,7 @@ public enum TranscriptNormalizer {
             for entry in entries {
                 for source in [entry.canonical] + entry.aliases {
                     let key = DictionaryDocument.key(source)
-                    let rule = Rule(canonical: entry.canonical, entryID: entry.id)
+                    let rule = Rule(canonical: entry.canonical, entryID: entry.id, reviewOnly: entry.reviewOnly == true)
                     if let existing = exact[key], existing.entryID != entry.id {
                         throw DictionaryError.invalid("conflicting terms across dictionary entries")
                     }
@@ -248,6 +248,8 @@ public enum TranscriptNormalizer {
         let protectedTokens = allTokens.map { intersects($0.start..<$0.end, protected) }
         let ruleIndex = try ruleIndexCache.index(for: document)
 
+        var suggestions: [TextSuggestion] = []
+        var reviewCount = 0
         var edits: [TextEdit] = []
         var consumed = Set<Int>()
         do {
@@ -270,7 +272,13 @@ public enum TranscriptNormalizer {
                 }
                 if let (j, rule, phrase) = best {
                     let start = allTokens[i].start, end = allTokens[j].end
-                    if phrase != rule.canonical {
+                    if phrase != rule.canonical && rule.reviewOnly {
+                        reviewCount += 1
+                        if suggestions.count < 64 {
+                            suggestions.append(TextSuggestion(start: start, length: end-start, observed: phrase,
+                                replacement: rule.canonical, reason: "dictionary confirmation", entryID: rule.entryID))
+                        }
+                    } else if phrase != rule.canonical {
                         edits.append(TextEdit(start: start, length: end-start, from: phrase, to: rule.canonical, reason: "dictionary alias"))
                     }
                     consumed.formUnion(i...j); i = j + 1
@@ -290,8 +298,9 @@ public enum TranscriptNormalizer {
             }
         }
 
-        var suggestions: [TextSuggestion] = []
+
         var warnings: [String] = []
+        if reviewCount > 0 { warnings.append("Dictionary replacements awaiting confirmation: \(reviewCount)") }
         let fuzzyAllowed = text.count <= 20_000 && allTokens.count <= 1_000
         if suggestSimilar && !fuzzyAllowed { warnings.append("Similarity suggestions skipped: transcript exceeds the 20,000-character or 1,000-token analysis limit.") }
         if suggestSimilar && fuzzyAllowed {
@@ -306,7 +315,7 @@ public enum TranscriptNormalizer {
             }
             if suggestions.count == 64 { warnings.append("Similarity proposals capped at 64.") }
         }
-        if suggestRepairs {
+        if suggestRepairs && suggestions.count < 64 {
             let repairAnalysisAllowed = text.count <= 20_000 && allTokens.count <= 1_000
             if repairAnalysisAllowed {
                 let previousCount = suggestions.count

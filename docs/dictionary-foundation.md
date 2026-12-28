@@ -374,3 +374,25 @@ UI guidance used: the existing app's `PanelView.swift` / `FinderQueueWindow.swif
 and [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/tree/8dcc92c1970fa40d204dcdcce42bda9862371501),
 including its SwiftUI and form-state rules. Native macOS controls and the existing
 semantic colors take precedence over the skill's mobile/web sizing examples.
+
+## Confirmation and test phrases in 5.9
+
+The optional per-entry boolean `reviewOnly` leaves matched text untouched.
+The normalize endpoint returns proposals with reason `dictionary confirmation`
+and original UTF-16 ranges, subject to the 64-proposal limit. Format clients
+receive a warning with the number of pending replacements. New installations
+enable this setting for Rust, Node.js and DAST. Existing dictionaries are
+preserved. To opt in on an existing installation, open each term, enable
+confirmation and save. Live dictation can apply a proposal to the selection.
+
+In the dictionary editor, Test phrases reads an explicitly chosen UTF-8 TSV
+without a header (up to 100 rows, 500 characters per field, 512 KiB). Each
+line pairs input and expected output, separated by a tab. Compare the saved
+personal dictionary with the current draft. A check marks a match, a warning
+marks a regression, and a cross marks other mismatches. Example:
+
+```tsv
+Он даст ответ завтра.	Он даст ответ завтра.
+Проверь кубернетис.	Проверь Kubernetes.
+Нода кластера недоступна.	Нода кластера недоступна.
+```

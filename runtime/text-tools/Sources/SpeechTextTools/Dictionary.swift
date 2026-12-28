@@ -6,6 +6,7 @@ public struct DictionaryEntry: Codable, Equatable, Identifiable, Sendable {
     public var aliases: [String]
     public var enabled: Bool
     public var suggestSimilar: Bool
+    public var reviewOnly: Bool?
 
     public init(id: String, canonical: String, aliases: [String], enabled: Bool = true, suggestSimilar: Bool = false) {
         self.id = id; self.canonical = canonical; self.aliases = aliases

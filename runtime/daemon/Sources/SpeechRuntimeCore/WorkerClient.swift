@@ -617,24 +617,30 @@ public actor WorkerClient {
         retired.prune(now: now)
     }
 
-    /// Returns buffered events after `since`. Waits up to `timeout` for the first one.
     public func pollEvents(session: String, since: Int, timeout: TimeInterval) async -> (events: [SessionEvent], next: Int) {
+        let result = await pollEventsDetailed(session: session, since: since, timeout: timeout)
+        return (result.events, result.next)
+    }
+
+    public func pollEventsDetailed(session: String, since: Int, timeout: TimeInterval) async -> (events: [SessionEvent], next: Int, firstAvailable: Int) {
         cleanup()
         let deadline = Date().addingTimeInterval(timeout)
         while true {
             if let buffer = sessionBuffers[session] {
                 let (events, next) = buffer.slice(since: since)
-                if !events.isEmpty || buffer.ended { return (events, next) }
+                if !events.isEmpty || buffer.ended || since < buffer.droppedCount {
+                    return (events, next, buffer.droppedCount)
+                }
             } else if since > 0 || retired.contains(session) {
                 // Forgotten (cancel/crash-reaped) session: report the cursor we have.
-                return ([], since)
+                return ([], since, sessionBuffers[session]?.droppedCount ?? 0)
             }
-            if timeout <= 0 { return ([], since) }
+            if timeout <= 0 { return ([], since, sessionBuffers[session]?.droppedCount ?? 0) }
             let remaining = deadline.timeIntervalSinceNow
-            if remaining <= 0 { return ([], since) }
+            if remaining <= 0 { return ([], since, sessionBuffers[session]?.droppedCount ?? 0) }
             // Cap the number of parked long polls: each one holds a continuation for up to
             // `remaining` seconds, and a buggy client could otherwise pin thousands of them.
-            if waiters.isFull { return ([], since) }
+            if waiters.isFull { return ([], since, sessionBuffers[session]?.droppedCount ?? 0) }
             _ = await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 guard let waiter = waiters.add(session: session, continuation: continuation) else {
                     continuation.resume()  // raced to the cap: fall back to the loop's re-check
@@ -1033,15 +1039,17 @@ struct SessionEventBuffer {
 
     var totalCount: Int { droppedCount + events.count }
     /// Estimated retained payload bytes, mirroring `events` element by element.
-    var bufferedBytes: Int { sizes.reduce(0, +) }
+    private(set) var bufferedBytes = 0
 
     mutating func append(_ event: WorkerClient.SessionEvent) {
         events.append(event)
-        sizes.append(Self.estimateBytes(of: event))
+        let size = Self.estimateBytes(of: event)
+        sizes.append(size)
+        bufferedBytes += size
         // An event larger than the byte cap alone empties the buffer, including itself.
         while events.count > Self.cap || bufferedBytes > Self.byteCap {
             events.removeFirst()
-            sizes.removeFirst()
+            bufferedBytes -= sizes.removeFirst()
             droppedCount += 1
         }
         if event.name == "ended" { markEnded() }

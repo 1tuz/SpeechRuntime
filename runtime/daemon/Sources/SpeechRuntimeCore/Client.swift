@@ -205,12 +205,14 @@ public struct RuntimeClient: Sendable {
         return try await send("POST", "/v1/streams", body: try JSONSerialization.data(withJSONObject: body))
     }
 
-    public func streamAudio(stream: String, pcm: [Float]) async throws -> [String: Any] {
+    public func streamAudio(stream: String, pcm: [Float], sequence: Int? = nil) async throws -> [String: Any] {
         let body = LocalPCM.encode(pcm)
+        var headers = ["X-Sample-Format": "f32le", "X-Sample-Rate": "16000"]
+        if let sequence { headers["X-Stream-Sequence"] = String(sequence) }
         return try await send(
             "POST", "/v1/streams/audio", query: ["stream": stream],
             body: body, contentType: "application/octet-stream",
-            headers: ["X-Sample-Format": "f32le", "X-Sample-Rate": "16000"]
+            headers: headers
         )
     }
 

@@ -50,6 +50,12 @@ The app's primary model is GigaAM v4 E2E RNN-T Q8 (`gigaam-v4-rnnt`); NVIDIA Par
 
 For tinyasr, automatic language detection is limited to Russian and English; explicit requests for other languages are rejected. The model weights still contain Ukrainian, but it is excluded from decoding. Existing tinyasr installations update their helper from the matching app release without downloading the model again.
 
+Version 5.9 adds per-replacement undo, JSON segment export and an optional
+microphone preview using additional local batch requests. Finder supports
+track selection, interval labels and recovery after output failures.
+Model comparison shows both original and normalized results.
+Run `sr doctor --model gigaam-v4-rnnt --require streaming_sessions` to check a client setup.
+
 Streaming sessions return finalized utterances; interim hypotheses are not currently available. Some models provide token timestamps, which are not guaranteed to be word boundaries. GigaAM-v4 RNN-T does not expose word timestamps through this runtime.
 
 Optional TTS and Nemotron diarization integrations need separately installed components and configuration. Smart Turn end-of-turn detection is available as an explicit `POST /v1/audio/turn` operation. WeSpeaker and LS-EEND inference are not implemented. Microphone voice processing uses an optional native macOS facility. Existing LocalVQE assets are not removed automatically.

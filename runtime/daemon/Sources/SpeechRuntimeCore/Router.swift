@@ -1,3 +1,4 @@
+import CryptoKit
 import CoreFoundation
 import AVFoundation
 import Foundation
@@ -226,7 +227,7 @@ public struct Router: Sendable {
         result.headers["Vary"] = "Origin"
         if preflight {
             result.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
-            result.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Sample-Format, X-Sample-Rate, X-Channel-Count"
+            result.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Sample-Format, X-Sample-Rate, X-Channel-Count, X-Stream-Sequence"
             result.headers["Access-Control-Max-Age"] = "600"
         }
         return result
@@ -269,9 +270,7 @@ public struct Router: Sendable {
             rows.append(["model": model, "loaded": false, "loading": true])
         }
         if workerState["models"] != nil || !rows.isEmpty { workerState["models"] = rows }
-        let janitor = await sessions.sweep(now: Date())
-        for id in janitor.ended { await idle.streamClosed(id) }
-        for id in janitor.abandoned { await reapAbandoned(id) }
+        await sweepSessions()
         await worker.cleanup()
         let serverConfig = config()
         let endpointHost = serverConfig.bindAddress.contains(":") ? "[\(serverConfig.bindAddress)]" : serverConfig.bindAddress
@@ -1030,6 +1029,11 @@ public struct Router: Sendable {
         let id = try streamID(request)
         await sessions.touch(id)
         try await guardGeneration(id)
+        let sequence: Int?
+        if let raw = request.headers["x-stream-sequence"] {
+            guard let value = Int(raw), value >= 0 else { throw RuntimeError.message("invalid stream sequence") }
+            sequence = value
+        } else { sequence = nil }
         let input = try Audio.decodeBuffer(
             body: request.body,
             rawFormat: request.headers["x-sample-format"],
@@ -1039,6 +1043,21 @@ public struct Router: Sendable {
         guard input.frameLength > 0 else { throw RuntimeError.message("empty audio") }
         try await sessions.acquireAudio(id)
         do {
+            let digest: Data
+            if sequence != nil {
+                var hasher = SHA256()
+                hasher.update(data: request.body)
+                for key in ["x-sample-format", "x-sample-rate", "x-channel-count"] {
+                    hasher.update(data: Data(("\0" + (request.headers[key] ?? "")).utf8))
+                }
+                digest = Data(hasher.finalize())
+            } else {
+                digest = Data()
+            }
+            if let total = try await sessions.checkSequence(id, sequence: sequence, digest: digest) {
+                await sessions.releaseAudio(id)
+                return .json(["stream": id, "samples": total, "audio_ms": total * 1000 / 16_000, "ack": sequence!])
+            }
             let conversion = profiler?.begin()
             let samples = try await sessions.normalize(id, input: input)
             profiler?.finish(conversion, stage: .audioConversion)
@@ -1053,9 +1072,12 @@ public struct Router: Sendable {
                 throw error
             }
             let total = await sessions.addedSamples(id, count: samples.count)
+            await sessions.commitSequence(id, sequence: sequence, digest: digest)
             await worker.cleanup()
             await sessions.releaseAudio(id)
-            return .json(["stream": id, "samples": total, "audio_ms": total * 1000 / 16_000])
+            var response: [String: Any] = ["stream": id, "samples": total, "audio_ms": total * 1000 / 16_000]
+            if let sequence { response["ack"] = sequence }
+            return .json(response)
         } catch {
             await sessions.releaseAudio(id)
             throw error
@@ -1109,7 +1131,7 @@ public struct Router: Sendable {
         let since = Int(request.query["since"] ?? "0") ?? 0
         let timeout = min(Double(request.query["wait"] ?? "0") ?? 0, 25)
         await sessions.touch(id)
-        let (events, next) = await worker.pollEvents(session: id, since: since, timeout: timeout)
+        let (events, next, firstAvailable) = await worker.pollEventsDetailed(session: id, since: since, timeout: timeout)
         let ended = await sessions.isEnded(id) || (events.contains { $0.name == "ended" })
         if ended {
             await sessions.markEnded(id)
@@ -1122,9 +1144,19 @@ public struct Router: Sendable {
         return .json([
             "stream": id,
             "next": next,
+            "first_available": firstAvailable,
+            "missed_events": since < firstAvailable,
             "ended": ended,
             "events": events.map { ["event": $0.name, "data": $0.data] },
         ])
+    }
+
+    /// Reap abandoned sessions independently of incoming HTTP traffic.
+    public func sweepSessions(now: Date = Date()) async {
+        let janitor = await sessions.sweep(now: now)
+        for id in janitor.ended { await idle.streamClosed(id) }
+        for id in janitor.abandoned { await reapAbandoned(id) }
+        await worker.cleanup()
     }
 
     /// Tears down a session abandoned by its client. Buffers are dropped first and the id
@@ -1233,6 +1265,9 @@ actor SessionTable {
         var audioNormalizer: AudioNormalizer?
         var audioBusy: Bool
         var audioWaiters: [AudioWaiter]
+        var sequenceMode: Bool? = nil
+        var lastSequence: Int? = nil
+        var lastDigest: Data? = nil
     }
 
     /// Ended/cancelled sessions live this much longer so late event polls can still read them.
@@ -1266,6 +1301,31 @@ actor SessionTable {
     func insert(_ id: String, model: String, config: [String: Any], generation: Int) {
         entries[id] = Entry(model: model, samples: 0, ended: false, endedAt: nil, generation: generation,
                             lastActivity: Date(), audioNormalizer: nil, audioBusy: false, audioWaiters: [])
+    }
+
+    /// Called only while the audio lane is held. Duplicate the most recent acknowledged
+    /// chunk only if its bytes and audio format match exactly.
+    func checkSequence(_ id: String, sequence: Int?, digest: Data) throws -> Int? {
+        guard var entry = entries[id], !entry.ended else { throw RuntimeError.message("stream is not active") }
+        if let mode = entry.sequenceMode, mode != (sequence != nil) {
+            throw RuntimeError.message("cannot mix sequenced and unsequenced audio")
+        }
+        entry.sequenceMode = sequence != nil
+        entries[id] = entry
+        guard let sequence else { return nil }
+        if let last = entry.lastSequence, sequence == last {
+            guard entry.lastDigest == digest else { throw RuntimeError.message("sequence reused with different audio") }
+            return entry.samples
+        }
+        let expected = (entry.lastSequence ?? -1) + 1
+        guard sequence == expected else { throw RuntimeError.message("unexpected stream sequence; expected \(expected)") }
+        return nil
+    }
+
+    func commitSequence(_ id: String, sequence: Int?, digest: Data) {
+        guard let sequence else { return }
+        entries[id]?.lastSequence = sequence
+        entries[id]?.lastDigest = digest
     }
 
     /// Marks client-visible activity so the abandoned TTL does not reap a live stream.
@@ -1410,7 +1470,7 @@ actor SessionTable {
         for (id, entry) in entries {
             if entry.ended, let endedAt = entry.endedAt, now.timeIntervalSince(endedAt) >= grace {
                 endedRemoved.append(id)
-            } else if !entry.ended, now.timeIntervalSince(entry.lastActivity) >= abandonedTTL {
+            } else if !entry.ended, !entry.audioBusy, now.timeIntervalSince(entry.lastActivity) >= abandonedTTL {
                 abandonedRemoved.append(id)
             } else {
                 retained[id] = entry

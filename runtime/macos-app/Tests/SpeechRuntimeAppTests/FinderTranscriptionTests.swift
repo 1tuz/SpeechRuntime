@@ -4,6 +4,11 @@ import XCTest
 @testable import SpeechRuntimeApp
 
 final class FinderTranscriptionTests: XCTestCase {
+    func testTimeRangesUseSampleBoundariesAndHours() {
+        XCTAssertEqual(FinderTranscriptionQueue.timeRange(start: 0, end: 30 * 16_000), "[00:00:00.000 – 00:00:30.000] ")
+        XCTAssertEqual(FinderTranscriptionQueue.timeRange(start: 3_661_250 * 16, end: 3_661_500 * 16), "[01:01:01.250 – 01:01:01.500] ")
+    }
+
     func testAccumulatorPreservesRepeatedLyricsAndChunkWhitespace() {
         var transcript = FinderTranscriptAccumulator()
         let verse = "Корабль летит над городом, красные огни горят, ветер уносит знакомую мелодию, ночь хранит наши тайны снова и снова каждый вечер.\n\nНовый куплет начинается здесь."
@@ -429,6 +434,45 @@ final class FinderTranscriptionTests: XCTestCase {
     }
 
     @MainActor
+    func testFailedNormalizationCanRetryWithoutRunningASRAgain() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FinderRecovery-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = try Self.makeMarkedAudio(seconds: 1, in: directory)
+        let token = directory.appendingPathComponent("token")
+        try "token".write(to: token, atomically: true, encoding: .utf8)
+        let recorder = FinderRecoveryRecorder()
+        let api = RuntimeAPI(tokenURL: token) { request in await recorder.respond(request) }
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: "liveNemotronEnabled")
+        defaults.set(false, forKey: "liveNemotronEnabled")
+        defer { if let previous { defaults.set(previous, forKey: "liveNemotronEnabled") } else { defaults.removeObject(forKey: "liveNemotronEnabled") } }
+        let queue = FinderTranscriptionQueue(api: api, normalizeWithDictionary: true, validateModel: { _ in })
+        try queue.enqueue([source], model: "test")
+        queue.start()
+        for _ in 0..<100 {
+            if queue.jobs.first?.state == .failed { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        let id = try XCTUnwrap(queue.jobs.first?.id)
+        XCTAssertEqual(queue.jobs.first?.recoveryText, "raw transcript\n", queue.jobs.first?.detail ?? "no job")
+        XCTAssertEqual(queue.jobs.first?.normalizationOptions?.enabled, true, queue.jobs.first?.detail ?? "no job")
+        queue.clearFinished()
+        XCTAssertEqual(queue.jobs.count, 1)
+        queue.retryRecoveredTranscript(id)
+        for _ in 0..<100 {
+            if queue.jobs.first?.state == .complete { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(queue.jobs.first?.state, .complete, queue.jobs.first?.detail ?? "no job")
+        XCTAssertNil(queue.jobs.first?.recoveryText)
+        let counts = await recorder.counts()
+        XCTAssertEqual(counts.0, 1)
+        XCTAssertEqual(counts.1, 2)
+        XCTAssertEqual(try String(contentsOf: directory.appendingPathComponent("long-1.txt"), encoding: .utf8), "formatted\n")
+    }
+
+    @MainActor
     func testStartFailsQueuedJobsWhenServiceIsNotReady() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FinderQueueStartTests-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -475,5 +519,25 @@ private actor FinderBatchRequestRecorder {
     func record(_ request: URLRequest) -> Int {
         requests.append(request)
         return requests.count
+    }
+}
+
+private actor FinderRecoveryRecorder {
+    private var asr = 0
+    private var format = 0
+    func counts() -> (Int, Int) { (asr, format) }
+    func respond(_ request: URLRequest) -> (Data, URLResponse) {
+        let path = request.url!.path
+        var status = 200
+        let data: Data
+        if path.hasSuffix("/transcriptions") {
+            asr += 1
+            data = Data(#"{"text":"raw transcript"}"#.utf8)
+        } else if path.hasSuffix("/format") {
+            format += 1
+            if format == 1 { status = 500; data = Data(#"{"error":"offline"}"#.utf8) }
+            else { data = Data(#"{"raw_text":"raw transcript\n","formatted_text":"formatted\n","segments":[],"edits":[],"warnings":[]}"#.utf8) }
+        } else { data = Data(#"{"ok":true}"#.utf8) }
+        return (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 }

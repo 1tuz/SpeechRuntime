@@ -12,6 +12,18 @@ final class BundledDictionaryTests: XCTestCase {
         XCTAssertGreaterThan(document.entries.count, 100)
     }
 
+    func testAmbiguousTermsRequireReview() throws {
+        let data = try Data(contentsOf: XCTUnwrap(BundledDictionary.resourceURL()))
+        let doc = try JSONDecoder().decode(DictionaryDocument.self, from: data)
+        for (input, expected) in [("Он даст ответ.", "DAST"), ("Я расту.", "Rust"), ("Нода кластера", "Node.js"),
+                                  ("Пишем на расте.", "Rust"), ("Проверь даст.", "DAST")] {
+            let result = try TranscriptNormalizer.normalize(input, document: doc)
+            XCTAssertEqual(result.text, input)
+            XCTAssertEqual(result.suggestions.map(\.replacement), [expected])
+        }
+        XCTAssertEqual(try TranscriptNormalizer.normalize("кубернетис и постгрес", document: doc).text, "Kubernetes и PostgreSQL")
+    }
+
     func testInstallDefaultIfNeededSeedsMissingFile() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("BundledDictionaryTests-\(UUID().uuidString)", isDirectory: true)

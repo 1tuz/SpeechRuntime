@@ -152,10 +152,12 @@ jobs:
           cargo clean -p wavo --release
 
       # v1.12 through v1.15 are build-only releases at the owner’s request. Other refs keep tests.
+      - name: Diarization scorer regression tests
+        run: python3 -B -m unittest discover -s experiments/tests
       - name: Rust tests (worker)
         if: github.ref != 'refs/tags/v1.12' && github.ref != 'refs/tags/v1.13' && github.ref != 'refs/tags/v1.14' && github.ref != 'refs/tags/v1.15'
         working-directory: runtime/worker
-        run: cargo test --locked
+        run: cargo test --locked --all-targets
 
       - name: Build worker (debug, for daemon integration tests)
         if: github.ref != 'refs/tags/v1.12' && github.ref != 'refs/tags/v1.13' && github.ref != 'refs/tags/v1.14' && github.ref != 'refs/tags/v1.15'

@@ -108,6 +108,13 @@ final class MenuApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverD
             normalizeWithDictionary: UserDefaults.standard.object(forKey: "finderNormalizeWithDictionary") as? Bool ?? true,
             cleanupWhitespace: UserDefaults.standard.object(forKey: "transcriptCleanupEnabled") as? Bool ?? true,
             paragraphPauseMs: UInt64(max(0, UserDefaults.standard.object(forKey: "transcriptParagraphPauseThresholdMs") as? Int ?? 2_000)),
+            currentOptions: {
+                let defaults = UserDefaults.standard
+                let enabled = defaults.object(forKey: "finderNormalizeWithDictionary") as? Bool ?? true
+                return FinderNormalizationOptions(enabled: enabled,
+                    cleanup: defaults.object(forKey: "transcriptCleanupEnabled") as? Bool ?? true,
+                    paragraphPauseMs: UInt64(max(0, defaults.object(forKey: "transcriptParagraphPauseThresholdMs") as? Int ?? 2_000)))
+            },
             ensureRuntimeReady: { [weak model] in
                 guard let model else { throw AppFailure(L("finder.error.serviceOff")) }
                 guard !model.updating, !model.busy else { throw AppFailure(L("update.block.busy")) }

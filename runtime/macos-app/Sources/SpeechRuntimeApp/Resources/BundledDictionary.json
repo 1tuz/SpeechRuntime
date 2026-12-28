@@ -1321,6 +1321,7 @@
       "canonical" : "Rust",
       "enabled" : true,
       "id" : "seed-rust",
+      "reviewOnly" : true,
       "suggestSimilar" : false
     },
     {
@@ -1379,6 +1380,7 @@
       "canonical" : "Node.js",
       "enabled" : true,
       "id" : "seed-node-js",
+      "reviewOnly" : true,
       "suggestSimilar" : false
     },
     {
@@ -2172,6 +2174,7 @@
       "canonical" : "DAST",
       "enabled" : true,
       "id" : "seed-dast",
+      "reviewOnly" : true,
       "suggestSimilar" : false
     },
     {

@@ -7,6 +7,9 @@ import Foundation
 /// Decodes one source into bounded native float PCM buffers. AVFoundation stays
 /// first in the chain; the bundled LGPL FFmpeg helper only handles native gaps.
 enum FinderMediaDecoder {
+    struct MissingAudioTrack: LocalizedError {
+        var errorDescription: String? { L("finder59.missingTrack") }
+    }
     /// FFmpeg can read container duration even when AVAudioFile cannot open the
     /// media (notably MKV). Probe metadata only; no audio is decoded here.
     static func estimatedDurationSeconds(_ url: URL, ffmpegURL: URL? = nil) -> Double? {
@@ -40,6 +43,7 @@ enum FinderMediaDecoder {
     static func decode(
         _ url: URL,
         ffmpegURL: URL? = nil,
+        audioTrackIndex: Int = 0,
         consume: (AVAudioPCMBuffer) async throws -> Void
     ) async throws {
         var emittedAnyBuffer = false
@@ -48,9 +52,10 @@ enum FinderMediaDecoder {
             try await consume(buffer)
         }
         do {
-            try await decodeWithAssetReader(url, consume: emit)
+            try await decodeWithAssetReader(url, audioTrackIndex: audioTrackIndex, consume: emit)
             return
         } catch is CancellationError { throw CancellationError() }
+        catch let error as MissingAudioTrack { throw error }
         catch {
             if emittedAnyBuffer { throw error }
             if isAccessDenied(error) {
@@ -59,6 +64,7 @@ enum FinderMediaDecoder {
         }
 
         do {
+            if audioTrackIndex != 0 { throw MissingAudioTrack() }
             try await decodeWithAudioFile(url, consume: emit)
             return
         } catch is CancellationError { throw CancellationError() }
@@ -73,7 +79,7 @@ enum FinderMediaDecoder {
         guard FileManager.default.isExecutableFile(atPath: helper.path) else {
             throw AppFailure(L("finder.error.decode"))
         }
-        do { try await decodeWithFFmpeg(url, helper: helper, consume: emit) }
+        do { try await decodeWithFFmpeg(url, helper: helper, audioTrackIndex: audioTrackIndex, consume: emit) }
         catch is CancellationError { throw CancellationError() }
         catch {
             if emittedAnyBuffer { throw error }
@@ -122,11 +128,14 @@ enum FinderMediaDecoder {
 
     private static func decodeWithAssetReader(
         _ url: URL,
+        audioTrackIndex: Int,
         consume: (AVAudioPCMBuffer) async throws -> Void
     ) async throws {
         let asset = AVURLAsset(url: url)
         let tracks = try await asset.loadTracks(withMediaType: .audio)
-        guard let track = tracks.first else { throw AppFailure(L("finder.error.empty")) }
+        guard !tracks.isEmpty else { throw AppFailure(L("finder.error.empty")) }
+        guard tracks.indices.contains(audioTrackIndex) else { throw MissingAudioTrack() }
+        let track = tracks[audioTrackIndex]
         let descriptions = try await track.load(.formatDescriptions)
         guard let description = descriptions.first,
               let stream = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
@@ -196,6 +205,7 @@ enum FinderMediaDecoder {
     static func decodeWithFFmpeg(
         _ url: URL,
         helper: URL,
+        audioTrackIndex: Int = 0,
         consume: (AVAudioPCMBuffer) async throws -> Void
     ) async throws {
         try Task.checkCancellation()
@@ -205,7 +215,7 @@ enum FinderMediaDecoder {
         process.terminationHandler = { _ in termination.signal() }
         process.executableURL = helper
         process.arguments = ["-nostdin", "-v", "error", "-threads", "1", "-max_alloc", "16777216",
-                            "-i", url.path, "-map", "0:a:0", "-vn", "-sn", "-dn", "-c:a", "pcm_f32le", "-f", "wav", "pipe:1"]
+                            "-i", url.path, "-map", "0:a:\(audioTrackIndex)", "-vn", "-sn", "-dn", "-c:a", "pcm_f32le", "-f", "wav", "pipe:1"]
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice

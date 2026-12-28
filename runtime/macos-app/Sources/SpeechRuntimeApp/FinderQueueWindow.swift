@@ -57,7 +57,7 @@ enum FinderPillLayout {
     static func rows(jobs: [FinderJob], limit: Int = 6) -> (current: FinderJob?, others: [FinderJob], hidden: Int) {
         let current = jobs.first { currentStates.contains($0.state) } ?? jobs.first { $0.state == .failed }
         let remaining = jobs.filter { $0.id != current?.id }
-        let capacity = jobs.count > limit ? 4 : limit - (current == nil ? 0 : 1)
+        let capacity = remaining.contains { $0.recoveryText != nil } ? remaining.count : (jobs.count > limit ? 4 : limit - (current == nil ? 0 : 1))
         let others = Array(remaining.prefix(max(capacity, 0)))
         return (current, others, remaining.count - others.count)
     }
@@ -436,11 +436,17 @@ private struct FinderPillView: View {
 
     // MARK: Expanded card
 
+    @AppStorage("finder59Timestamps") private var includeTimestamps = false
+    @AppStorage("finder59AudioTrack") private var audioTrack = 1
+
     private var expandedContent: some View {
         let rows = FinderPillLayout.rows(jobs: queue.jobs)
         return VStack(alignment: .leading, spacing: 10) {
             header
             progressBar
+            Toggle(L("finder59.timestamps"), isOn: $includeTimestamps).font(.caption)
+            Stepper(String(format: L("finder59.trackSelection"), max(1, audioTrack)), value: $audioTrack, in: 1...16).font(.caption)
+            Text(L("finder59.trackWarning")).font(.caption).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if let readiness = queue.readinessError {
@@ -511,6 +517,11 @@ private struct FinderPillView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(job.source.lastPathComponent)
+            if job.recoveryText != nil && job.state == .failed {
+                Button(L("finder59.saveRaw")) { queue.saveRecoveredTranscript(job.id) }
+                if job.state == .failed { Button(L("finder59.retryNormalization")) { queue.retryRecoveredTranscript(job.id) } }
+                Text(L("finder59.recoveryNotice")).font(.caption).foregroundStyle(.secondary)
+            }
             if job.state == .failed {
                 if job.detail.isEmpty {
                     Text(L("finder.state.failed")).font(.caption).foregroundStyle(.red)
@@ -571,7 +582,10 @@ private struct FinderPillView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 6)
-            if active {
+            if job.recoveryText != nil && job.state == .failed {
+                Button(L("finder59.saveRaw")) { queue.saveRecoveredTranscript(job.id) }
+                if job.state == .failed { Button(L("finder59.retryNormalization")) { queue.retryRecoveredTranscript(job.id) } }
+            } else if active {
                 Text(String(format: "%.0f%%", job.progress * 100))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)

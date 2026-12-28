@@ -150,7 +150,11 @@ so paragraph breaks based on word or utterance pauses are not guaranteed.
 
 In Settings → Advanced, Model Comparison runs selected installed models sequentially on
 the same file. It reports end-to-end processing time, real-time factor, speed and the
-normalized transcript. An optional reference enables WER, ignoring case and punctuation.
+original and normalized transcripts. The original remains available if normalization fails.
+An optional reference enables separate WER scores, ignoring case and punctuation.
+The app skips WER above 25 million word pairs. Comma-separated control terms are
+matched exactly, including case and punctuation. Model residency is sampled before each
+run. A warning indicates a changed dictionary between successful normalizations.
 Times include decoding, queueing, possible model loading and normalization; they do not
 measure first-word latency. No comparison transcript files are saved.
 
@@ -185,12 +189,12 @@ turn the service on. After closing that menu, **Try Again** retries the affected
 reselecting them. The current file's progress row includes a cancel button. Connection failures that happen later in a queue are reported with the same
 message instead of the system text "Could not connect to the server".
 
-Normalization with the shared dictionary is a setting of the menu panel (Settings → *Normalize
-with shared dictionary*), off by default and read when the queue is created, so it applies to the
-next service call. When enabled, each completed batch transcript is sent to the authenticated local
-`POST /v1/text/normalize` endpoint and the endpoint uses the global dictionary. Finder does not
-request similar-spelling or speech-repair proposals. Non-empty endpoint warnings are shown with a
-warning completion state.
+Normalization with the shared dictionary is enabled by default for a new installation; a saved
+choice is preserved. Finder snapshots the current normalization, cleanup, paragraph threshold,
+diarization, audio-track and timestamp settings for each new service batch. When enabled, a
+completed transcript is sent to the authenticated local `POST /v1/text/format` endpoint with
+the global dictionary. Finder does not request similar-spelling or speech-repair proposals.
+Endpoint warnings are shown with a warning completion state.
 
 Audio is decoded with AVFoundation first (`AVAssetReader`, then `AVAudioFile`). Inputs that the
 native readers cannot open use the app's bundled FFmpeg 8.1.3 decoder. Its LGPL-only build has
@@ -217,8 +221,10 @@ CAF, MP4, MOV, MKV, AVI, and WebM. The video fixtures carry MPEG-4 video with AA
 MP4/MOV/MKV, MPEG-4 video with MP3 audio in AVI, and VP8 video with Opus audio in WebM. These
 results establish only those generated fixtures on macOS 27.2; they do not guarantee every codec
 variant, profile, or malformed file in those containers. DRM, files with no audio track, and
-unsupported audio codecs fail explicitly. The service transcribes only the first audio track in
-each file; it does not mix or separately process additional tracks.
+unsupported audio codecs fail explicitly. The expanded Finder progress window lets you select the
+1-based audio track for subsequent batches; track 1 is the default. AVFoundation and the bundled
+FFmpeg decoder receive that selection. Track ordering can differ between decoders, and no tracks
+are mixed. A missing selected track fails rather than silently selecting the first.
 
 Dictionary normalization is enabled by default on a new installation; a previously saved
 choice to turn it off is preserved, and the settings toggle remains available. The ASR transcript is
@@ -226,9 +232,13 @@ saved beside its source as UTF-8 `<source-name>.txt` (for example, `meeting.mkv`
 `meeting.txt`; collisions get numbered names such as `meeting 1.txt`). With normalization enabled,
 the app verifies that the endpoint returns the matching `raw_text`, then saves only normalized `text`
 to that same output name. The output uses owner-only permissions and atomic no-overwrite creation.
-The media source is never changed. If normalization fails, the job reports failure and saves no
-transcript. An existing output, including a symlink at that path, is never replaced; the transcript
-gets the next numbered name instead.
+The media source is never changed. If normalization or output writing fails after ASR has completed,
+the raw transcript stays in memory for 15 minutes after the error, or until saved or the app quits.
+The failed row offers to retry processing without rerunning ASR or explicitly save the raw transcript
+to another location. A failed or cancelled retry retains the text for another 15 minutes. Existing
+outputs are not replaced, including when saving recovery text to a selected destination. This in-memory
+recovery does not survive quitting the app. An optional timestamp setting adds ranges for processing
+windows or diarization intervals; these are not word timestamps.
 File access scopes are released when a queued job ends or is cancelled.
 The Finder progress window opens as a rounded compact pill with a progress bar;
 clicking the pill expands per-file status and any error details. Its close button hides
@@ -461,6 +471,29 @@ Remove deletes both files and refuses while the daemon is using them. Neither se
 nor service startup installs or loads this component. Inference runs only for explicit
 system-audio requests to the [diarization API](../docs/diarization-api.md). It does not
 modify the ASR worker or its idle-unload policy.
+
+### Live transcript review and export
+
+The recording window keeps finalized recognizer text in memory alongside the displayed
+text. A selected passage can be corrected only in the current transcript, or saved as
+an exact alias in the shared dictionary. The selection menu can also request proposals;
+applying one changes the selected occurrence, not the dictionary. Dictionary replacements
+can be inspected and undone individually while their segment has not changed. The raw
+text can still be copied separately. Starting another recording asks whether to save,
+discard, or keep the current transcript; cancelling or failing to save leaves it intact.
+
+The window can export finalized segments as JSON with source, stream-relative VAD
+boundaries and speaker labels when available. Original recognizer text is included only
+when explicitly selected in the export dialog. No recording audio is exported. A missed
+event warning means that the transcript can be incomplete. Final latency is measured
+from the last detected voice to the final result reaching the client; the menu reports the count, median,
+p95, maximum, stage averages and number of finals without usable timing.
+
+Experimental microphone preview is off by default. When enabled for microphone-only
+capture, it submits a separate batch request at most every two seconds over a rolling
+window of up to eight seconds. Preview text is provisional, can change or fail, and is
+not part of the finalized transcript or exports. It can add compute load and compete
+with other requests; responsiveness and accuracy on real speech still require measurement.
 
 ### Speaker separation in recordings
 

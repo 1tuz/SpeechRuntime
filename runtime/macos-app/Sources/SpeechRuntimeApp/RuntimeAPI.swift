@@ -205,6 +205,10 @@ actor RuntimeAPI {
         return data
     }
     func normalizeText(_ rawText: String, cleanup: Bool = true) async throws -> FinderNormalizationResponse {
+        try await normalizeWithIdentity(rawText, cleanup: cleanup).value
+    }
+
+    func normalizeWithIdentity(_ rawText: String, cleanup: Bool = true) async throws -> (value: FinderNormalizationResponse, etag: String) {
         let data = try await send("/v1/text/normalize", body: [
             "text": rawText,
             "cleanup": cleanup,
@@ -215,15 +219,15 @@ actor RuntimeAPI {
               object["raw_text"] as? String == rawText,
               let text = object["text"] as? String,
               object["dictionary_revision"] as? Int != nil,
-              object["dictionary_etag"] as? String != nil,
+              let etag = object["dictionary_etag"] as? String,
               object["edits"] as? [[String: Any]] != nil,
               object["suggestions"] as? [[String: Any]] != nil,
               let warnings = object["warnings"] as? [String] else {
             throw AppFailure(L("error.response"))
         }
         let edits = object["edits"] as? [[String: Any]] ?? []
-        return FinderNormalizationResponse(text: text, warnings: warnings,
-                                           editCount: edits.filter { ($0["reason"] as? String) == "dictionary alias" }.count)
+        return (FinderNormalizationResponse(text: text, warnings: warnings,
+                                           editCount: edits.filter { ($0["reason"] as? String) == "dictionary alias" }.count), etag)
     }
 
     func formatText(_ rawText: String, segments: [TranscriptFormattingSegment] = [],

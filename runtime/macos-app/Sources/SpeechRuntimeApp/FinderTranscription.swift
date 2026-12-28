@@ -20,6 +20,10 @@ struct FinderJob: Identifiable {
     var needsAccessHelp = false
     var scopeActive = false
     var readinessFailure = false
+    var recoveryText: String? = nil
+    var includeTimestamps = false
+    var audioTrackIndex = 0
+    var useDiarization = false
 
     @discardableResult
     mutating func snapshotNormalizationOptions(_ options: FinderNormalizationOptions) -> Bool {
@@ -200,10 +204,13 @@ final class FinderTranscriptionQueue: ObservableObject {
     let cleanupWhitespace: Bool
     let paragraphPauseMs: UInt64
     private let api: RuntimeAPI
+    private let currentOptions: (@MainActor () -> FinderNormalizationOptions)?
     private let ensureRuntimeReady: @MainActor () async throws -> Void
     private let validateModel: (String) throws -> Void
     private var activeID: UUID?
     private var runningTask: Task<Void, Never>?
+    private var recoveryTasks: [UUID: Task<Void, Never>] = [:]
+    private var recoveryExpiryTasks: [UUID: Task<Void, Never>] = [:]
     /// Readiness is probed once per queue start, not once per file.
     private var runtimeChecked = false
     private var runtimeCheckInFlight = false
@@ -216,10 +223,12 @@ final class FinderTranscriptionQueue: ObservableObject {
         normalizeWithDictionary: Bool = false,
         cleanupWhitespace: Bool = true,
         paragraphPauseMs: UInt64 = 2_000,
+        currentOptions: (@MainActor () -> FinderNormalizationOptions)? = nil,
         ensureRuntimeReady: (@MainActor () async throws -> Void)? = nil,
         validateModel: ((String) throws -> Void)? = nil
     ) {
         self.api = api
+        self.currentOptions = currentOptions
         self.normalizeWithDictionary = normalizeWithDictionary
         self.cleanupWhitespace = cleanupWhitespace
         self.paragraphPauseMs = paragraphPauseMs
@@ -253,7 +262,7 @@ final class FinderTranscriptionQueue: ObservableObject {
         if activeID == nil && !runtimeCheckInFlight &&
             jobs.allSatisfy({ FinderHUDMetrics.finishedStates.contains($0.state) }) {
             for job in jobs where job.scopeActive { job.source.stopAccessingSecurityScopedResource() }
-            jobs.removeAll()
+            jobs.removeAll { $0.recoveryText == nil }
         }
         for (url, scoped) in scopedURLs {
             jobs.append(FinderJob(id: UUID(), source: url, model: model, normalizationOptions: nil, scopeActive: scoped))
@@ -271,11 +280,14 @@ final class FinderTranscriptionQueue: ObservableObject {
         // Kick the permission ask off before any processing can race it: a fast
         // first file would otherwise finish before the prompt was even opened.
         Task { await requestNotificationPermission() }
-        let options = FinderNormalizationOptions(enabled: normalizeWithDictionary,
+        let options = currentOptions?() ?? FinderNormalizationOptions(enabled: normalizeWithDictionary,
                                                  cleanup: normalizeWithDictionary && cleanupWhitespace,
                                                  paragraphPauseMs: paragraphPauseMs)
         for index in jobs.indices where jobs[index].state == .queued && jobs[index].normalizationOptions == nil {
             jobs[index].snapshotNormalizationOptions(options)
+            jobs[index].includeTimestamps = UserDefaults.standard.bool(forKey: "finder59Timestamps")
+            jobs[index].audioTrackIndex = max(0, UserDefaults.standard.integer(forKey: "finder59AudioTrack") - 1)
+            jobs[index].useDiarization = UserDefaults.standard.bool(forKey: "liveNemotronEnabled")
         }
         if !runtimeCheckInFlight { runtimeChecked = false }
         runNextIfNeeded()
@@ -284,6 +296,7 @@ final class FinderTranscriptionQueue: ObservableObject {
     func cancel(_ id: UUID) {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
         if activeID == id { runningTask?.cancel(); return }
+        if let retry = recoveryTasks[id] { retry.cancel(); return }
         // A job cancelled while waiting keeps its row with a "Cancelled" status;
         // the in-flight one is marked by finish() once the task observes cancellation.
         jobs[index].state = .cancelled
@@ -298,7 +311,7 @@ final class FinderTranscriptionQueue: ObservableObject {
         for job in jobs where FinderHUDMetrics.finishedStates.contains(job.state) && job.scopeActive {
             job.source.stopAccessingSecurityScopedResource()
         }
-        jobs.removeAll { FinderHUDMetrics.finishedStates.contains($0.state) }
+        jobs.removeAll { FinderHUDMetrics.finishedStates.contains($0.state) && $0.recoveryText == nil }
         if !jobs.contains(where: { $0.readinessFailure }) { readinessError = nil }
     }
 
@@ -331,7 +344,7 @@ final class FinderTranscriptionQueue: ObservableObject {
     }
 
     private func pruneHistory(forIncoming count: Int) {
-        let finished = jobs.filter { FinderHUDMetrics.finishedStates.contains($0.state) }
+        let finished = jobs.filter { FinderHUDMetrics.finishedStates.contains($0.state) && $0.recoveryText == nil }
         let removeCount = max(0, jobs.count + count - Self.maximumHistory)
         guard removeCount > 0 else { return }
         let ids = Set(finished.prefix(removeCount).map(\.id))
@@ -400,10 +413,11 @@ final class FinderTranscriptionQueue: ObservableObject {
         runningTask = Task.detached(priority: .utility) { [self] in
             do {
                 let rawText = try await Self.process(job: job, api: api, modelResident: modelResident,
-                    useDiarization: UserDefaults.standard.bool(forKey: "liveNemotronEnabled")) { amount, phase in
+                    useDiarization: job.useDiarization) { amount, phase in
                     await self.update(id: job.id, progress: amount, phase: phase)
                 }
                 try Task.checkCancellation()
+                await self.retainTranscript(rawText, id: job.id)
                 guard let options = job.normalizationOptions else { throw AppFailure(L("error.response")) }
                 let files = try await Self.persistTranscript(rawText: rawText, for: job.source, options: options) { text in
                     await self.update(id: job.id, progress: 0.99, phase: .normalizing)
@@ -419,6 +433,7 @@ final class FinderTranscriptionQueue: ObservableObject {
                 let warnings = files.warnings + (fallbackWarning.isEmpty ? [] : [fallbackWarning])
                 let warningDetail = warnings.isEmpty ? "" : warnings.joined(separator: "\n") + "\n"
                 let state: FinderJob.State = warnings.isEmpty ? .complete : .completeWithWarning
+                await self.discardTranscript(id: job.id)
                 await self.finish(id: job.id, state: state, detail: warningDetail + files.outputURL.lastPathComponent)
             } catch is CancellationError {
                 await self.finish(id: job.id, state: .cancelled, detail: L("finder.state.cancelled"))
@@ -431,6 +446,104 @@ final class FinderTranscriptionQueue: ObservableObject {
         }
     }
 
+    private func retainTranscript(_ text: String, id: UUID) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        jobs[index].recoveryText = text
+    }
+
+    private func discardTranscript(id: UUID) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        jobs[index].recoveryText = nil
+        recoveryExpiryTasks.removeValue(forKey: id)?.cancel()
+    }
+
+    private func expireRecoveryLater(id: UUID) {
+        recoveryExpiryTasks.removeValue(forKey: id)?.cancel()
+        recoveryExpiryTasks[id] = Task {
+            do { try await Task.sleep(nanoseconds: 15 * 60 * 1_000_000_000) } catch { return }
+            guard let index = jobs.firstIndex(where: { $0.id == id }), jobs[index].state == .failed else { return }
+            jobs[index].recoveryText = nil
+            jobs[index].detail += "\n" + L("finder59.expired")
+            recoveryExpiryTasks[id] = nil
+        }
+    }
+
+    func retryRecoveredTranscript(_ id: UUID) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }),
+              jobs[index].state == .failed, let text = jobs[index].recoveryText,
+              let options = jobs[index].normalizationOptions else { return }
+        let source = jobs[index].source
+        jobs[index].state = .normalizing
+        jobs[index].detail = ""
+        recoveryExpiryTasks.removeValue(forKey: id)?.cancel()
+        recoveryTasks[id] = Task {
+            defer { recoveryTasks[id] = nil }
+            let scoped = source.startAccessingSecurityScopedResource()
+            defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+            do {
+                let result = try await Self.persistTranscript(rawText: text, for: source, options: options) { [api] text in
+                    let formatted = try await api.formatText(text, cleanup: options.cleanup,
+                        paragraphPauseMs: options.paragraphPauseMs, applyDictionary: true)
+                    guard formatted.rawText == text else { throw AppFailure(L("error.response")) }
+                    return FinderNormalizationResponse(formatted)
+                }
+                guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+                discardTranscript(id: id)
+                jobs[index].state = result.warnings.isEmpty ? .complete : .completeWithWarning
+                jobs[index].detail = (result.warnings + [result.outputURL.lastPathComponent]).joined(separator: "\n")
+            } catch {
+                guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+                jobs[index].state = .failed
+                jobs[index].detail = error is CancellationError ? L("finder.state.cancelled") : error.localizedDescription
+                expireRecoveryLater(id: id)
+            }
+        }
+    }
+
+    func saveRecoveredTranscript(_ id: UUID) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }), jobs[index].state == .failed, let text = jobs[index].recoveryText else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = jobs[index].source.deletingPathExtension().lastPathComponent + ".txt"
+        guard panel.runModal() == .OK, let url = panel.url,
+              let index = jobs.firstIndex(where: { $0.id == id }),
+              jobs[index].state == .failed, jobs[index].recoveryText != nil else { return }
+        do {
+            guard url.standardizedFileURL != jobs[index].source.standardizedFileURL else {
+                throw AppFailure(L("finder59.sourceProtected"))
+            }
+            try Self.writeRecoveredTranscript(text, to: url)
+            discardTranscript(id: id)
+            jobs[index].state = .completeWithWarning
+            jobs[index].detail = L("finder59.savedRaw") + " " + url.lastPathComponent
+        } catch { jobs[index].detail = error.localizedDescription }
+    }
+
+    nonisolated static func writeRecoveredTranscript(_ text: String, to url: URL) throws {
+        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+        guard descriptor >= 0 else { throw outputFailure(source: url, code: errno) }
+        var complete = false
+        defer { _ = close(descriptor); if !complete { _ = unlink(url.path) } }
+        try Data(text.utf8).withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                let count = write(descriptor, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { throw outputFailure(source: url, code: errno) }
+                offset += count
+            }
+        }
+        guard fsync(descriptor) == 0 else { throw outputFailure(source: url, code: errno) }
+        complete = true
+    }
+
+    nonisolated static func timeRange(start: Int, end: Int) -> String {
+        func stamp(_ frames: Int) -> String {
+            let ms = frames / 16
+            return String(format: "%02d:%02d:%02d.%03d", ms / 3_600_000, (ms / 60_000) % 60, (ms / 1_000) % 60, ms % 1_000)
+        }
+        return "[\(stamp(start)) – \(stamp(end))] "
+    }
+
     private func update(id: UUID, progress: Double, phase: FinderJob.State) {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
         jobs[index].progress = min(max(progress, 0), 1)
@@ -441,6 +554,10 @@ final class FinderTranscriptionQueue: ObservableObject {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
         jobs[index].state = state; jobs[index].detail = detail
         jobs[index].needsAccessHelp = needsAccessHelp
+        if jobs[index].recoveryText != nil && (state == .failed || state == .cancelled) {
+            if state == .cancelled { jobs[index].state = .failed }
+            expireRecoveryLater(id: id)
+        }
         if jobs[index].scopeActive { jobs[index].source.stopAccessingSecurityScopedResource(); jobs[index].scopeActive = false }
         activeID = nil; runningTask = nil
         runNextIfNeeded()
@@ -526,6 +643,7 @@ final class FinderTranscriptionQueue: ObservableObject {
         var normalizer: AudioNormalizer?
         var inputFrames = 0.0
         var firstWindow = true
+        var windowStart = 0
         guard !diarizationEnabled || diarizationFrameLimit > 0 else {
             throw AppFailure(L("finder.diarization.limit"))
         }
@@ -541,7 +659,7 @@ final class FinderTranscriptionQueue: ObservableObject {
             }
             return 0
         }()
-        try await FinderMediaDecoder.decode(job.source) { input in
+        try await FinderMediaDecoder.decode(job.source, audioTrackIndex: job.audioTrackIndex) { input in
             try Task.checkCancellation()
             if normalizer == nil { normalizer = try AudioNormalizer(inputFormat: input.format) }
             inputFrames += Double(input.frameLength) * AudioNormalizer.outputSampleRate / input.format.sampleRate
@@ -555,7 +673,10 @@ final class FinderTranscriptionQueue: ObservableObject {
                 windows.append(converted)
                 while let samples = windows.takeReady() {
                     try Task.checkCancellation()
-                    transcript.append(try await api.transcribeBatch(samples: samples, model: job.model))
+                    let result = try await api.transcribeBatch(samples: samples, model: job.model)
+                    let prefix = job.includeTimestamps && !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? timeRange(start: windowStart, end: windowStart + samples.count) : ""
+                    transcript.append(prefix + result)
+                    windowStart += windowFrames
                     if firstWindow { firstWindow = false; await progress(0, .transcribing) }
                 }
             }
@@ -572,7 +693,9 @@ final class FinderTranscriptionQueue: ObservableObject {
         if !diarizationEnabled {
             windows.append(finalSamples)
             if let samples = windows.finish() {
-                transcript.append(try await api.transcribeBatch(samples: samples, model: job.model))
+                let result = try await api.transcribeBatch(samples: samples, model: job.model)
+                let prefix = job.includeTimestamps && !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? timeRange(start: windowStart, end: windowStart + samples.count) : ""
+                transcript.append(prefix + result)
             }
             let ordinary = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !ordinary.isEmpty else { throw AppFailure(L("finder.error.emptyResult")) }
@@ -651,10 +774,11 @@ final class FinderTranscriptionQueue: ObservableObject {
             completedFrames += range.count
             guard !recognized.isEmpty else { continue }
             guard !FinderDiarizationOutputFilter.shouldOmit(recognized) else { continue }
+            let prefix = job.includeTimestamps ? timeRange(start: range.lowerBound, end: range.upperBound) : ""
             if let speaker {
-                text += String(format: L("finder.diarization.speaker"), speaker, recognized) + "\n\n"
+                text += prefix + String(format: L("finder.diarization.speaker"), speaker, recognized) + "\n\n"
             } else {
-                text += String(format: L("finder.diarization.unknownSpeaker"), recognized) + "\n\n"
+                text += prefix + String(format: L("finder.diarization.unknownSpeaker"), recognized) + "\n\n"
             }
         }
         let formatted = text.trimmingCharacters(in: .whitespacesAndNewlines)

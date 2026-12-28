@@ -92,6 +92,27 @@ private struct LiveTranscriptView: View {
                 Button(action: close) { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                     .help(L("live.close")).accessibilityLabel(L("live.close"))
+                Menu {
+                    Button(L("live59.report")) {
+                        let dialog = NSAlert()
+                        dialog.messageText = L("live59.report")
+                        dialog.informativeText = FinalLatency.summary(model.latencySamples, untimed: model.untimedFinals)
+                        dialog.runModal()
+                    }.disabled(model.latencySamples.isEmpty && model.untimedFinals == 0)
+                    Toggle(L("review59.draft"), isOn: $model.previewEnabled)
+                        .disabled(model.isRecording || model.isStarting || model.isStopping || model.audioSource != .microphone)
+                    Button(L("live59.export.title")) { LiveTranscriptFiles.exportSegments(model.segments) }
+                        .disabled(model.segments.isEmpty)
+                    if !model.reviewedEdits.isEmpty {
+                        Divider()
+                        ForEach(model.reviewedEdits) { edit in
+                            Button("\(L("live59.undo")): \(edit.from) → \(edit.to)") {
+                                if !model.undoEdit(edit.id) { correctionError = L("live.correction.changed") }
+                            }
+                        }
+                    }
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .help(L("live59.menu"))
                 Spacer(minLength: 10)
                     .frame(height: 22)
                     .contentShape(Rectangle())
@@ -132,6 +153,9 @@ private struct LiveTranscriptView: View {
             Divider()
             TranscriptTextView(text: model.text, correct: correctSelection, suggestRepairs: suggestRepairs)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if let draft = model.draftText {
+                Text(L("review59.preview") + " · " + draft).italic().foregroundStyle(.secondary).lineLimit(2)
+            }
             if !repairSuggestions.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(repairSuggestions.enumerated()), id: \.offset) { index, proposal in
@@ -146,6 +170,10 @@ private struct LiveTranscriptView: View {
                         }
                     }
                 }
+            }
+            if model.missedEvents {
+                Label(L("live59.events.missed"), systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
             }
             if correctionError != nil || model.errorMessage != nil || model.warningMessage != nil {
                 ScrollView {
@@ -290,7 +318,7 @@ private struct LiveTranscriptView: View {
                 }
                 let proposals = (response["suggestions"] as? [[String: Any]] ?? []).compactMap(LiveRepairProposal.init)
                 let matching = proposals.filter { $0.range.location >= range.location && NSMaxRange($0.range) <= NSMaxRange(range) }
-                guard !matching.isEmpty else { correctionError = L("live.repair.none"); return }
+                guard !matching.isEmpty else { correctionError = L("live59.suggestions.none"); return }
                 correctionError = nil
                 repairSuggestions = matching
             } catch { correctionError = error.localizedDescription }
@@ -306,6 +334,7 @@ private struct LiveTranscriptView: View {
         dialog.messageText = L("live.correction.title")
         dialog.informativeText = String(format: L("live.correction.prompt"), selected)
         dialog.addButton(withTitle: L("live.correction.save"))
+        dialog.addButton(withTitle: L("live59.correction.once"))
         dialog.addButton(withTitle: L("cancel"))
         let field = NSTextField(string: selected)
         field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
@@ -318,11 +347,16 @@ private struct LiveTranscriptView: View {
             field.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
             dialog.accessoryView = stack
         } else { dialog.accessoryView = field }
-        guard dialog.runModal() == .alertFirstButtonReturn else { return }
-        let publishPair = community.sharing && share.state == .on
+        let response = dialog.runModal()
+        guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return }
+        let publishPair = response == .alertFirstButtonReturn && community.sharing && share.state == .on
         do {
             let correction = try LiveTranscriptCorrection(text: snapshot, range: range, replacement: field.stringValue)
             correctionError = nil
+            if response == .alertSecondButtonReturn {
+                if !model.applyCorrection(correction, anchoredTo: anchor) { correctionError = L("live.correction.changed") }
+                return
+            }
             Task { @MainActor in
                 do {
                     try await correction.save()
@@ -585,7 +619,7 @@ private final class CorrectableTextView: NSTextView {
             let copy = NSMenuItem(title: copyTitle, action: #selector(NSText.copy(_:)), keyEquivalent: "")
             copy.target = self
             menu.addItem(copy)
-            let repair = NSMenuItem(title: L("live.repair.suggest"), action: #selector(suggestSelectedRepairs), keyEquivalent: "")
+            let repair = NSMenuItem(title: L("live59.suggestions"), action: #selector(suggestSelectedRepairs), keyEquivalent: "")
             repair.target = self
             menu.addItem(repair)
             menu.addItem(.separator())
