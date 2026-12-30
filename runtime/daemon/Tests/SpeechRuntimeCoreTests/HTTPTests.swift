@@ -36,6 +36,7 @@ final class HTTPTests: XCTestCase {
         let batch = HTTPRequest(method: "POST", path: "/v1/audio/transcriptions", query: [:], headers: [:], body: Data())
         XCTAssertGreaterThan(try XCTUnwrap(HTTPServer.Limits.asrResponseTimeout(end)),
                              WorkerClient.audioPushTimeout + WorkerClient.endAckTimeout + WorkerClient.sessionDrainTimeout)
+        XCTAssertGreaterThanOrEqual(WorkerClient.sessionDrainTimeout, 132)
         XCTAssertFalse(HTTPServer.Limits.cancelsHandlerTask(end))
         XCTAssertTrue(HTTPServer.Limits.cancelsHandlerTask(batch))
         XCTAssertGreaterThan(try XCTUnwrap(HTTPServer.Limits.asrResponseTimeout(batch)), WorkerClient.transcribeBudget)

@@ -391,7 +391,7 @@ def run_feeder(
         state["error"] = str(exc)
 
     # Drain events until ended or an explicit error arrives (bounded).
-    deadline = time.monotonic() + 120.0
+    deadline = time.monotonic() + 300.0
     while time.monotonic() < deadline:
         try:
             batch = client.events(stream_id, cursor, wait=0.5)

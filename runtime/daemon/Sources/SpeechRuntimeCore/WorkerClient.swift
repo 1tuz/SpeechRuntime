@@ -81,7 +81,9 @@ public actor WorkerClient {
     static let turnTimeout: TimeInterval = 60
     static let audioPushTimeout: TimeInterval = 30
     static let endAckTimeout: TimeInterval = 10
-    public static let sessionDrainTimeout: TimeInterval = 120
+    /// One model has one inference thread. Two CPU sessions can queue several
+    /// ~20 s utterances; a measured two-session GigaAM drain took 131 s.
+    public static let sessionDrainTimeout: TimeInterval = 300
     static let openTimeout: TimeInterval = 10
     static let transcribeBudget: TimeInterval = 565
 
