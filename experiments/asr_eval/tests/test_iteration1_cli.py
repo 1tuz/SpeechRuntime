@@ -39,7 +39,19 @@ class Iteration1CLI(unittest.TestCase):
         self.assertEqual(result["commands"]["accuracy"], 0)
         self.assertEqual(result["provenance"]["split"], "dev")
         self.assertTrue(result["provenance"]["dataset_sha256"])
-        self.assertTrue(result["scorer_version"])
+        self.assertEqual(result["scorer_version"], "asr-eval-v3")
+        self.assertEqual(result["term_metric_version"], "term-v3")
+        self.assertEqual(result["commands"]["version"], "command-exact-v2")
+
+    def test_nested_commands_ignore_annotation_order(self):
+        short = "kubectl get pods"
+        long = short + " -n prod"
+        for commands in [[short, long], [long, short]]:
+            for ref in [short + " " + long, long + " " + short]:
+                for hyp, hits in [(long + " " + short, 2), (short, 1), (long, 1)]:
+                    with self.subTest(commands=commands, ref=ref, hyp=hyp):
+                        result = cli.command_accuracy([dict(reference=ref, hypothesis=hyp, commands=commands)])
+                        self.assertEqual((result["total"], result["correct"]), (2, hits))
 
     def test_wrong_metadata_id_rejected(self):
         with open(os.path.join(self.root, "metadata.jsonl"), "a") as f:

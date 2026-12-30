@@ -25,6 +25,11 @@ final class ASRReadinessTests: XCTestCase {
             printf '%s\n' "$op" >> calls
             type=ok
             case $op in
+                cancel)
+                    job=${line#*'"job":'}; job=${job%%[!0-9]*}
+                    printf '%s\n' "$job" >> cancelled
+                    result='{"cancelled":true}'
+                    ;;
                 load)
                     (
                         i=0
@@ -43,6 +48,10 @@ final class ASRReadinessTests: XCTestCase {
                     result='{"sessions":0,"ending_sessions":0,"memory":{},"models":'"$rows"'}'
                     ;;
                 transcribe|session_open|session_audio|session_end|session_cancel)
+                    if [ "$op" = transcribe ] && [ -f hold ]; then
+                        printf '%s\n' "$id" >> submitted
+                        continue
+                    fi
                     if [ "$loaded" = false ] || [ ! -f release-load ]; then
                         type=error; message='cold model'
                     elif [ "$op" = session_open ]; then
@@ -248,5 +257,68 @@ final class ASRReadinessTests: XCTestCase {
         XCTAssertEqual(response.status, 200)
         XCTAssertEqual(try json(response)["text"] as? String, "ready")
         XCTAssertEqual(calls(), ["load", "transcribe"])
+    }
+}
+
+extension ASRReadinessTests {
+    func testInvalidASRParametersFailBeforeLoadingModel() async throws {
+        let router = try await startWorker()
+        let audio = request("/v1/audio/transcriptions")
+        for (key, value) in [("priority", "Batch"), ("priority", ""), ("window_ms", "0"),
+                             ("window_ms", "-1"), ("window_ms", "4294967296"), ("window_ms", "3s")] {
+            var query = audio.query
+            query[key] = value
+            let result = await router.handle(HTTPRequest(method: "POST", path: audio.path, query: query,
+                                                         headers: audio.headers, body: audio.body))
+            XCTAssertEqual(result.status, 400, "\(key)=\(value)")
+        }
+        let configs: [Any] = ["wrong", ["max_utterance_ms": "10s"], ["min_silence_ms": true],
+                              ["post_roll_ms": 0.1], ["pre_roll_ms": -1], ["enter_threshold": 1.5],
+                              ["exit_threshold": false], ["source": 1], ["diarization": [:]]]
+        for config in configs {
+            let body = try JSONSerialization.data(withJSONObject: ["model": "alpha", "config": config])
+            let result = await router.handle(HTTPRequest(method: "POST", path: "/v1/streams", query: [:],
+                                                         headers: audio.headers, body: body))
+            XCTAssertEqual(result.status, 400, "\(config)")
+        }
+        XCTAssertFalse(calls().contains("load"))
+        XCTAssertThrowsError(try ASRParameters.transcription(query: [:], fields: ["priority": "typo"]))
+        XCTAssertEqual(try ASRParameters.transcription(query: [:], fields: [:]).priority, "batch")
+        XCTAssertNoThrow(try ASRParameters.stream(["config": ["pre_roll_ms": 0, "enter_threshold": 0.5]]))
+        try Data().write(to: directory.appendingPathComponent("release-load"))
+        let valid = await router.handle(audio)
+        XCTAssertEqual(valid.status, 200)
+    }
+
+    private func waitForIDs(_ name: String, count: Int) async throws -> [String] {
+        let url = directory.appendingPathComponent(name)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        repeat {
+            if let text = try? String(contentsOf: url, encoding: .utf8) {
+                let ids = text.split(separator: "\n").map(String.init)
+                if ids.count >= count { return ids }
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        } while ContinuousClock.now < deadline
+        throw RuntimeError.message("missing worker calls in \(name)")
+    }
+
+    func testAbandonedTranscriptionsCancelMatchingWorkerJobs() async throws {
+        _ = try await startWorker()
+        let client = try XCTUnwrap(worker)
+        try Data().write(to: directory.appendingPathComponent("hold"))
+        let task = Task { try await client.request(["op": "transcribe"], timeout: 10) }
+        _ = try await waitForIDs("submitted", count: 1)
+        task.cancel()
+        do { _ = try await task.value; XCTFail("expected cancellation") }
+        catch is CancellationError {}
+        _ = try await waitForIDs("cancelled", count: 1)
+        do { _ = try await client.request(["op": "transcribe"], timeout: 0.1); XCTFail("expected timeout") }
+        catch { XCTAssertTrue(String(describing: error).contains("timed out")) }
+        let submitted = try await waitForIDs("submitted", count: 2)
+        let cancelled = try await waitForIDs("cancelled", count: 2)
+        XCTAssertEqual(Set(submitted).count, 2)
+        XCTAssertEqual(submitted, cancelled)
+        _ = try await client.stats()
     }
 }

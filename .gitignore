@@ -14,6 +14,7 @@ __pycache__/
 
 *.log
 runtime/worker/target/
+runtime/tinyasr-helper/target/
 # Experiment scratch and compiled probe binary
 experiments/runtime_eval/.work/
 tools/memory_probe/memory_probe_macos

@@ -31,6 +31,16 @@ final class HTTPTests: XCTestCase {
         XCTAssertEqual(budget.reservedBytes, 0, "the losing reservation must be released")
     }
 
+    func testASRResponseBudgetsCoverFinalDrainAndCancelAbandonedTranscriptions() throws {
+        let end = HTTPRequest(method: "POST", path: "/v1/streams/end", query: [:], headers: [:], body: Data())
+        let batch = HTTPRequest(method: "POST", path: "/v1/audio/transcriptions", query: [:], headers: [:], body: Data())
+        XCTAssertGreaterThan(try XCTUnwrap(HTTPServer.Limits.asrResponseTimeout(end)),
+                             WorkerClient.audioPushTimeout + WorkerClient.endAckTimeout + WorkerClient.sessionDrainTimeout)
+        XCTAssertFalse(HTTPServer.Limits.cancelsHandlerTask(end))
+        XCTAssertTrue(HTTPServer.Limits.cancelsHandlerTask(batch))
+        XCTAssertGreaterThan(try XCTUnwrap(HTTPServer.Limits.asrResponseTimeout(batch)), WorkerClient.transcribeBudget)
+    }
+
     func testTtsRoutesUseBudgetsMatchingSidecarWork() {
         let load = HTTPRequest(method: "POST", path: "/v1/tts/models/load", query: [:], headers: [:], body: Data())
         let synthesize = HTTPRequest(method: "POST", path: "/v1/tts/synthesize", query: [:], headers: [:], body: Data())

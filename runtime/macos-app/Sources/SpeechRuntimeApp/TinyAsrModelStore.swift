@@ -119,15 +119,41 @@ final class TinyAsrModelStore {
         progress(1)
     }
 
-    /// Upgrade only the separately distributed helper; keep the existing model
-    /// and VAD intact. A failed download or validation leaves the old binary
-    /// in place, but the caller must not start the service until this succeeds.
+    enum Registration { case unchanged, register, unregister }
+
+    /// An installed secondary model is also addressable directly through the API.
+    /// Keep its files for retry when an offline upgrade fails, but never advertise
+    /// an incompatible managed helper or overwrite a custom model path.
+    static func prepareForLaunch(selected: String, configuredPath: String?, installed: Bool,
+                                 update: () async throws -> Void) async throws -> Registration {
+        let required = selected == TinyASRSpec.id
+        if !required, let configuredPath, configuredPath != AppPaths.tinyASRModel.path { return .unchanged }
+        guard installed else {
+            if required { throw AppFailure(L("asr.tinyasr.error.missing")) }
+            return configuredPath == nil ? .unchanged : .unregister
+        }
+        try Task.checkCancellation()
+        do {
+            try await update()
+            try Task.checkCancellation()
+            return .register
+        } catch {
+            if required || error is CancellationError { throw error }
+            try Task.checkCancellation()
+            return configuredPath == nil ? .unchanged : .unregister
+        }
+    }
+
+    static func helperIsCurrent(in directory: URL) -> Bool {
+        let marker = directory.appendingPathComponent(helperPolicyFile)
+        return (try? String(contentsOf: marker, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)) == helperPolicy
+    }
+
+    /// Upgrade only the separately distributed helper, keeping the model and VAD.
     func ensureCurrentHelper() async throws {
         let directory = AppPaths.tinyASRDirectory
         let marker = directory.appendingPathComponent(Self.helperPolicyFile)
-        if (try? String(contentsOf: marker, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)) == Self.helperPolicy {
-            return
-        }
+        if Self.helperIsCurrent(in: directory) { return }
         guard AppPaths.tinyASRInstalled else { throw AppFailure(L("asr.tinyasr.error.missing")) }
         let release = try await Self.helperRelease(currentVersion: UpdateChecker.currentVersion())
         guard let archiveAsset = release.assets.first(where: { $0.name == TinyASRSpec.helperArchiveName }),

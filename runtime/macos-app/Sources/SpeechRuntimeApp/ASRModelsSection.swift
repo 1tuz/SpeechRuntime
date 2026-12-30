@@ -92,6 +92,7 @@ struct ASRModelsSection: View {
     }
 
     private func status(_ choice: ASRModelChoice) -> String {
+        if choice == .tinyASR && model.tinyASRNeedsUpdate { return L("asr.tinyasr.needsUpdate") }
         if model.isInstalled(choice) {
             let label = L("asr.installed") + (model.selectedASRModelID == choice.id ? " · " + L("asr.default") : "")
             if model.running {

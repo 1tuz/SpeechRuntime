@@ -24,6 +24,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var gigaamInstalled = false
     @Published private(set) var gigaamArtifactExists = false
     @Published private(set) var tinyASRInstalled = false
+    @Published private(set) var tinyASRNeedsUpdate = false
     @Published private(set) var tinyASRArtifactExists = false
     @Published private(set) var selectedASRModelID: String? = AppPaths.selectedModelID
     @Published private(set) var asrBackends: [String: String] = [:]
@@ -69,7 +70,12 @@ final class AppModel: ObservableObject {
         get { UpdateChecker.autoUpdateEnabled }
         set { UpdateChecker.autoUpdateEnabled = newValue }
     }
-    let api = RuntimeAPI()
+    let api: RuntimeAPI
+
+    init(api: RuntimeAPI = RuntimeAPI()) {
+        self.api = api
+    }
+
     let performance = PerformanceUIModel()
     private let agent = AgentManager()
     private let models = ModelStore()
@@ -356,6 +362,17 @@ final class AppModel: ObservableObject {
             }
         }
     }
+    private func applyHealth(_ status: RuntimeSnapshot) {
+        snapshot = status; running = true
+        if !status.hasWorker {
+            processUsage = nil; rates.removeAll()
+            phase = .error; failure = L("error.worker"); return
+        }
+        failure = nil
+        phase = status.processing ? .processing : (sessions > 0 ? .listening : (status.modelLoading ? .loading : (status.modelLoaded ? .ready : .idle)))
+        if metricsVisible { updateMetrics(status) }
+    }
+
     func refresh() async {
         guard !busy else { return }
         defer {
@@ -377,14 +394,8 @@ final class AppModel: ObservableObject {
             let status = try await api.health()
             guard !busy else { return }
             guard status.memory?.pid == pid else { throw AppFailure(L("error.port")) }
-            snapshot = status; running = true
-            if !status.hasWorker {
-                processUsage = nil; rates.removeAll()
-                phase = .error; failure = L("error.worker"); return
-            }
-            failure = nil
-            phase = status.processing ? .processing : (sessions > 0 ? .listening : (status.modelLoading ? .loading : (status.modelLoaded ? .ready : .idle)))
-            if metricsVisible { updateMetrics(status) }
+            applyHealth(status)
+            guard status.hasWorker else { return }
             // Keep-warm: re-prewarm after an idle unload, on the periodic tick.
             if keepModelWarm { startPrewarm() }
         } catch {
@@ -473,6 +484,7 @@ final class AppModel: ObservableObject {
         gigaamArtifactExists = gigaam.isInstalled
         gigaamInstalled = gigaam.isVerifiedInstalled
         tinyASRInstalled = AppPaths.tinyASRInstalled
+        tinyASRNeedsUpdate = tinyASRInstalled && !TinyAsrModelStore.helperIsCurrent(in: AppPaths.tinyASRDirectory)
         tinyASRArtifactExists = FileManager.default.fileExists(atPath: AppPaths.tinyASRDirectory.path)
         selectedASRModelID = AppPaths.selectedModelID
         asrBackends = Dictionary(uniqueKeysWithValues: ASRModelChoice.allCases.map {
@@ -484,7 +496,7 @@ final class AppModel: ObservableObject {
         switch choice {
         case .parakeetUltra: parakeetInstalled
         case .gigaam: gigaamInstalled
-        case .tinyASR: tinyASRInstalled
+        case .tinyASR: tinyASRInstalled && !(running && tinyASRNeedsUpdate)
         }
     }
 
@@ -645,9 +657,24 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func beginStartup() {
+        busy = true
+        failure = nil
+    }
+
+    /// The one-time warm-up is independent of the periodic keep-warm setting.
+    func completeStartup(_ status: RuntimeSnapshot) {
+        applyHealth(status)
+        selectedASRModelID = status.defaultModel
+        busy = false
+        operation = nil
+        if status.hasWorker { startPrewarm() }
+    }
+
     func enable() {
         guard !busy, !updating else { return }
-        busy = true; failure = nil; desiredEnabled = true
+        beginStartup()
+        desiredEnabled = true
         operation = Task { [self] in
             do {
                 // Refuse to adopt or kill a developer's manually started server on the same port.
@@ -690,32 +717,40 @@ final class AppModel: ObservableObject {
                     }
                 case TinyASRSpec.id:
                     phase = .preparing
-                    try await tinyasr.ensureCurrentHelper()
-                    try AppPaths.registerTinyASR(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
                 default:
                     throw AppFailure(L("asr.error.selectFirst"))
                 }
                 try Task.checkCancellation()
+                let configured = try AppPaths.readConfiguration()["models"] as? [String: [String: Any]]
+                let registration = try await TinyAsrModelStore.prepareForLaunch(
+                    selected: selected, configuredPath: configured?[TinyASRSpec.id]?["path"] as? String,
+                    installed: AppPaths.tinyASRInstalled, update: tinyasr.ensureCurrentHelper)
+                try Task.checkCancellation()
+                switch registration {
+                case .register:
+                    try AppPaths.registerTinyASR(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
+                case .unregister:
+                    try AppPaths.unregisterModel(TinyASRSpec.id)
+                case .unchanged:
+                    break
+                }
                 try AppPaths.writeConfiguration(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm), includeParakeet: models.isVerifiedInstalled)
                 phase = .starting
                 try await agent.start(idleSeconds: WarmModelPolicy.idleSeconds(idleMinutes: idleMinutes, keepWarm: keepModelWarm))
                 await api.activateConfiguredEndpoint()
                 // Child readiness is distinct from launchctl bootstrap success.
-                var ready = false
+                var ready: RuntimeSnapshot?
                 for _ in 0..<40 {
                     try Task.checkCancellation()
                     if let pid = await agent.processID(), let status = try? await api.health(), status.memory?.pid == pid, status.hasWorker {
-                        ready = true; break
+                        ready = status; break
                     }
                     try await Task.sleep(nanoseconds: 250_000_000)
                 }
-                guard ready else { throw AppFailure(L("error.ready")) }
+                guard let ready else { throw AppFailure(L("error.ready")) }
+                try Task.checkCancellation()
                 refreshASRModelState()
-                // Prewarm without blocking setup completion: a failed warm-up
-                // only falls back to the usual load on the first request.
-                if selectedASRModelID != nil { startPrewarm() }
-                busy = false; operation = nil
-                await refresh()
+                completeStartup(ready)
             } catch {
                 desiredEnabled = false
                 refreshASRModelState()

@@ -264,6 +264,14 @@ If macOS denies access, the pill shows an **Open Files & Folders Settings** acti
 access, return to Finder, and invoke the service again. The app also reports completion or failure
 through macOS notifications when notification permission is available.
 
+### TinyASR helper upgrades
+
+On service start the app checks the helper policy of each managed TinyASR installation,
+including when another model is selected. If an upgrade fails, the selected TinyASR
+blocks startup with an error. For a secondary TinyASR, the app keeps its files, omits
+it from the API, shows the pending update in Settings and retries next time the service
+starts. Custom secondary model paths remain untouched.
+
 ### Model warm-up
 
 Turning the service on loads the selected recognition model right away instead of waiting for the

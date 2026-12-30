@@ -100,6 +100,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Offline ASR scoring and runtime regression tests
+        working-directory: experiments
+        run: |
+          (cd asr_eval && python3 -B -m unittest discover -s tests)
+          python3 -B -m unittest discover -s runtime_eval/tests
+
       - name: Verify release tag matches app version
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -204,7 +210,12 @@ jobs:
           printf '%s' "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security create-keychain -p temp "$KEYCHAIN"
           security unlock-keychain -p temp "$KEYCHAIN"
-          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr '\n' ' ')
+          keychains=("$KEYCHAIN")
+          existing=$(security list-keychains -d user)
+          while IFS= read -r path; do
+            [[ -z "$path" ]] || keychains+=("$path")
+          done < <(printf '%s\n' "$existing" | sed -E 's/^[[:space:]]*"//; s/"[[:space:]]*$//')
+          security list-keychains -d user -s "${keychains[@]}"
           security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k temp "$KEYCHAIN"
           rm -f "$RUNNER_TEMP/cert.p12"

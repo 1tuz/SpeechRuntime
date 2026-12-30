@@ -26,11 +26,11 @@ final class WarmModelPolicyTests: XCTestCase {
 
     func testKeepModelWarmToggleOnlyPersistsPreference() {
         let model = AppModel()
+        let previous = UserDefaults.standard.object(forKey: "keepModelWarm")
         let serviceEnabledBefore = UserDefaults.standard.bool(forKey: "serviceEnabled")
         // Restore the machine defaults; the toggle itself must not launch anything.
         defer {
-            UserDefaults.standard.set(false, forKey: "keepModelWarm")
-            UserDefaults.standard.set(serviceEnabledBefore, forKey: "serviceEnabled")
+            UserDefaults.standard.set(previous, forKey: "keepModelWarm")
         }
         model.keepModelWarm = true
         XCTAssertTrue(UserDefaults.standard.bool(forKey: "keepModelWarm"))

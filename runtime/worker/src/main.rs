@@ -19,7 +19,7 @@ use sr_worker::batchsplit;
 use sr_worker::endpoint::{Endpointer, Event, FRAME};
 use sr_worker::engine::{EngineMsg, Kind, Meta, ModelHandle, Response, TokenOut};
 use sr_worker::pcm;
-use sr_worker::protocol::{Priority, Reply, Request};
+use sr_worker::protocol::{decode_request, Priority, Reply, Request};
 use sr_worker::session::SessionJobs;
 use sr_worker::turn::Detector as TurnDetector;
 /// Default split size for long batch transcriptions: ~1 s of inference per
@@ -212,7 +212,7 @@ impl Worker {
                 if !self.models.contains_key(&model) {
                     return self.err(id, format!("model {model:?} is not loaded; send load first"));
                 }
-                let (pcm, language, window_ms, priority, chunk_ms, request_id) = {
+                let (pcm, chunk_ms, request_id) = {
                     let pcm = match pcm::decode_f32(&data) {
                         Ok(p) => p,
                         Err(e) => {
@@ -226,9 +226,6 @@ impl Worker {
                     }
                     (
                         pcm,
-                        language,
-                        window_ms,
-                        Priority::parse(priority.as_deref()),
                         max_chunk_ms.unwrap_or(DEFAULT_MAX_CHUNK_MS),
                         id.unwrap_or_else(|| self.next_job.fetch_add(1, Ordering::SeqCst)),
                     )
@@ -381,7 +378,7 @@ impl Worker {
         let total = parts.len() as u64;
         let flag = Arc::new(AtomicBool::new(false));
         for (seq, part) in parts.iter().enumerate() {
-            handle.submit_with_flag(
+            if let Err(message) = handle.submit_with_flag(
                 Kind::Transcribe {
                     pcm: part.pcm.clone(),
                     language: language.clone(),
@@ -395,7 +392,11 @@ impl Worker {
                     request_id,
                 },
                 Arc::clone(&flag),
-            )?;
+            ) {
+                // Earlier parts may already be queued, but no group will own them.
+                flag.store(true, Ordering::SeqCst);
+                return Err(message);
+            }
         }
         self.groups.insert(group, GroupState::new(offsets_ms, request_id));
         self.client_jobs.insert(request_id, flag);
@@ -747,20 +748,16 @@ fn main() {
                                 // group; stragglers are dropped by the unknown-
                                 // group check above (the shared cancel flag
                                 // turns them into Cancelled anyway).
-                                Response::Failed { message } => {
-                                    w.groups.remove(&group);
-                                    w.client_jobs.remove(&request_id);
-                                    w.send(&Reply::Error { id: Some(request_id), message });
-                                }
-                                Response::Cancelled => {
-                                    w.groups.remove(&group);
-                                    w.client_jobs.remove(&request_id);
-                                    w.send(&Reply::Error { id: Some(request_id), message: "cancelled".into() });
-                                }
                                 other => {
-                                    let message = format!("unexpected: {other:?}");
+                                    let message = match other {
+                                        Response::Failed { message } => message,
+                                        Response::Cancelled => "cancelled".into(),
+                                        _ => format!("unexpected: {other:?}"),
+                                    };
                                     w.groups.remove(&group);
-                                    w.client_jobs.remove(&request_id);
+                                    if let Some(flag) = w.client_jobs.remove(&request_id) {
+                                        flag.store(true, Ordering::SeqCst);
+                                    }
                                     w.send(&Reply::Error { id: Some(request_id), message });
                                 }
                             }
@@ -814,15 +811,12 @@ fn main() {
         if line.is_empty() {
             continue;
         }
-        match serde_json::from_str::<Request>(line) {
+        match decode_request(line) {
             Ok(req) => {
                 let mut w = worker.lock().unwrap();
                 w.handle(req);
             }
-            Err(e) => {
-                let w = worker.lock().unwrap();
-                w.err(None, format!("bad request: {e}"));
-            }
+            Err(reply) => worker.lock().unwrap().send(&reply),
         }
     }
 }

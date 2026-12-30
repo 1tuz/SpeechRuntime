@@ -40,7 +40,7 @@ pub enum Request {
         #[serde(default)]
         max_chunk_ms: Option<u32>,
         #[serde(default)]
-        priority: Option<String>,
+        priority: Priority,
     },
     Cancel {
         #[serde(default)]
@@ -140,24 +140,60 @@ pub enum Reply {
     Event { session: String, event: String, #[serde(flatten)] data: serde_json::Value },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Priority {
+    // Keep the original default for direct IPC callers that omit priority.
+    #[default]
     Interactive,
     Batch,
 }
 
-impl Priority {
-    pub fn parse(value: Option<&str>) -> Self {
-        match value {
-            Some("batch") => Self::Batch,
-            _ => Self::Interactive,
-        }
+/// Decode the envelope separately only on error, so malformed payloads can
+/// still be correlated without parsing large audio buffers twice on success.
+pub fn decode_request(line: &str) -> Result<Request, Reply> {
+    #[derive(Deserialize)]
+    struct Envelope {
+        id: u64,
     }
+
+    serde_json::from_str(line).map_err(|error| Reply::Error {
+        id: serde_json::from_str::<Envelope>(line).ok().map(|envelope| envelope.id),
+        message: format!("bad request: {error}"),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_payloads_echo_only_valid_request_ids() {
+        for line in [
+            r#"{"op":"transcribe","id":9,"model":"m","pcm":"","window_ms":-1}"#,
+            r#"{"op":"session_open","session":"s","model":"m","config":{"max_utterance_ms":"10s"},"id":9}"#,
+            r#"{"op":"transcribe","id":9,"model":"m","pcm":"","priority":"Batch"}"#,
+            r#"{"op":"transcribe","id":9,"model":"m","pcm":"","priority":null}"#,
+        ] {
+            assert!(matches!(decode_request(line), Err(Reply::Error { id: Some(9), .. })));
+        }
+        for line in [r#"{"id":"9"}"#, r#"{"id":-1}"#, r#"{"id":9,"id":10}"#, "{"] {
+            assert!(matches!(decode_request(line), Err(Reply::Error { id: None, .. })));
+        }
+        assert!(matches!(decode_request(r#"{"op":"ping","id":10}"#), Ok(Request::Ping { id: Some(10) })));
+    }
+
+    #[test]
+    fn valid_transcription_priorities_keep_their_lane() {
+        for (field, expected) in [
+            ("", Priority::Interactive),
+            (r#","priority":"interactive""#, Priority::Interactive),
+            (r#","priority":"batch""#, Priority::Batch),
+        ] {
+            let line = format!(r#"{{"op":"transcribe","model":"m","pcm":""{field}}}"#);
+            assert!(matches!(decode_request(&line), Ok(Request::Transcribe { priority, .. }) if priority == expected));
+        }
+    }
 
     #[test]
     fn system_session_decodes_explicit_streaming_diarization_configuration() {

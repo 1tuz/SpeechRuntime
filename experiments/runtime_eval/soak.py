@@ -625,6 +625,38 @@ def _starvation_verdict(
     return "PASS", "; ".join(comparisons)
 
 
+def _measure_model_load(client: rc.RuntimeClient, model: str, cold: bool, check: Assertions) -> dict:
+    """Time the load call separately from the catalog probes. Never evict another client's model."""
+    def entry():
+        return next((row for row in client.models()["models"] if row["model"] == model), {})
+
+    before = entry()
+    load = {"loaded_before": before.get("loaded"), "loading_before": before.get("loading"),
+            "wall_ms": None, "worker_ms": None, "cold_requested": cold}
+    if cold and (before.get("loaded") is not False or before.get("loading") is not False):
+        check.blocked("cold_start", "requires a known, unloaded, idle model")
+        return load
+    ready = before.get("loaded") is True
+    if not ready:
+        started = time.monotonic()
+        try:
+            result = client.load(model).get("result", {})
+        except rc.RuntimeError as exc:
+            check("model_loaded", False, str(exc))
+            return load
+        load["wall_ms"] = (time.monotonic() - started) * 1000
+        if result.get("loaded") == model and not result.get("cached"):
+            load["worker_ms"] = result.get("load_ms")
+        ready = entry().get("loaded") is True
+    check("model_loaded", ready, model)
+    if cold and ready:
+        if load["worker_ms"] is None:
+            check.unmeasured("cold_start", "worker did not confirm a new load")
+        else:
+            check("cold_start", True, f"worker load_ms={load['worker_ms']}")
+    return load
+
+
 def scenario_multiclient(args, client: rc.RuntimeClient, samples, rate: int, check) -> dict:
     """`--clients` concurrent streams; optional `--batch` loop in parallel.
 
@@ -634,7 +666,11 @@ def scenario_multiclient(args, client: rc.RuntimeClient, samples, rate: int, che
     phase). Starvation is judged on `queue_ms`/`e2e_ms` p95 against the
     baseline phase plus finals completeness — never on `asr_ms` alone.
     """
-    check("model_loaded", _ensure_loaded(client, args.model), args.model)
+    memory = [memory_sample(client, "before_load")]
+    load = _measure_model_load(client, args.model, args.cold_start, check)
+    if not check.all_passed:
+        return {"load": load, "memory": memory, "assertions": check.results}
+    memory.append(memory_sample(client, "ready"))
     baseline_streams = client.health().get("streams")
     results: dict[int, FeedResult] = {}
     errors: dict[int, str] = {}
@@ -700,15 +736,31 @@ def scenario_multiclient(args, client: rc.RuntimeClient, samples, rate: int, che
         baseline_wall_ms = int((time.monotonic() - base_started) * 1000)
         for r in baseline_results.values():
             cleanup_stream(client, r["stream"])
+        memory.append(memory_sample(client, "after_baseline"))
+        baseline_ok = len(baseline_results) == args.clients and all(
+            r["ended"] and r["error"] is None for r in baseline_results.values()
+        )
+        check("baseline_streams_ok", baseline_ok, f"{len(baseline_results)}/{args.clients} returned")
+        if not baseline_ok:
+            for index, result in baseline_results.items():
+                if result["error"]:
+                    errors[index] = result["error"]
+            return {"load": load, "memory": memory, "errors": errors, "assertions": check.results}
 
+    sampler = threading.Thread(target=_periodic_memory_sampler,
+                               args=(client, memory, batch_stop), daemon=True)
+    sampler.start()
     started = time.monotonic()
-    if args.batch:
-        batch_thread.start()
-    run_streams()
-    batch_stop.set()
+    try:
+        if args.batch:
+            batch_thread.start()
+        run_streams()
+    finally:
+        batch_stop.set()
     if batch_thread is not None:
         batch_thread.join(timeout=120)
     wall_ms = int((time.monotonic() - started) * 1000)
+    sampler.join()
 
     ok_streams = [r for r in results.values() if r["ended"] and r["error"] is None]
     check("all_streams_ok", len(ok_streams) == args.clients,
@@ -735,7 +787,7 @@ def scenario_multiclient(args, client: rc.RuntimeClient, samples, rate: int, che
         else:
             check("finals_complete", complete, complete_detail)
 
-        check("batch_ran", batch_stats is not None and batch_stats["count"] > 0,
+        check("batch_ran", -1 not in errors and batch_stats is not None and batch_stats["count"] > 0,
               f"{(batch_stats or {}).get('count', 0)} batch jobs")
         if baseline_stats is None or interactive["queue_ms"]["n"] == 0 or interactive["e2e_ms"]["n"] == 0:
             check.unmeasured(
@@ -758,8 +810,11 @@ def scenario_multiclient(args, client: rc.RuntimeClient, samples, rate: int, che
           f"{baseline_streams} -> {streams_after}")
     for r in results.values():
         cleanup_stream(client, r["stream"])
+    memory.append(memory_sample(client, "end"))
     report = {
         "clients": args.clients,
+        "memory": memory,
+        "load": load,
         "wall_ms": wall_ms,
         "per_client": {str(k): {"ended": v["ended"], "error": v["error"],
                                 "finals": len(v["finals"])} for k, v in sorted(results.items())},
@@ -1218,6 +1273,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--clients", type=int, default=4)
     p.add_argument("--speed", type=float, default=1.0)
     p.add_argument("--batch", action="store_true", help="run a batch loop concurrently")
+    p.add_argument("--cold-start", action="store_true",
+                   help="require an unloaded model and a worker-confirmed load; never force unload")
 
     p = sub.add_parser("crash", help="kill -9 the worker mid-stream")
     add_common(p)

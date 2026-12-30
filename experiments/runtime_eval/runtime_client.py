@@ -21,6 +21,7 @@ Standard library only: `urllib.request` for HTTP, `struct`/`wave` for audio,
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import struct
@@ -106,6 +107,8 @@ class RuntimeClient:
             raise RuntimeError(f"HTTP {exc.code}: {message}") from exc
         except urllib.error.URLError as exc:
             raise RuntimeError(f"cannot reach {self.base_url}: {exc.reason}") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise RuntimeError(f"transport failure on {path}: {type(exc).__name__}") from exc
         if not payload:
             return {}
         try:

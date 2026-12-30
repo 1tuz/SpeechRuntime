@@ -158,7 +158,10 @@ class Vocabulary:
         """Все вхождения форм словаря, жадное совпадение от длинных форм к коротким."""
         found: list[Occurrence] = []
         taken = [False] * len(tokens)
+        present = set(tokens)
         for form, term, kind in self.forms:
+            if form[0] not in present:
+                continue
             size = len(form)
             for start in range(0, len(tokens) - size + 1):
                 if any(taken[start:start + size]):
@@ -281,6 +284,10 @@ def classify(ref_text: str, hyp_text: str, vocab: Vocabulary) -> dict:
             for idx in range(translit_hit[0], translit_hit[1]):
                 consumed[idx] = True
 
+    # Точная словарная форма в гипотезе (включая составную) не может быть
+    # опечаткой другого термина. Например, TTL → ETL даёт один FN и один FP.
+    hyp_occurrences = vocab.occurrences(hyp_tokens)
+    reserved = {i for occ in hyp_occurrences for i in range(occ.start, occ.end)}
     # Проход 2: искажение занимает токен, чтобы его не засчитали повторно.
     for index, occ in enumerate(occurrences):
         if verdicts[index] is not None:
@@ -289,7 +296,7 @@ def classify(ref_text: str, hyp_text: str, vocab: Vocabulary) -> dict:
         lo, hi = windows[index]
         verdicts[index] = MISS
         for idx in range(lo, hi + 1):
-            if not consumed[idx] and vocab.corrupt_matches(term, hyp_tokens[idx]):
+            if idx not in reserved and not consumed[idx] and vocab.corrupt_matches(term, hyp_tokens[idx]):
                 verdicts[index] = CORRUPT
                 consumed[idx] = True
                 break
@@ -314,7 +321,7 @@ def classify(ref_text: str, hyp_text: str, vocab: Vocabulary) -> dict:
     # Один набор сопоставлений задаёт TP, FP и FN для всех трёх метрик.
     tp = len(occurrences) - counts[MISS]
     fn = counts[MISS]
-    fp = sum(not any(consumed[occ.start:occ.end]) for occ in vocab.occurrences(hyp_tokens))
+    fp = sum(not any(consumed[occ.start:occ.end]) for occ in hyp_occurrences)
     total = len(occurrences)
     exact = counts[EXACT_LATIN] + counts[EXACT_OTHER]
     precision = tp / (tp + fp) if tp + fp else None

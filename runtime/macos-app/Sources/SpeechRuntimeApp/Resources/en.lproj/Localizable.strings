@@ -57,6 +57,7 @@
 "asr.purpose.tinyasr" = "Optional GPL-3.0+ model: CPU, Russian/English";
 "asr.tinyasr.size" = "31.9 MiB recognizer + 1.8 MiB VAD (compressed)";
 "asr.tinyasr.install" = "Downloading installs the pinned recognizer, VAD and a GPL-3.0+ helper from this project's GitHub releases. No local build needed; CPU only.";
+"asr.tinyasr.needsUpdate" = "Helper update required. The app will retry the download on the next service start.";
 "asr.tinyasr.error.archive" = "The downloaded helper archive is not the trusted sr-tinyasr release.";
 "asr.tinyasr.error.decompress" = "Could not decompress the downloaded tinyasr files.";
 "asr.tinyasr.error.exists" = "A tinyasr folder already exists in Models. Remove it in Settings first, then download again.";

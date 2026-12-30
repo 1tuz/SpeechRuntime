@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import unittest
+from unittest.mock import Mock, patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNTIME_EVAL_DIR = os.path.dirname(HERE)
@@ -386,6 +388,123 @@ class StageStatsTests(unittest.TestCase):
         stats = soak._stage_stats([{"text": "no stages"}])
         self.assertEqual(stats["queue_ms"]["n"], 0)
         self.assertIsNone(stats["queue_ms"]["p95"])
+
+
+class MulticlientTests(unittest.TestCase):
+    def setUp(self):
+        self.client = Mock()
+        self.client.health.return_value = {"streams": 0}
+        self.loaded = {"model": "demo", "loaded": True, "loading": False}
+        self.unloaded = dict(self.loaded, loaded=False)
+        self.client.models.side_effect = [
+            {"models": [self.unloaded]}, {"models": [self.loaded]},
+        ]
+        self.client.load.return_value = {"result": {"loaded": "demo", "load_ms": 71}}
+        self.check = soak.Assertions()
+
+    def test_disconnect_is_reported_instead_of_losing_feeder_thread(self):
+        client = soak.rc.RuntimeClient(token="test")
+        with patch("urllib.request.urlopen", side_effect=ConnectionResetError()):
+            with self.assertRaisesRegex(soak.rc.RuntimeError, "transport failure on /v1/streams/end"):
+                client.end_stream("session")
+
+    def test_failed_baseline_cannot_pass_as_a_zero_latency_comparison(self):
+        args = soak.build_parser().parse_args([
+            "multiclient", "--model", "demo", "--wav", "fake", "--clients", "2", "--batch",
+        ])
+        with patch.object(soak, "memory_sample", return_value={}), patch.object(
+            soak, "run_feeder", side_effect=soak.rc.RuntimeError("disconnect")
+        ):
+            result = soak.scenario_multiclient(args, self.client, [0] * 16, 16000, self.check)
+        self.assertFalse(self.check.all_passed)
+        self.assertEqual(len(result["errors"]), 2)
+        self.client.transcribe_wav.assert_not_called()
+
+    def test_batch_and_two_feeders_must_overlap(self):
+        # A serial implementation cannot pass either rendezvous.
+        baseline = threading.Barrier(2, timeout=3)
+        concurrent = threading.Barrier(3, timeout=3)
+        sampler_ready = threading.Event()
+        measurement_stop = None
+        lock = threading.Lock()
+        sessions = []
+        priorities = []
+
+        def sampler(client, memory, stop):
+            nonlocal measurement_stop
+            measurement_stop = stop
+            sampler_ready.set()
+
+        def open_stream(model, config):
+            with lock:
+                session = len(sessions)
+                sessions.append(model)
+            return str(session)
+
+        def send_audio(stream, samples):
+            (baseline if int(stream) < 2 else concurrent).wait()
+
+        def events(stream, cursor, wait):
+            if not wait:
+                return {"events": []}
+            return {"events": [
+                {"event": "final", "data": {"queue_ms": 3, "asr_ms": 9, "last_voice_ms": 1}},
+                {"event": "ended"},
+            ]}
+
+        def batch(audio, model, priority):
+            concurrent.wait()
+            # Keep one request in flight until both feeders drain, without sleeps.
+            if not sampler_ready.wait(3) or not measurement_stop.wait(3):
+                raise soak.rc.RuntimeError("measurement did not finish")
+            priorities.append(priority)
+            return {"asr_ms": 11}
+
+        self.client.open_stream.side_effect = open_stream
+        self.client.send_audio.side_effect = send_audio
+        self.client.events.side_effect = events
+        self.client.transcribe_wav.side_effect = batch
+        args = soak.build_parser().parse_args([
+            "multiclient", "--model", "demo", "--wav", "fake", "--clients", "2",
+            "--batch", "--cold-start",
+        ])
+        with (
+            patch.object(soak, "_wav_bytes", return_value=b"wav"),
+            patch.object(soak, "_periodic_memory_sampler", side_effect=sampler),
+            patch.object(soak, "memory_sample", side_effect=lambda _, label: {"label": label}),
+        ):
+            result = soak.scenario_multiclient(args, self.client, [0] * 16, 16000, self.check)
+        self.assertTrue(self.check.all_passed, self.check.results)
+        self.assertEqual(sessions, ["demo"] * 4)
+        self.assertEqual(priorities, ["batch"])
+        self.assertEqual(result["batch"]["count"], 1)
+        self.assertEqual(result["interactive"]["queue_ms"]["p95"], 3)
+        self.assertEqual(result["baseline"]["interactive"]["asr_ms"]["p50"], 9)
+        self.assertEqual(result["batch"]["asr_ms"]["p95"], 11)
+        self.assertEqual(result["load"]["worker_ms"], 71)
+        self.assertGreaterEqual(result["load"]["wall_ms"], 0)
+        self.assertEqual([s["label"] for s in result["memory"]],
+                         ["before_load", "ready", "after_baseline", "end"])
+        self.assertEqual(self.client.cancel_stream.call_count, 4)
+
+    def test_resident_does_not_invent_load_time_or_force_unload(self):
+        self.client.models.side_effect = None
+        self.client.models.return_value = {"models": [self.loaded]}
+        result = soak._measure_model_load(self.client, "demo", False, self.check)
+        self.assertTrue(self.check.all_passed)
+        self.assertIsNone(result["wall_ms"])
+        self.assertIsNone(result["worker_ms"])
+        soak._measure_model_load(self.client, "demo", True, self.check)
+        self.assertEqual(self.check.results[-1]["status"], "BLOCKED")
+        self.client.load.assert_not_called()
+        self.client.unload.assert_not_called()
+
+    def test_racing_cached_reply_does_not_confirm_cold_start(self):
+        self.client.load.return_value = {"result": {"model": "demo", "cached": True}}
+        result = soak._measure_model_load(self.client, "demo", True, self.check)
+        self.assertFalse(self.check.all_passed)
+        self.assertIsNone(result["worker_ms"])
+        self.assertEqual(self.check.results[-1]["status"], "UNMEASURED")
 
 
 class ArtifactTests(unittest.TestCase):

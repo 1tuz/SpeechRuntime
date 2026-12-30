@@ -33,6 +33,16 @@ class TermGoldenCases(unittest.TestCase):
         row = terms.classify("Helm Helm", "Helmm", self.vocab)
         self.assertEqual((row["corrupt"], row["miss"]), (1, 1))
 
+    def test_substitution_of_known_term_is_not_a_typo(self):
+        vocab = terms.Vocabulary.from_path(str(Path(__file__).resolve().parents[1] / "terms.json"))
+        for ref, hyp in [("CPU", "GPU"), ("HTTP", "HTTPS"), ("TTL", "ETL"), ("p95", "p99")]:
+            with self.subTest(ref=ref, hyp=hyp):
+                row = terms.classify(ref, hyp, vocab)
+                self.assertEqual((row["term_tp"], row["term_fp"], row["term_fn"]), (0, 1, 1))
+                self.assertEqual(row["term_f1"], 0)
+        row = terms.classify("CPU", "GPU CPUU", vocab)
+        self.assertEqual((row["corrupt"], row["term_fp"]), (1, 1))
+
     def test_f1_uses_consistent_counts(self):
         row = terms.classify("Helm Helm", "Helmm", self.vocab)
         self.assertEqual((row["term_tp"], row["term_fp"], row["term_fn"]), (1, 0, 1))

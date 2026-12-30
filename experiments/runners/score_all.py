@@ -6,7 +6,7 @@ Whisper пишет JSONL с полем `file`, остальные раннеры
 печатает сводную таблицу. Ничего не пересчитывает сам: единственный скорер —
 существующий стенд.
 
-    python3 experiments/runners/score_all.py --run-dir DIR [--split test]
+    python3 experiments/runners/score_all.py --run-dir DIR --dataset DATASET [--split test]
 """
 
 from __future__ import annotations
@@ -44,6 +44,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--split", default="test")
     parser.add_argument("--terms", default=TERMS)
     parser.add_argument("--json-dir", default=None)
+    parser.add_argument("--allow-partial", action="store_true",
+                        help="вывести неполную сводку при наличии хотя бы одной успешной системы")
     args = parser.parse_args(argv)
 
     systems: dict[str, str] = {}
@@ -57,6 +59,9 @@ def main(argv: list[str] | None = None) -> int:
         elif name.endswith(".tsv") and not name.endswith("-test.tsv"):
             systems[name[:-4]] = path
 
+    if not systems:
+        print("Нет систем для оценки", file=sys.stderr)
+        return 1
     out_dir = args.json_dir or os.path.join(args.run_dir, "scores")
     os.makedirs(out_dir, exist_ok=True)
     results = {}
@@ -68,7 +73,8 @@ def main(argv: list[str] | None = None) -> int:
         if run.returncode != 0:
             print(f"{name}: ошибка {run.stderr[-300:]}", file=sys.stderr)
             continue
-        report = json.load(open(target, encoding="utf-8"))
+        with open(target, encoding="utf-8") as fh:
+            report = json.load(fh)
         results[name] = {
             "wer": report["wer"], "cer": report["cer"],
             "s": report["substitutions"], "d": report["deletions"], "i": report["insertions"],
@@ -79,6 +85,10 @@ def main(argv: list[str] | None = None) -> int:
             "words": report["words"],
         }
 
+    if len(results) != len(systems):
+        print(f"Оценено систем: {len(results)} из {len(systems)}", file=sys.stderr)
+        if not results or not args.allow_partial:
+            return 1
     print(json.dumps(results, ensure_ascii=False, indent=2))
     return 0
 

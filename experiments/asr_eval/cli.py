@@ -99,7 +99,7 @@ def _pairs_from_report(path: str) -> list[dict]:
     return pairs
 
 
-SCORER_VERSION = "asr-eval-v2"
+SCORER_VERSION = "asr-eval-v3"
 
 
 def _sha(path: str | None) -> str | None:
@@ -120,7 +120,9 @@ def command_accuracy(pairs: list[dict]) -> dict:
         hyp = pair["hypothesis"].split()
         ref_used = [False] * len(ref)
         hyp_used = [False] * len(hyp)
-        for command in commands:
+        # Сначала ищем полные команды, чтобы короткий префикс не занял
+        # их токены. Для равной длины порядок тоже не зависит от разметки.
+        for command in sorted(commands, key=lambda c: (-len(c.split()), c.split())):
             tokens = command.split()
             def claim(source, used):
                 for start in range(len(source) - len(tokens) + 1):
@@ -133,7 +135,7 @@ def command_accuracy(pairs: list[dict]) -> dict:
                 raise ValueError(f"размеченная команда отсутствует в референсе: {command}")
             total += 1
             correct += claim(hyp, hyp_used)
-    return {"version": "command-exact-v1", "total": total, "correct": correct,
+    return {"version": "command-exact-v2", "total": total, "correct": correct,
             "accuracy": correct / total if total else None}
 
 
@@ -143,7 +145,7 @@ def _score(pairs: list[dict], vocab: terms_mod.Vocabulary | None) -> dict:
         "scorer_version": SCORER_VERSION,
         "norm_version": norm.VERSION,
         "commands": command_accuracy(pairs),
-        "term_metric_version": "term-v2",
+        "term_metric_version": "term-v3",
         "vocabulary": vocab.identity() if vocab is not None else None,
         "utterances": wer_report["utterances"],
         "wer": wer_report["wer"],

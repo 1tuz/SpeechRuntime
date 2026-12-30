@@ -294,6 +294,9 @@ public final class HTTPServer: @unchecked Sendable {
                 return WorkerClient.unloadTimeout + WorkerClient.loadTimeout + 5
             case ("POST", "/v1/streams"):
                 return WorkerClient.unloadTimeout + WorkerClient.loadTimeout + WorkerClient.openTimeout + 5
+            case ("POST", "/v1/streams/end"):
+                // Resampler tail, end acknowledgement and queued final inference are sequential.
+                return WorkerClient.audioPushTimeout + WorkerClient.endAckTimeout + WorkerClient.sessionDrainTimeout + 5
             case ("POST", "/v1/audio/transcriptions"):
                 return WorkerClient.transcribeBudget + 5
             case ("POST", "/v1/audio/diarization"):
@@ -303,12 +306,10 @@ public final class HTTPServer: @unchecked Sendable {
             }
         }
 
-        /// Only the long-pending diarization route gets
-        /// handler-task cancellation on timeout/peer-close; every other request
-        /// keeps the existing behavior.
+        /// Cancel only operations with an explicit worker or subprocess cancellation path.
         static func cancelsHandlerTask(_ request: HTTPRequest) -> Bool {
             switch (request.method, request.path) {
-            case ("POST", "/v1/audio/diarization"),
+            case ("POST", "/v1/audio/transcriptions"), ("POST", "/v1/audio/diarization"),
                  ("POST", "/v1/tts/models/load"), ("POST", "/v1/tts/synthesize"):
                 return true
             default:
@@ -397,13 +398,8 @@ public final class HTTPServer: @unchecked Sendable {
                 // connection/upload slot so long polls and uploads do not reserve both lanes.
                 connectionLease.release()
                 let resourceLease = HTTPAdmissionLease.combining([requestLease, bodyLease])
-                // Only the long-running diarization route gets a cancellable
-                // handler task. The response timeout cancels both the task and the
-                // connection (bounded lifetime: a peer that silently disappears cannot pin
-                // the daemon's work longer than the route's budget; NWConnection state alone
-                // may not surface a TCP FIN during a one-request-per-connection exchange).
-                // The CLI subprocess is separately bounded by its own watchdog. ASR routes
-                // keep their existing fire-and-forget behavior untouched.
+                // A peer disconnect may not surface as a state change. Keep a response
+                // deadline as a backstop, retaining the lease until the handler exits.
                 if Limits.cancelsHandlerTask(request), let seconds = self.responseTimeout(for: request) {
                     timeout.cancel()
                     let handlerTask = Task { await self.handler(request) }

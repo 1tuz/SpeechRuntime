@@ -79,6 +79,9 @@ public actor WorkerClient {
     static let unloadTimeout: TimeInterval = 30
     static let transcribeTimeout: TimeInterval = 300
     static let turnTimeout: TimeInterval = 60
+    static let audioPushTimeout: TimeInterval = 30
+    static let endAckTimeout: TimeInterval = 10
+    public static let sessionDrainTimeout: TimeInterval = 120
     static let openTimeout: TimeInterval = 10
     static let transcribeBudget: TimeInterval = 565
 
@@ -340,14 +343,16 @@ public actor WorkerClient {
                 }
                 let timer = CancelableTimeout(nanoseconds: UInt64(max(timeout, 0) * 1_000_000_000)) { [weak self] in
                     guard let self else { return }
-                    Task { await self.fireTimeout(id: id, seconds: timeout) }
+                    Task { await self.fireTimeout(id: id, seconds: timeout, generation: current) }
                 }
                 pending.arm(id, timer)
             }
         } onCancel: {
             // The caller gave up: drop the waiter so a late reply is logged instead of resumed.
             if let abandoned = pending.abandon(id) {
-                _ = opNames.take(id)
+                if opNames.take(id) == "transcribe" {
+                    Task { await self.cancelTranscription(id, generation: current) }
+                }
                 abandoned.resume(throwing: CancellationError())
             }
         }
@@ -357,11 +362,20 @@ public actor WorkerClient {
 
     /// Timeout path: the timer only fires when the waiter is still registered, so a reply that
     /// won the race cancels the timer instead of racing the reply.
-    private func fireTimeout(id: UInt64, seconds: TimeInterval) {
+    private func fireTimeout(id: UInt64, seconds: TimeInterval, generation: Int) {
         guard let continuation = pending.take(id) else { return }
-        _ = opNames.take(id)
+        if opNames.take(id) == "transcribe" {
+            Task { await self.cancelTranscription(id, generation: generation) }
+        }
         log("timeout [\(id)] after \(Int(seconds)) s")
         continuation.resume(throwing: RuntimeError.message("worker request timed out after \(Int(seconds)) s"))
+    }
+
+    // A replacement worker never owns an old job. Use a separate request ID
+    // for the acknowledgement so a late transcription cannot consume it.
+    private func cancelTranscription(_ id: UInt64, generation: Int) async {
+        guard generation == self.generation, process?.isRunning == true else { return }
+        _ = try? await request(["op": "cancel", "job": id], timeout: 5, generation: generation)
     }
 
     public func ping() async throws -> [String: Any] {
@@ -570,11 +584,11 @@ public actor WorkerClient {
     }
 
     public func sessionAudio(id: String, pcm: [Float]) async throws {
-        _ = try await request(["op": "session_audio", "session": id, "pcm": Self.encode(pcm)], timeout: 30)
+        _ = try await request(["op": "session_audio", "session": id, "pcm": Self.encode(pcm)], timeout: Self.audioPushTimeout)
     }
 
     public func endSession(id: String) async throws -> [String: Any] {
-        try await request(["op": "session_end", "session": id], timeout: 10)
+        try await request(["op": "session_end", "session": id], timeout: Self.endAckTimeout)
     }
 
     public func cancelSession(id: String) async throws {
@@ -583,7 +597,7 @@ public actor WorkerClient {
 
     /// Ends the session and blocks until the worker has emitted `ended` for it (which also means
     /// every job has produced its engine response). Throws when the wait times out.
-    public func endSessionAndWait(id: String, timeout: TimeInterval = 120) async throws -> [String: Any] {
+    public func endSessionAndWait(id: String, timeout: TimeInterval = WorkerClient.sessionDrainTimeout) async throws -> [String: Any] {
         let result = try await endSession(id: id)
         cleanup()
         let deadline = Date().addingTimeInterval(timeout)
@@ -791,336 +805,5 @@ public actor WorkerClient {
             withUnsafeBytes(of: &bits) { data.append(contentsOf: $0) }
         }
         return data.base64EncodedString()
-    }
-}
-
-/// Replies are matched on the caller's thread so a reply can never race the registration of the
-/// continuation that is waiting for it. Each entry owns its timeout task, so a reply cancels the
-/// timer instead of leaving a stray task asleep for the whole timeout window.
-final class PendingReplies: @unchecked Sendable {
-    private let cap: Int
-    private let lock = NSLock()
-    private var map: [UInt64: Entry] = [:]
-    /// Ids whose caller was cancelled before the registration landed. Bounded: entries are
-    /// consumed by `insert` or by a late `take`.
-    private var cancelled: Set<UInt64> = []
-
-    private struct Entry {
-        var continuation: CheckedContinuation<[String: Any], Error>
-        var timer: CancelableTimeout?
-    }
-
-    init(cap: Int = 256) {
-        self.cap = max(1, cap)
-    }
-
-    var count: Int {
-        lock.lock(); defer { lock.unlock() }
-        return map.count
-    }
-
-    /// False when the caller already cancelled: the continuation must be resumed by the caller.
-    func insert(_ id: UInt64, _ continuation: CheckedContinuation<[String: Any], Error>) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if cancelled.remove(id) != nil { return false }
-        guard map.count < cap else { return false }
-        map[id] = Entry(continuation: continuation, timer: nil)
-        return true
-    }
-
-    /// Arms the timeout after registration. A reply that raced the registration cancels the timer
-    /// immediately instead of leaving a live task behind.
-    func arm(_ id: UInt64, _ timer: CancelableTimeout) {
-        lock.lock()
-        let entry = map[id]
-        if map[id] != nil { map[id]!.timer = timer }
-        lock.unlock()
-        if entry == nil { timer.cancel() }
-    }
-
-    func take(_ id: UInt64) -> CheckedContinuation<[String: Any], Error>? {
-        lock.lock()
-        let entry = map.removeValue(forKey: id)
-        cancelled.remove(id)
-        lock.unlock()
-        entry?.timer?.cancel()
-        return entry?.continuation
-    }
-
-    /// Cancellation path: returns the waiter to resume, or marks the id for a registration that
-    /// has not landed yet.
-    func abandon(_ id: UInt64) -> CheckedContinuation<[String: Any], Error>? {
-        lock.lock()
-        let entry = map.removeValue(forKey: id)
-        if entry == nil, cancelled.count < 4096 { cancelled.insert(id) }
-        lock.unlock()
-        entry?.timer?.cancel()
-        return entry?.continuation
-    }
-
-    func failAll(_ message: String) {
-        _ = failAll(RuntimeError.message(message))
-    }
-
-    func failAll(_ error: Error) -> [UInt64] {
-        lock.lock()
-        let waiting = map
-        map.removeAll()
-        cancelled.removeAll()
-        lock.unlock()
-        for (_, entry) in waiting {
-            entry.timer?.cancel()
-            entry.continuation.resume(throwing: error)
-        }
-        return Array(waiting.keys)
-    }
-}
-
-/// One-shot timer whose cancellation is guaranteed not to fall through into the timeout action.
-/// `Task.sleep` throws on cancellation, so a cancelled timer's action never runs.
-final class CancelableTimeout: @unchecked Sendable {
-    private let lock = NSLock()
-    private var task: Task<Void, Never>?
-    private var fired = false
-
-    init(nanoseconds: UInt64, action: @escaping @Sendable () -> Void) {
-        task = Task { [weak self] in
-            do {
-                try await Task.sleep(nanoseconds: nanoseconds)
-            } catch {
-                return
-            }
-            guard let self, self.claim() else { return }
-            action()
-        }
-    }
-
-    private func claim() -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        if fired { return false }
-        fired = true
-        return true
-    }
-
-    func cancel() {
-        lock.lock()
-        let task = self.task
-        lock.unlock()
-        task?.cancel()
-    }
-
-    var didFire: Bool {
-        lock.lock(); defer { lock.unlock() }
-        return fired
-    }
-}
-
-/// Parked long polls, keyed by session so an event for one session does not wake every client, and
-/// bounded so abandoned polls cannot pin unbounded continuations.
-final class WaiterTable: @unchecked Sendable {
-    let cap: Int
-    private let lock = NSLock()
-    private var entries: [UInt64: Entry] = [:]
-    private var next: UInt64 = 1
-
-    private struct Entry {
-        let session: String
-        var continuation: CheckedContinuation<Void, Never>
-        var timer: CancelableTimeout?
-    }
-
-    init(cap: Int = 256) {
-        self.cap = cap
-    }
-
-    var count: Int {
-        lock.lock(); defer { lock.unlock() }
-        return entries.count
-    }
-
-    var isFull: Bool { count >= cap }
-
-    /// Registers a waiter; returns nil when the table is at its cap (caller must resume at once).
-    func add(session: String, continuation: CheckedContinuation<Void, Never>) -> UInt64? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard entries.count < cap else { return nil }
-        let id = next
-        next += 1
-        entries[id] = Entry(session: session, continuation: continuation, timer: nil)
-        return id
-    }
-
-    func arm(_ id: UInt64, _ timer: CancelableTimeout) {
-        lock.lock()
-        let known = entries[id] != nil
-        if known { entries[id]!.timer = timer }
-        lock.unlock()
-        if !known { timer.cancel() }
-    }
-
-    /// Wakes waiters for one session, or all of them when `session` is nil.
-    func wake(session: String?) {
-        lock.lock()
-        var woken: [Entry] = []
-        for (id, entry) in entries where session == nil || entry.session == session {
-            woken.append(entry)
-            entries.removeValue(forKey: id)
-        }
-        lock.unlock()
-        for entry in woken {
-            entry.timer?.cancel()
-            entry.continuation.resume()
-        }
-    }
-
-    /// Timer path: the waiter must be released even though no event arrived.
-    func expire(_ id: UInt64) {
-        lock.lock()
-        let entry = entries.removeValue(forKey: id)
-        lock.unlock()
-        entry?.timer?.cancel()
-        entry?.continuation.resume()
-    }
-}
-
-/// Session ids this daemon has already forgotten. Late events from a retired session are dropped:
-/// a recreated buffer would never be reaped, because its `ended` event had already been consumed.
-struct RetiredSessions {
-    static let ttl: TimeInterval = 900
-    static let cap = 4096
-
-    private var retired: [String: Date] = [:]
-
-    var count: Int { retired.count }
-
-    mutating func retire(_ id: String, now: Date = Date()) {
-        retired[id] = now
-        prune(now: now)
-    }
-
-    mutating func revive(_ id: String) {
-        retired.removeValue(forKey: id)
-    }
-
-    func contains(_ id: String) -> Bool {
-        retired[id] != nil
-    }
-
-    /// Keeps the table bounded and drops ids old enough that no worker event can still arrive.
-    mutating func prune(now: Date = Date()) {
-        for (id, at) in retired where now.timeIntervalSince(at) >= Self.ttl {
-            retired.removeValue(forKey: id)
-        }
-        guard retired.count > Self.cap else { return }
-        let ordered = retired.sorted { $0.value < $1.value }
-        for (id, _) in ordered.prefix(ordered.count - Self.cap) {
-            retired.removeValue(forKey: id)
-        }
-    }
-}
-
-/// Bounded per-session event history: at most `cap` events or `byteCap` estimated payload
-/// bytes are retained and an ended session is reaped after `endedTTL`. Pure bookkeeping,
-/// so it is unit-tested directly.
-struct SessionEventBuffer {
-    static let cap = 20_000
-    static let byteCap = 8 * 1024 * 1024
-    static let endedTTL: TimeInterval = 300
-
-    private(set) var events: [WorkerClient.SessionEvent] = []
-    private var sizes: [Int] = []
-    private(set) var ended = false
-    private(set) var endedAt: Date?
-
-    /// Events dropped by a cap; `since` cursors below this index can no longer be honored.
-    private(set) var droppedCount = 0
-
-    var totalCount: Int { droppedCount + events.count }
-    /// Estimated retained payload bytes, mirroring `events` element by element.
-    private(set) var bufferedBytes = 0
-
-    mutating func append(_ event: WorkerClient.SessionEvent) {
-        events.append(event)
-        let size = Self.estimateBytes(of: event)
-        sizes.append(size)
-        bufferedBytes += size
-        // An event larger than the byte cap alone empties the buffer, including itself.
-        while events.count > Self.cap || bufferedBytes > Self.byteCap {
-            events.removeFirst()
-            bufferedBytes -= sizes.removeFirst()
-            droppedCount += 1
-        }
-        if event.name == "ended" { markEnded() }
-    }
-
-    /// One JSON encoding of the payload; the worker already produced these bytes once,
-    /// so the estimate tracks what a poll would actually ship to the client.
-    static func estimateBytes(of event: WorkerClient.SessionEvent) -> Int {
-        let payload = (try? JSONSerialization.data(withJSONObject: event.data))?.count ?? 64
-        return event.name.utf8.count + payload
-    }
-
-    mutating func markEnded(at date: Date = Date()) {
-        if !ended {
-            ended = true
-            endedAt = date
-        }
-    }
-
-    /// Events after `since`. A cursor that fell off the cap yields everything still retained.
-    func slice(since: Int) -> (events: [WorkerClient.SessionEvent], next: Int) {
-        if since < droppedCount {
-            return (events, totalCount)
-        }
-        let index = since - droppedCount
-        guard index < events.count else { return ([], totalCount) }
-        return (Array(events[index...]), totalCount)
-    }
-
-    /// True once an ended session has been retained past its TTL and can be forgotten.
-    func isExpired(now: Date = Date(), ttl: TimeInterval = SessionEventBuffer.endedTTL) -> Bool {
-        guard ended, let endedAt else { return false }
-        return now.timeIntervalSince(endedAt) >= ttl
-    }
-}
-
-/// Byte budget shared by the stdout reader thread and its actor consumer.
-final class WorkerStdoutBudget: @unchecked Sendable {
-    private let limit: Int
-    private let lock = NSLock()
-    private var reserved = 0
-
-    init(limit: Int) { self.limit = max(0, limit) }
-
-    func reserve(_ bytes: Int) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        guard bytes >= 0, bytes <= limit - reserved else { return false }
-        reserved += bytes
-        return true
-    }
-
-    func release(_ bytes: Int) {
-        lock.lock(); defer { lock.unlock() }
-        reserved = max(0, reserved - bytes)
-    }
-}
-
-/// Op names live outside the actor so the request-timeout task can clear them without a hop.
-final class OpNames: @unchecked Sendable {
-    private let lock = NSLock()
-    private var map: [UInt64: String] = [:]
-
-    func insert(_ id: UInt64, _ op: String) {
-        lock.lock()
-        map[id] = op
-        lock.unlock()
-    }
-
-    func take(_ id: UInt64) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return map.removeValue(forKey: id)
     }
 }

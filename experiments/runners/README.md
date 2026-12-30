@@ -43,6 +43,15 @@ FluidAudio подключается как локальная зависимос
 | `score_all.py` | приводит JSONL Whisper и TSV остальных к одному виду и зовёт скорер |
 | `asr_lora_smoke.py` | LoRA Qwen3-ASR на dev-парах; сейчас падает в `mlx-audio`, см. [ASR_LORA_BLOCKED](../pilot/ASR_LORA_BLOCKED.md) |
 
+## Сводка нескольких систем
+
+`python3 experiments/runners/score_all.py --dataset DATASET --run-dir DIR --split test`
+печатает JSON в stdout при успешной оценке всех систем. По умолчанию при ошибке
+хотя бы одной системы сводка не печатается, код возврата равен 1. С флагом
+`--allow-partial` в сводку попадут успешные системы, а сведения о сбоях попадут
+в stderr. Пустая выборка систем и отсутствие успешных результатов всегда дают
+ошибку. Индивидуальные отчёты успешных систем сохраняются в `DIR/scores`.
+
 ## Данные
 
 `experiments/corpus/prepare_veche.py` и `prepare_fleurs.py` готовят манифест,

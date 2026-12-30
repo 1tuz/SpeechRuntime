@@ -182,6 +182,12 @@ impl ModelHandle {
                                 queue_ms,
                             )
                         });
+                        // The reply router may still be waiting for the worker lock while
+                        // the producer queues more parts. Stop the group before picking up
+                        // its next job, preserving the original failure for the caller.
+                        if matches!(job.meta, Meta::BatchChunk { .. }) && !matches!(response, Response::Text { .. }) {
+                            job.cancelled.store(true, Ordering::SeqCst);
+                        }
                         inflight.fetch_sub(1, Ordering::SeqCst);
                         {
                             let (lock, _) = &*queues;
@@ -554,6 +560,27 @@ pub fn finalize_response(cancelled: bool, response: Response) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_batch_part_skips_queued_inference_before_router_runs() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = ModelHandle::spawn("unloaded".into(), tx);
+        let flag = Arc::new(AtomicBool::new(false));
+        for seq in 0..3 {
+            handle.submit_with_flag(
+                Kind::Transcribe { pcm: vec![0.0], language: None, window_ms: None },
+                Priority::Batch,
+                Meta::BatchChunk { group: 1, seq, total: 3, request_id: 7 },
+                Arc::clone(&flag),
+            ).unwrap();
+        }
+        let receive = || rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap().response;
+        assert!(matches!(receive(), Response::Failed { .. }));
+        assert!(flag.load(Ordering::SeqCst));
+        assert!(matches!(receive(), Response::Cancelled));
+        assert!(matches!(receive(), Response::Cancelled));
+        handle.shutdown();
+    }
 
     #[test]
     fn backend_selection_is_explicit() {
